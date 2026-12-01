@@ -29,6 +29,6 @@ referenced for interoperability and are distributed by their upstream projects.
   the companion builds. See the upstream [research reference](https://github.com/DeconstructedCube/aistudio-api)
   and the exact pins in [research evidence](research/cube-lab/results/source-pins.txt).
 
-The pinned Firefox tree provides its [third-party license index](https://github.com/Mag1cFall/firefox/blob/3fcda79339ccf7a674f7048c0bf129998cb5ba20/toolkit/content/license.html). Android NDK and LLVM runtime notices are included. [NDK notices](licenses/Android-NDK-NOTICE.txt) · [LLVM notices](licenses/LLVM-NDK-NOTICE.txt)
+The pinned Firefox tree provides its [third-party license index](https://github.com/Mag1cFall/firefox/blob/3fcda79339ccf7a674f7048c0bf129998cb5ba20/toolkit/content/license.html.mako). Android NDK and LLVM runtime notices are included. [NDK notices](licenses/Android-NDK-NOTICE.txt) · [LLVM notices](licenses/LLVM-NDK-NOTICE.txt)
 
 [Linked Go dependency notices and versions](licenses/go-dependencies/)
