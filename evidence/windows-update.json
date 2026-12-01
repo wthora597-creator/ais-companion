@@ -1,0 +1,10 @@
+{
+  "oldVersion": "0.1.0",
+  "installedVersion": "0.1.1",
+  "signerMismatchRejected": true,
+  "corruptedSignatureRejected": true,
+  "tamperedPayloadRejected": true,
+  "staleVersionRejected": true,
+  "vaultPreserved": true,
+  "rollbackDirectoryRetained": true
+}

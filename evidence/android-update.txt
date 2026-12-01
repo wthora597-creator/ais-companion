@@ -1,0 +1,31 @@
+Picked up JAVA_TOOL_OPTIONS: -Duser.language=en -Duser.country=US
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+Note: C:/workspace/ais-companion\android\src\app\ais\local\companion\MainActivity.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+3 warnings
+Picked up JAVA_TOOL_OPTIONS: -Duser.language=en -Duser.country=US
+Picked up JAVA_TOOL_OPTIONS: -Duser.language=en -Duser.country=US
+Picked up JAVA_TOOL_OPTIONS: -Duser.language=en -Duser.country=US
+Picked up JAVA_TOOL_OPTIONS: -Duser.language=en -Duser.country=US
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+3 warnings
+Picked up JAVA_TOOL_OPTIONS: -Duser.language=en -Duser.country=US
+Picked up JAVA_TOOL_OPTIONS: -Duser.language=en -Duser.country=US
+Picked up JAVA_TOOL_OPTIONS: -Duser.language=en -Duser.country=US
+Generating 2,048 bit RSA key pair and self-signed certificate (SHA384withRSA) with a validity of 1 days
+	for: CN=AIS Wrong Signer Test
+Picked up JAVA_TOOL_OPTIONS: -Duser.language=en -Duser.country=US
+{
+  "abi": "arm64-v8a translated on API 35 emulator",
+  "oldVersionCode": 1,
+  "newVersionCode": 2,
+  "sameSignerUpgrade": true,
+  "vaultPreserved": true,
+  "foreignSignerRejected": true,
+  "downgradeRejected": true,
+  "vaultRemovedOnUninstall": true
+}

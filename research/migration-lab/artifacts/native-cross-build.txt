@@ -1,0 +1,18 @@
+/workspace/scratch/migration-toolchain/libaisfixture-android.so: ELF 64-bit LSB shared object, ARM aarch64, version 1 (SYSV), dynamically linked, for Android 26, built by NDK r29 (14206865), Go BuildID=ggfcxCqzTBUVUNlzJ1BN/ZaOKGTZ8dtop9BXsqsYY/3-JxnAJHMghnLfQqG0zk/VtqYQ9vyd4poUjiPCVER, BuildID[sha1]=6fc3ee7b66c1f32dffd6585dc2a52b68fee643ba, stripped
+/workspace/scratch/migration-toolchain/aisfixture.dll:           PE32+ executable for MS Windows 6.00 (DLL), x86-64, 7 sections
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x3d6cd0 0x3d6cd0 R E 0x4000
+  LOAD           0x3d6ce0 0x00000000003dace0 0x00000000003dace0 0x06a4a0 0x06b320 RW  0x4000
+  LOAD           0x441180 0x0000000000449180 0x0000000000449180 0x0488a0 0x2090960 RW  0x4000
+ 0x0000000000000001 (NEEDED)             Shared library: [liblog.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libdl.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so]
+    74: 00000000003d59a4   128 FUNC    GLOBAL DEFAULT   15 ais_fixture_decode
+	DLL Name: KERNEL32.dll
+	DLL Name: api-ms-win-crt-runtime-l1-1-0.dll
+	DLL Name: api-ms-win-crt-stdio-l1-1-0.dll
+	DLL Name: api-ms-win-crt-heap-l1-1-0.dll
+	DLL Name: api-ms-win-crt-string-l1-1-0.dll
+	[   0] +base[   1]  0000 ais_fixture_decode
+4760848 /workspace/scratch/migration-toolchain/libaisfixture-android.so
+5022720 /workspace/scratch/migration-toolchain/aisfixture.dll
+9783568 total

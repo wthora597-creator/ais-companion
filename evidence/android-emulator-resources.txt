@@ -1,0 +1,8 @@
+API level:
+35
+System page size:
+4096
+TT foreground / companion foreground service:
+isForeground=true foregroundId=41891 types=0x40000000 foregroundNoti=Notification(channel=ais-companion shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE color=0x00000000 actions=1 vis=PRIVATE)
+Companion memory while UI is backgrounded:
+TOTAL PSS:    67281            TOTAL RSS:   177796       TOTAL SWAP PSS:      313

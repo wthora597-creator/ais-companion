@@ -1,0 +1,199 @@
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs\mozjs.cpp:3:
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs/clock.h:24:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RealmOptions.h:19:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/Class.h:15:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/CallArgs.h:71:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RootingAPI.h:22:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/GCPolicyAPI.h:65:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/TracingAPI.h:9:
+C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/HeapAPI.h:409:38: warning: offset of on non-standard-layout type 'ArenaChunkBase' [-Winvalid-offsetof]
+  409 | const size_t ChunkMarkBitmapOffset = offsetof(ArenaChunkBase, markBits);
+      |                                      ^                        ~~~~~~~~
+D:/android-sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/lib/clang/19/include/__stddef_offsetof.h:16:24: note: expanded from macro 'offsetof'
+   16 | #define offsetof(t, d) __builtin_offsetof(t, d)
+      |                        ^                     ~
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs\mozjs.cpp:3:
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs/clock.h:24:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RealmOptions.h:19:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/Class.h:15:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/CallArgs.h:71:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RootingAPI.h:22:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/GCPolicyAPI.h:65:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/TracingAPI.h:9:
+C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/HeapAPI.h:411:5: warning: offset of on non-standard-layout type 'ArenaChunkBase' [-Winvalid-offsetof]
+  411 |     offsetof(ArenaChunkBase, info) + offsetof(ArenaChunkInfo, zone);
+      |     ^                        ~~~~
+D:/android-sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/lib/clang/19/include/__stddef_offsetof.h:16:24: note: expanded from macro 'offsetof'
+   16 | #define offsetof(t, d) __builtin_offsetof(t, d)
+      |                        ^                     ~
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs\mozjs.cpp:3:
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs/clock.h:24:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RealmOptions.h:19:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/Class.h:15:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/CallArgs.h:71:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RootingAPI.h:22:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/GCPolicyAPI.h:65:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/TracingAPI.h:9:
+C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/HeapAPI.h:411:38: warning: offset of on non-standard-layout type 'ArenaChunkInfo' [-Winvalid-offsetof]
+  411 |     offsetof(ArenaChunkBase, info) + offsetof(ArenaChunkInfo, zone);
+      |                                      ^                        ~~~~
+D:/android-sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/lib/clang/19/include/__stddef_offsetof.h:16:24: note: expanded from macro 'offsetof'
+   16 | #define offsetof(t, d) __builtin_offsetof(t, d)
+      |                        ^                     ~
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs\mozjs.cpp:18:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/jsfriendapi.h:16:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/Object.h:16:
+C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/Proxy.h:212:43: warning: offset of on non-standard-layout type 'BaseProxyHandler' [-Winvalid-offsetof]
+  212 |   static size_t offsetOfFamily() { return offsetof(BaseProxyHandler, mFamily); }
+      |                                           ^                          ~~~~~~~
+D:/android-sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/lib/clang/19/include/__stddef_offsetof.h:16:24: note: expanded from macro 'offsetof'
+   16 | #define offsetof(t, d) __builtin_offsetof(t, d)
+      |                        ^                     ~
+4 warnings generated.
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs\clock.cpp:2:
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs/clock.h:24:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RealmOptions.h:19:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/Class.h:15:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/CallArgs.h:71:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RootingAPI.h:22:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/GCPolicyAPI.h:65:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/TracingAPI.h:9:
+C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/HeapAPI.h:409:38: warning: offset of on non-standard-layout type 'ArenaChunkBase' [-Winvalid-offsetof]
+  409 | const size_t ChunkMarkBitmapOffset = offsetof(ArenaChunkBase, markBits);
+      |                                      ^                        ~~~~~~~~
+D:/android-sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/lib/clang/19/include/__stddef_offsetof.h:16:24: note: expanded from macro 'offsetof'
+   16 | #define offsetof(t, d) __builtin_offsetof(t, d)
+      |                        ^                     ~
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs\clock.cpp:2:
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs/clock.h:24:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RealmOptions.h:19:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/Class.h:15:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/CallArgs.h:71:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RootingAPI.h:22:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/GCPolicyAPI.h:65:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/TracingAPI.h:9:
+C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/HeapAPI.h:411:5: warning: offset of on non-standard-layout type 'ArenaChunkBase' [-Winvalid-offsetof]
+  411 |     offsetof(ArenaChunkBase, info) + offsetof(ArenaChunkInfo, zone);
+      |     ^                        ~~~~
+D:/android-sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/lib/clang/19/include/__stddef_offsetof.h:16:24: note: expanded from macro 'offsetof'
+   16 | #define offsetof(t, d) __builtin_offsetof(t, d)
+      |                        ^                     ~
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs\clock.cpp:2:
+In file included from C:/workspace/ais-companion\.work\mag\internal\waa\mozjs/clock.h:24:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RealmOptions.h:19:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/Class.h:15:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/CallArgs.h:71:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/RootingAPI.h:22:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/GCPolicyAPI.h:65:
+In file included from C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/TracingAPI.h:9:
+C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\include/js/HeapAPI.h:411:38: warning: offset of on non-standard-layout type 'ArenaChunkInfo' [-Winvalid-offsetof]
+  411 |     offsetof(ArenaChunkBase, info) + offsetof(ArenaChunkInfo, zone);
+      |                                      ^                        ~~~~
+D:/android-sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/lib/clang/19/include/__stddef_offsetof.h:16:24: note: expanded from macro 'offsetof'
+   16 | #define offsetof(t, d) __builtin_offsetof(t, d)
+      |                        ^                     ~
+3 warnings generated.
+ld.lld: error: undefined symbol: std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::~basic_string()
+>>> referenced by Unified_cpp_intl_components2.o:(mozilla::intl::Locale::GetDefaultLocale()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_intl_components2.o:(mozilla::intl::Locale::GetDefaultLocale()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_intl_components2.o:(mozilla::intl::Locale::GetDefaultLocale()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced 3 more times
+
+ld.lld: error: undefined symbol: bcmp
+>>> referenced by Unified_cpp_intl_components2.o:(mozilla::intl::Locale::CanonicalizeBaseName()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_intl_components2.o:(mozilla::intl::Locale::PerformVariantMappings()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_intl_components2.o:(mozilla::intl::Locale::PerformVariantMappings()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced 327 more times
+
+ld.lld: error: undefined symbol: std::__1::__call_once(unsigned long volatile&, void*, void (*)(void*))
+>>> referenced by Unified_cpp_src_calendar0.o:(mozilla::intl::calendar::ICU4XChineseCalendar::defaultCenturyStart() const) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_src_calendar0.o:(mozilla::intl::calendar::ICU4XChineseCalendar::defaultCenturyStartYear() const) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_src_calendar0.o:(mozilla::intl::calendar::ICU4XDangiCalendar::defaultCenturyStart() const) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced 4 more times
+
+ld.lld: error: undefined symbol: std::__1::basic_string<char, std::__1::char_traits<char>, std::__1::allocator<char>>::append(unsigned long, char)
+>>> referenced by Unified_cpp_src_calendar0.o:(_flush) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_src_calendar0.o:(_grow) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+
+ld.lld: error: undefined hidden symbol: std::__1::__libcpp_verbose_abort(char const*, ...)
+>>> referenced by Unified_cpp_intl_components2.o:(std::__1::__throw_length_error[abi:nn210100](char const*)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_js_src_debugger0.o:(std::__1::__throw_bad_function_call[abi:nn210100]()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by regexp-bytecode-peephole.o:(std::__throw_bad_array_new_length[abi:nn210100]()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced 2 more times
+
+ld.lld: error: undefined symbol: mzGoNative
+>>> referenced by mozjs.cpp
+>>>               C:/Users/developer/AppData/Local/Temp/mozjs-80ae9f.o:(GoTrampoline(JSContext*, unsigned int, JS::Value*))
+
+ld.lld: error: undefined symbol: JS::NewArrayBufferWithContents(JSContext*, unsigned long, std::__ndk1::unique_ptr<void, JS::FreePolicy>)
+>>> referenced by mozjs.cpp
+>>>               C:/Users/developer/AppData/Local/Temp/mozjs-80ae9f.o:(mz_call_return_bytes)
+
+ld.lld: error: undefined symbol: JS::RestoreMicroTaskQueue(JSContext*, std::__ndk1::unique_ptr<JS::SavedMicroTaskQueue, JS::DeletePolicy<JS::SavedMicroTaskQueue>>)
+>>> referenced by mozjs.cpp
+>>>               C:/Users/developer/AppData/Local/Temp/mozjs-80ae9f.o:(HostJobQueue::SavedQueue::~SavedQueue())
+
+ld.lld: error: undefined symbol: __errno_location
+>>> referenced by Mutex_posix.o:(mozilla::detail::MutexImpl::MutexImpl()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Mutex_posix.o:(mozilla::detail::MutexImpl::~MutexImpl()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Mutex_posix.o:(mozilla::detail::MutexImpl::tryLock()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced 53 more times
+
+ld.lld: error: undefined symbol: std::__1::locale::classic()
+>>> referenced by Unified_cpp_mfbt1.o:(bool double_conversion::(anonymous namespace)::ConsumeFirstCharacter<char>(char, char const*, bool)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_mfbt1.o:(bool double_conversion::(anonymous namespace)::ConsumeFirstCharacter<char>(char, char const*, bool)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_mfbt1.o:(bool double_conversion::(anonymous namespace)::ConsumeSubString<char const*>(char const**, char const*, char const*, bool)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced 5 more times
+
+ld.lld: error: undefined symbol: std::__1::ctype<char>::id
+>>> referenced by Unified_cpp_mfbt1.o:(bool double_conversion::(anonymous namespace)::ConsumeFirstCharacter<char>(char, char const*, bool)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_mfbt1.o:(bool double_conversion::(anonymous namespace)::ConsumeFirstCharacter<char>(char, char const*, bool)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_mfbt1.o:(bool double_conversion::(anonymous namespace)::ConsumeFirstCharacter<char>(char, char const*, bool)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced 13 more times
+
+ld.lld: error: undefined symbol: std::__1::locale::use_facet(std::__1::locale::id&) const
+>>> referenced by Unified_cpp_mfbt1.o:(bool double_conversion::(anonymous namespace)::ConsumeFirstCharacter<char>(char, char const*, bool)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_mfbt1.o:(bool double_conversion::(anonymous namespace)::ConsumeFirstCharacter<char>(char, char const*, bool)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by Unified_cpp_mfbt1.o:(bool double_conversion::(anonymous namespace)::ConsumeSubString<char const*>(char const**, char const*, char const*, bool)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced 7 more times
+
+ld.lld: error: undefined symbol: std::__1::mutex::lock()
+>>> referenced by unifiedcache.o:(icu_78::UnifiedCache::setEvictionPolicy(int, int, UErrorCode&)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by unifiedcache.o:(icu_78::UnifiedCache::unusedCount() const) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by unifiedcache.o:(icu_78::UnifiedCache::autoEvictedCount() const) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced 12 more times
+
+ld.lld: error: undefined symbol: std::__1::mutex::unlock()
+>>> referenced by unifiedcache.o:(icu_78::UnifiedCache::setEvictionPolicy(int, int, UErrorCode&)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by unifiedcache.o:(icu_78::UnifiedCache::unusedCount() const) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by unifiedcache.o:(icu_78::UnifiedCache::autoEvictedCount() const) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced 12 more times
+
+ld.lld: error: undefined symbol: std::__1::condition_variable::notify_all()
+>>> referenced by unifiedcache.o:(icu_78::UnifiedCache::_putIfAbsentAndGet(icu_78::CacheKeyBase const&, icu_78::SharedObject const*&, UErrorCode&) const) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by unifiedcache.o:(icu_78::UnifiedCache::_put(UHashElement const*, icu_78::SharedObject const*, UErrorCode) const) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by umutex.o:(icu_78::umtx_initImplPostInit(icu_78::UInitOnce&)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+
+ld.lld: error: undefined symbol: std::__1::condition_variable::wait(std::__1::unique_lock<std::__1::mutex>&)
+>>> referenced by unifiedcache.o:(icu_78::UnifiedCache::_poll(icu_78::CacheKeyBase const&, icu_78::SharedObject const*&, UErrorCode&) const) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by umutex.o:(icu_78::umtx_initImplPreInit(icu_78::UInitOnce&)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+
+ld.lld: error: undefined symbol: std::__1::mutex::~mutex()
+>>> referenced by unifiedcache.o:(unifiedcache_cleanup()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by umutex.o:(icu_78::UMutex::cleanup()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by umutex.o:(icu_78::umtx_cleanup()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced 1 more times
+
+ld.lld: error: undefined symbol: std::__1::condition_variable::~condition_variable()
+>>> referenced by unifiedcache.o:(unifiedcache_cleanup()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+>>> referenced by umutex.o:(icu_78::umtx_cleanup()) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+
+ld.lld: error: undefined symbol: __xpg_strerror_r
+>>> referenced by jsrust-2e2aae4dcad72e08.jsrust.4e841b91c4b85235-cgu.0.rcgu.o:(<std::io::error::Error as core::fmt::Debug>::fmt) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjsrust.a
+
+ld.lld: error: undefined symbol: std::__1::this_thread::sleep_for(std::__1::chrono::duration<long long, std::__1::ratio<1l, 1000000000l>> const&)
+>>> referenced by Unified_cpp_js_src_threading0.o:(js::ThisThread::SleepMilliseconds(unsigned long)) in archive C:/workspace/ais-companion\.work\spidermonkey-linux-arm64\lib/libjs_static.a
+
+ld.lld: error: too many errors emitted, stopping now (use --error-limit=0 to see all errors)
+clang++: error: linker command failed with exit code 1 (use -v to see invocation)
+clang_exit=1

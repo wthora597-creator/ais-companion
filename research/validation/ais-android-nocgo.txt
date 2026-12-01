@@ -1,0 +1,8 @@
+package github.com/Mag1cFall/AIStudio2API/cmd/aistudio2api
+	imports github.com/Mag1cFall/AIStudio2API/internal/app
+	imports github.com/Mag1cFall/AIStudio2API/internal/aistudio
+	imports github.com/Mag1cFall/AIStudio2API/internal/waa/mozjs: build constraints exclude all Go files in /workspace/scratch/AIStudio2API/internal/waa/mozjs
+package github.com/Mag1cFall/AIStudio2API/cmd/aistudio2api
+	imports github.com/Mag1cFall/AIStudio2API/internal/app
+	imports github.com/Mag1cFall/AIStudio2API/internal/api
+	imports github.com/Mag1cFall/AIStudio2API/internal/imagecodec/libwebp: build constraints exclude all Go files in /workspace/scratch/AIStudio2API/internal/imagecodec/libwebp

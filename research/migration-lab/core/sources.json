@@ -1,0 +1,902 @@
+[
+  {
+    "symbol": "ErrInvalidArgument",
+    "file": "internal/aistudio/accounts.go",
+    "line": 66
+  },
+  {
+    "symbol": "ErrModelNotFound",
+    "file": "internal/aistudio/accounts.go",
+    "line": 66
+  },
+  {
+    "symbol": "ErrNoEligibleAccount",
+    "file": "internal/aistudio/accounts.go",
+    "line": 66
+  },
+  {
+    "symbol": "errNoAccounts",
+    "file": "internal/aistudio/accounts.go",
+    "line": 66
+  },
+  {
+    "symbol": "ErrAccountNotFound",
+    "file": "internal/aistudio/accounts.go",
+    "line": 66
+  },
+  {
+    "symbol": "ErrAccountExists",
+    "file": "internal/aistudio/accounts.go",
+    "line": 66
+  },
+  {
+    "symbol": "ErrAccountLeased",
+    "file": "internal/aistudio/accounts.go",
+    "line": 66
+  },
+  {
+    "symbol": "ErrAccountCoolingDown",
+    "file": "internal/aistudio/accounts.go",
+    "line": 66
+  },
+  {
+    "symbol": "ErrResourceNotFound",
+    "file": "internal/aistudio/accounts.go",
+    "line": 66
+  },
+  {
+    "symbol": "cloneRaw",
+    "file": "internal/aistudio/bidi.go",
+    "line": 840
+  },
+  {
+    "symbol": "RPCError",
+    "file": "internal/aistudio/client.go",
+    "line": 184
+  },
+  {
+    "symbol": "RPCError.ContextOverflow",
+    "file": "internal/aistudio/client.go",
+    "line": 196
+  },
+  {
+    "symbol": "RPCError.accessDenial",
+    "file": "internal/aistudio/client.go",
+    "line": 201
+  },
+  {
+    "symbol": "RPCError.Error",
+    "file": "internal/aistudio/client.go",
+    "line": 209
+  },
+  {
+    "symbol": "RPCError.StatusError",
+    "file": "internal/aistudio/client.go",
+    "line": 220
+  },
+  {
+    "symbol": "RPCError.Unwrap",
+    "file": "internal/aistudio/client.go",
+    "line": 232
+  },
+  {
+    "symbol": "RPCError.HTTPStatus",
+    "file": "internal/aistudio/client.go",
+    "line": 240
+  },
+  {
+    "symbol": "RPCError.RetryAt",
+    "file": "internal/aistudio/client.go",
+    "line": 245
+  },
+  {
+    "symbol": "DecodeRPCError",
+    "file": "internal/aistudio/client.go",
+    "line": 338
+  },
+  {
+    "symbol": "messageRetryDelay",
+    "file": "internal/aistudio/client.go",
+    "line": 376
+  },
+  {
+    "symbol": "decodeRPCErrorMetadata",
+    "file": "internal/aistudio/client.go",
+    "line": 383
+  },
+  {
+    "symbol": "decodeRPCRetryDuration",
+    "file": "internal/aistudio/client.go",
+    "line": 427
+  },
+  {
+    "symbol": "ProtocolEvidenceError",
+    "file": "internal/aistudio/decoder.go",
+    "line": 18
+  },
+  {
+    "symbol": "PromptFeedbackError",
+    "file": "internal/aistudio/decoder.go",
+    "line": 26
+  },
+  {
+    "symbol": "PromptFeedbackError.InputBlocked",
+    "file": "internal/aistudio/decoder.go",
+    "line": 36
+  },
+  {
+    "symbol": "ContentPolicyError",
+    "file": "internal/aistudio/decoder.go",
+    "line": 45
+  },
+  {
+    "symbol": "AbnormalFinishError",
+    "file": "internal/aistudio/decoder.go",
+    "line": 53
+  },
+  {
+    "symbol": "AbnormalFinishError.Error",
+    "file": "internal/aistudio/decoder.go",
+    "line": 61
+  },
+  {
+    "symbol": "ContentPolicyError.Error",
+    "file": "internal/aistudio/decoder.go",
+    "line": 69
+  },
+  {
+    "symbol": "ProtocolEvidenceError.Error",
+    "file": "internal/aistudio/decoder.go",
+    "line": 77
+  },
+  {
+    "symbol": "PromptFeedbackError.Error",
+    "file": "internal/aistudio/decoder.go",
+    "line": 85
+  },
+  {
+    "symbol": "PromptFeedbackError.Unwrap",
+    "file": "internal/aistudio/decoder.go",
+    "line": 93
+  },
+  {
+    "symbol": "errMissingFinishFrame",
+    "file": "internal/aistudio/decoder.go",
+    "line": 98
+  },
+  {
+    "symbol": "StreamInterruptedError",
+    "file": "internal/aistudio/decoder.go",
+    "line": 101
+  },
+  {
+    "symbol": "StreamInterruptedError.Error",
+    "file": "internal/aistudio/decoder.go",
+    "line": 108
+  },
+  {
+    "symbol": "StreamInterruptedError.Unwrap",
+    "file": "internal/aistudio/decoder.go",
+    "line": 113
+  },
+  {
+    "symbol": "streamReadRecorder",
+    "file": "internal/aistudio/decoder.go",
+    "line": 118
+  },
+  {
+    "symbol": "streamReadRecorder.Read",
+    "file": "internal/aistudio/decoder.go",
+    "line": 123
+  },
+  {
+    "symbol": "streamReadRecorder.failure",
+    "file": "internal/aistudio/decoder.go",
+    "line": 132
+  },
+  {
+    "symbol": "sparseJSONReader",
+    "file": "internal/aistudio/decoder.go",
+    "line": 139
+  },
+  {
+    "symbol": "newSparseJSONReader",
+    "file": "internal/aistudio/decoder.go",
+    "line": 148
+  },
+  {
+    "symbol": "sparseJSONReader.Read",
+    "file": "internal/aistudio/decoder.go",
+    "line": 152
+  },
+  {
+    "symbol": "sparseJSONReader.scan",
+    "file": "internal/aistudio/decoder.go",
+    "line": 185
+  },
+  {
+    "symbol": "sparseJSONReader.emptySlot",
+    "file": "internal/aistudio/decoder.go",
+    "line": 221
+  },
+  {
+    "symbol": "decodeJSONValue",
+    "file": "internal/aistudio/decoder.go",
+    "line": 242
+  },
+  {
+    "symbol": "decodeGenerateItems",
+    "file": "internal/aistudio/decoder.go",
+    "line": 260
+  },
+  {
+    "symbol": "errFrameReplay",
+    "file": "internal/aistudio/decoder.go",
+    "line": 287
+  },
+  {
+    "symbol": "failedReader",
+    "file": "internal/aistudio/decoder.go",
+    "line": 290
+  },
+  {
+    "symbol": "failedReader.Read",
+    "file": "internal/aistudio/decoder.go",
+    "line": 292
+  },
+  {
+    "symbol": "replayReader",
+    "file": "internal/aistudio/decoder.go",
+    "line": 297
+  },
+  {
+    "symbol": "replayReader.Read",
+    "file": "internal/aistudio/decoder.go",
+    "line": 303
+  },
+  {
+    "symbol": "frameScanner",
+    "file": "internal/aistudio/decoder.go",
+    "line": 316
+  },
+  {
+    "symbol": "frameScanner.delivered",
+    "file": "internal/aistudio/decoder.go",
+    "line": 331
+  },
+  {
+    "symbol": "frameScanner.fill",
+    "file": "internal/aistudio/decoder.go",
+    "line": 347
+  },
+  {
+    "symbol": "frameScanner.peek",
+    "file": "internal/aistudio/decoder.go",
+    "line": 374
+  },
+  {
+    "symbol": "frameScanner.value",
+    "file": "internal/aistudio/decoder.go",
+    "line": 389
+  },
+  {
+    "symbol": "frameScanner.cut",
+    "file": "internal/aistudio/decoder.go",
+    "line": 444
+  },
+  {
+    "symbol": "frameScanner.decode",
+    "file": "internal/aistudio/decoder.go",
+    "line": 450
+  },
+  {
+    "symbol": "decodeGenerateItemsStandard",
+    "file": "internal/aistudio/decoder.go",
+    "line": 512
+  },
+  {
+    "symbol": "trailerError",
+    "file": "internal/aistudio/decoder.go",
+    "line": 584
+  },
+  {
+    "symbol": "rawArray",
+    "file": "internal/aistudio/decoder.go",
+    "line": 603
+  },
+  {
+    "symbol": "rawString",
+    "file": "internal/aistudio/decoder.go",
+    "line": 611
+  },
+  {
+    "symbol": "splitArray",
+    "file": "internal/aistudio/decoder.go",
+    "line": 620
+  },
+  {
+    "symbol": "canonicalInt64",
+    "file": "internal/aistudio/decoder.go",
+    "line": 660
+  },
+  {
+    "symbol": "rawInt64",
+    "file": "internal/aistudio/decoder.go",
+    "line": 681
+  },
+  {
+    "symbol": "rawFloat64",
+    "file": "internal/aistudio/decoder.go",
+    "line": 696
+  },
+  {
+    "symbol": "rawBool",
+    "file": "internal/aistudio/decoder.go",
+    "line": 708
+  },
+  {
+    "symbol": "rawAt",
+    "file": "internal/aistudio/decoder.go",
+    "line": 722
+  },
+  {
+    "symbol": "isJSONNull",
+    "file": "internal/aistudio/decoder.go",
+    "line": 729
+  },
+  {
+    "symbol": "cloneEvidence",
+    "file": "internal/aistudio/decoder.go",
+    "line": 734
+  },
+  {
+    "symbol": "FrameDecoder",
+    "file": "internal/aistudio/event.go",
+    "line": 13
+  },
+  {
+    "symbol": "NewFrameDecoder",
+    "file": "internal/aistudio/event.go",
+    "line": 37
+  },
+  {
+    "symbol": "FrameDecoder.Decode",
+    "file": "internal/aistudio/event.go",
+    "line": 42
+  },
+  {
+    "symbol": "FrameDecoder.decodeValid",
+    "file": "internal/aistudio/event.go",
+    "line": 52
+  },
+  {
+    "symbol": "withFrame",
+    "file": "internal/aistudio/event.go",
+    "line": 183
+  },
+  {
+    "symbol": "turnResponseID",
+    "file": "internal/aistudio/event.go",
+    "line": 194
+  },
+  {
+    "symbol": "excludeSystemRole",
+    "file": "internal/aistudio/event.go",
+    "line": 218
+  },
+  {
+    "symbol": "decodePromptFeedback",
+    "file": "internal/aistudio/event.go",
+    "line": 229
+  },
+  {
+    "symbol": "decodePromptBlockReason",
+    "file": "internal/aistudio/event.go",
+    "line": 249
+  },
+  {
+    "symbol": "decodeFinishReason",
+    "file": "internal/aistudio/event.go",
+    "line": 268
+  },
+  {
+    "symbol": "FrameDecoder.End",
+    "file": "internal/aistudio/event.go",
+    "line": 318
+  },
+  {
+    "symbol": "FrameDecoder.decodeContent",
+    "file": "internal/aistudio/event.go",
+    "line": 329
+  },
+  {
+    "symbol": "FrameDecoder.decodePart",
+    "file": "internal/aistudio/event.go",
+    "line": 363
+  },
+  {
+    "symbol": "decodeCitations",
+    "file": "internal/aistudio/event.go",
+    "line": 474
+  },
+  {
+    "symbol": "decodeUsage",
+    "file": "internal/aistudio/event.go",
+    "line": 510
+  },
+  {
+    "symbol": "usageDetailPaths",
+    "file": "internal/aistudio/event.go",
+    "line": 576
+  },
+  {
+    "symbol": "evidenceAt",
+    "file": "internal/aistudio/event.go",
+    "line": 579
+  },
+  {
+    "symbol": "modalityNames",
+    "file": "internal/aistudio/event.go",
+    "line": 588
+  },
+  {
+    "symbol": "decodeModalityTokenCounts",
+    "file": "internal/aistudio/event.go",
+    "line": 591
+  },
+  {
+    "symbol": "FrameDecoder.protocolError",
+    "file": "internal/aistudio/event.go",
+    "line": 627
+  },
+  {
+    "symbol": "DecodeGenerateStream",
+    "file": "internal/aistudio/generate.go",
+    "line": 1520
+  },
+  {
+    "symbol": "interactionStatusHTTP",
+    "file": "internal/aistudio/interaction.go",
+    "line": 56
+  },
+  {
+    "symbol": "decodeInlineMedia",
+    "file": "internal/aistudio/media.go",
+    "line": 8
+  },
+  {
+    "symbol": "withMethod",
+    "file": "internal/aistudio/models.go",
+    "line": 1051
+  },
+  {
+    "symbol": "mediaEvent",
+    "file": "internal/aistudio/output.go",
+    "line": 78
+  },
+  {
+    "symbol": "subtractTextTokens",
+    "file": "internal/aistudio/request.go",
+    "line": 164
+  },
+  {
+    "symbol": "stringEnd",
+    "file": "internal/aistudio/runtime_native.go",
+    "line": 332
+  },
+  {
+    "symbol": "harmCategories",
+    "file": "internal/aistudio/safety.go",
+    "line": 10
+  },
+  {
+    "symbol": "harmProbabilities",
+    "file": "internal/aistudio/safety.go",
+    "line": 30
+  },
+  {
+    "symbol": "decodeSafetyRatings",
+    "file": "internal/aistudio/safety.go",
+    "line": 33
+  },
+  {
+    "symbol": "serverToolTypes",
+    "file": "internal/aistudio/server_tools.go",
+    "line": 10
+  },
+  {
+    "symbol": "urlContextGrounding",
+    "file": "internal/aistudio/server_tools.go",
+    "line": 27
+  },
+  {
+    "symbol": "decodeServerToolStep",
+    "file": "internal/aistudio/server_tools.go",
+    "line": 86
+  },
+  {
+    "symbol": "stopSequenceMatcher",
+    "file": "internal/aistudio/stop.go",
+    "line": 8
+  },
+  {
+    "symbol": "newStopSequenceMatcher",
+    "file": "internal/aistudio/stop.go",
+    "line": 14
+  },
+  {
+    "symbol": "stopSequenceMatcher.write",
+    "file": "internal/aistudio/stop.go",
+    "line": 47
+  },
+  {
+    "symbol": "stopSequenceMatcher.flush",
+    "file": "internal/aistudio/stop.go",
+    "line": 74
+  },
+  {
+    "symbol": "stopSequenceMatcher.boundary",
+    "file": "internal/aistudio/stop.go",
+    "line": 80
+  },
+  {
+    "symbol": "decodeExecutableCode",
+    "file": "internal/aistudio/tool_events.go",
+    "line": 9
+  },
+  {
+    "symbol": "decodeCodeExecutionResult",
+    "file": "internal/aistudio/tool_events.go",
+    "line": 32
+  },
+  {
+    "symbol": "decodeGroundingMetadata",
+    "file": "internal/aistudio/tool_events.go",
+    "line": 63
+  },
+  {
+    "symbol": "decodeSearchEntryPoint",
+    "file": "internal/aistudio/tool_events.go",
+    "line": 131
+  },
+  {
+    "symbol": "decodeGroundingChunks",
+    "file": "internal/aistudio/tool_events.go",
+    "line": 152
+  },
+  {
+    "symbol": "decodeGroundingChunk",
+    "file": "internal/aistudio/tool_events.go",
+    "line": 169
+  },
+  {
+    "symbol": "decodeGroundingSupports",
+    "file": "internal/aistudio/tool_events.go",
+    "line": 209
+  },
+  {
+    "symbol": "decodeGroundingSegment",
+    "file": "internal/aistudio/tool_events.go",
+    "line": 261
+  },
+  {
+    "symbol": "validateFunctionCall",
+    "file": "internal/aistudio/tools.go",
+    "line": 400
+  },
+  {
+    "symbol": "decodeFunctionCall",
+    "file": "internal/aistudio/tools.go",
+    "line": 407
+  },
+  {
+    "symbol": "decodeWireStruct",
+    "file": "internal/aistudio/tools.go",
+    "line": 664
+  },
+  {
+    "symbol": "decodeWireStructObject",
+    "file": "internal/aistudio/tools.go",
+    "line": 673
+  },
+  {
+    "symbol": "decodeWireValue",
+    "file": "internal/aistudio/tools.go",
+    "line": 709
+  },
+  {
+    "symbol": "decodeWireList",
+    "file": "internal/aistudio/tools.go",
+    "line": 757
+  },
+  {
+    "symbol": "decodeTranscriptMetadata",
+    "file": "internal/aistudio/transcribe.go",
+    "line": 100
+  },
+  {
+    "symbol": "decodeTranscriptWord",
+    "file": "internal/aistudio/transcribe.go",
+    "line": 138
+  },
+  {
+    "symbol": "decodeTranscriptDuration",
+    "file": "internal/aistudio/transcribe.go",
+    "line": 173
+  },
+  {
+    "symbol": "Blob",
+    "file": "internal/aistudio/types.go",
+    "line": 22
+  },
+  {
+    "symbol": "ExternalMedia",
+    "file": "internal/aistudio/types.go",
+    "line": 28
+  },
+  {
+    "symbol": "FileRef",
+    "file": "internal/aistudio/types.go",
+    "line": 34
+  },
+  {
+    "symbol": "UploadRef",
+    "file": "internal/aistudio/types.go",
+    "line": 41
+  },
+  {
+    "symbol": "VideoMetadata",
+    "file": "internal/aistudio/types.go",
+    "line": 49
+  },
+  {
+    "symbol": "ServerToolStep",
+    "file": "internal/aistudio/types.go",
+    "line": 56
+  },
+  {
+    "symbol": "FunctionCall",
+    "file": "internal/aistudio/types.go",
+    "line": 64
+  },
+  {
+    "symbol": "FunctionResult",
+    "file": "internal/aistudio/types.go",
+    "line": 72
+  },
+  {
+    "symbol": "ExecutableCode",
+    "file": "internal/aistudio/types.go",
+    "line": 81
+  },
+  {
+    "symbol": "CodeExecutionResult",
+    "file": "internal/aistudio/types.go",
+    "line": 88
+  },
+  {
+    "symbol": "SearchEntryPoint",
+    "file": "internal/aistudio/types.go",
+    "line": 95
+  },
+  {
+    "symbol": "GroundingChunk",
+    "file": "internal/aistudio/types.go",
+    "line": 101
+  },
+  {
+    "symbol": "GroundingSegment",
+    "file": "internal/aistudio/types.go",
+    "line": 121
+  },
+  {
+    "symbol": "GroundingSupport",
+    "file": "internal/aistudio/types.go",
+    "line": 129
+  },
+  {
+    "symbol": "GroundingMetadata",
+    "file": "internal/aistudio/types.go",
+    "line": 140
+  },
+  {
+    "symbol": "URLMetadata",
+    "file": "internal/aistudio/types.go",
+    "line": 152
+  },
+  {
+    "symbol": "Part",
+    "file": "internal/aistudio/types.go",
+    "line": 158
+  },
+  {
+    "symbol": "SpeechMetadata",
+    "file": "internal/aistudio/types.go",
+    "line": 185
+  },
+  {
+    "symbol": "Usage",
+    "file": "internal/aistudio/types.go",
+    "line": 599
+  },
+  {
+    "symbol": "ModalityTokenCount",
+    "file": "internal/aistudio/types.go",
+    "line": 612
+  },
+  {
+    "symbol": "UsageDetails",
+    "file": "internal/aistudio/types.go",
+    "line": 618
+  },
+  {
+    "symbol": "UsageDetails.present",
+    "file": "internal/aistudio/types.go",
+    "line": 633
+  },
+  {
+    "symbol": "Citation",
+    "file": "internal/aistudio/types.go",
+    "line": 638
+  },
+  {
+    "symbol": "TranscriptDuration",
+    "file": "internal/aistudio/types.go",
+    "line": 647
+  },
+  {
+    "symbol": "TranscriptWord",
+    "file": "internal/aistudio/types.go",
+    "line": 653
+  },
+  {
+    "symbol": "TranscriptMetadata",
+    "file": "internal/aistudio/types.go",
+    "line": 660
+  },
+  {
+    "symbol": "EventKind",
+    "file": "internal/aistudio/types.go",
+    "line": 667
+  },
+  {
+    "symbol": "EventText",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventReasoning",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventToolCall",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventServerToolCall",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventServerToolResponse",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventExecutableCode",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventCodeExecutionResult",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventGrounding",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventCitation",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventMedia",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventThoughtSignature",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventUsage",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventFinish",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "EventError",
+    "file": "internal/aistudio/types.go",
+    "line": 669
+  },
+  {
+    "symbol": "Event",
+    "file": "internal/aistudio/types.go",
+    "line": 701
+  },
+  {
+    "symbol": "SafetyRating",
+    "file": "internal/aistudio/types.go",
+    "line": 736
+  },
+  {
+    "symbol": "ErrRegionNotSupported",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 18
+  },
+  {
+    "symbol": "ErrAgeRequirement",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 21
+  },
+  {
+    "symbol": "ErrWorkspaceDisabled",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 24
+  },
+  {
+    "symbol": "ErrAccountVerification",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 30
+  },
+  {
+    "symbol": "AvailableRegionsURL",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 32
+  },
+  {
+    "symbol": "AgeRequirementsURL",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 32
+  },
+  {
+    "symbol": "WorkspaceURL",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 32
+  },
+  {
+    "symbol": "AccountVerificationURL",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 32
+  },
+  {
+    "symbol": "AccessDenial",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 44
+  },
+  {
+    "symbol": "AccessDenial.Error",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 49
+  },
+  {
+    "symbol": "AccessDenial.Unwrap",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 53
+  },
+  {
+    "symbol": "DenialForMessage",
+    "file": "internal/camoufoxnative/types.go",
+    "line": 58
+  }
+]

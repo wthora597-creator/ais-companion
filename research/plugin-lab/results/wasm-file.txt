@@ -1,0 +1,3 @@
+6965003 /workspace/scratch/TauriTavern/tests/helpers/fixtures/extensions/ais-wasm-r3/decode.wasm
+1923284
+53c27677e14a910a6e6169407eb69a4778a7766f063c5aa74fc5c5aeda7ae94c  /workspace/scratch/TauriTavern/tests/helpers/fixtures/extensions/ais-wasm-r3/decode.wasm

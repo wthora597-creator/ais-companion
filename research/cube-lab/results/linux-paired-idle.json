@@ -1,0 +1,417 @@
+{
+  "environment": {
+    "os": "Linux",
+    "kernel": "6.18.64",
+    "arch": "x86_64",
+    "idle_seconds": 5,
+    "mag_binary": {
+      "bytes": 81889832,
+      "sha256": "2ccc78285dead356c5d43a9896248484fe65cce0d64c8f22def2c61594266ee0"
+    },
+    "cube_binary": {
+      "bytes": 54711808,
+      "sha256": "66a5e9ce9c73fb1ccde5a60867cb1e30593b6792e86441a369f0dbe46111ed64"
+    }
+  },
+  "measurements": {
+    "mag": {
+      "startup": [
+        {
+          "ready_ms": 89.934,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 66.321,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 48.323,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 49.963,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 48.066,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 49.94,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 47.723,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 52.756,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 44.189,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 54.751,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 52.177,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 48.383,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "exit_code": 0
+        }
+      ],
+      "idle": [
+        {
+          "ready_ms": 52.452,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "processes": [
+            {
+              "pid": 12417,
+              "exe": "/workspace/scratch/release-ais/aistudio2api-v0.3.16-linux-amd64/aistudio2api",
+              "rss_kib": 47512,
+              "pss_kib": 47500,
+              "rss_hwm_kib": 47512,
+              "uss_kib": 47496,
+              "cpu_ms": 50.0
+            }
+          ],
+          "tree": {
+            "rss_kib": 47512,
+            "pss_kib": 47500,
+            "uss_kib": 47496,
+            "cpu_ms": 50.0
+          },
+          "idle_cpu_ms": 0.0,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 50.195,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "processes": [
+            {
+              "pid": 12476,
+              "exe": "/workspace/scratch/release-ais/aistudio2api-v0.3.16-linux-amd64/aistudio2api",
+              "rss_kib": 47856,
+              "pss_kib": 47844,
+              "rss_hwm_kib": 47856,
+              "uss_kib": 47840,
+              "cpu_ms": 50.0
+            }
+          ],
+          "tree": {
+            "rss_kib": 47856,
+            "pss_kib": 47844,
+            "uss_kib": 47840,
+            "cpu_ms": 50.0
+          },
+          "idle_cpu_ms": 0.0,
+          "exit_code": 0
+        },
+        {
+          "ready_ms": 54.756,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 1,
+          "processes": [
+            {
+              "pid": 12483,
+              "exe": "/workspace/scratch/release-ais/aistudio2api-v0.3.16-linux-amd64/aistudio2api",
+              "rss_kib": 47588,
+              "pss_kib": 47576,
+              "rss_hwm_kib": 47588,
+              "uss_kib": 47572,
+              "cpu_ms": 50.0
+            }
+          ],
+          "tree": {
+            "rss_kib": 47588,
+            "pss_kib": 47576,
+            "uss_kib": 47572,
+            "cpu_ms": 50.0
+          },
+          "idle_cpu_ms": 0.0,
+          "exit_code": 0
+        }
+      ],
+      "median_ready_ms": 49.951499999999996,
+      "median_tree_idle": {
+        "rss_kib": 47588,
+        "pss_kib": 47576,
+        "uss_kib": 47572
+      }
+    },
+    "cube": {
+      "startup": [
+        {
+          "ready_ms": 708.192,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 564.757,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 696.642,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 520.873,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 543.545,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 537.298,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 663.959,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 608.211,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 607.259,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 565.213,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 625.737,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 510.797,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "exit_code": -15
+        }
+      ],
+      "idle": [
+        {
+          "ready_ms": 626.897,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "processes": [
+            {
+              "pid": 12425,
+              "exe": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3.12",
+              "rss_kib": 60008,
+              "pss_kib": 56578,
+              "rss_hwm_kib": 60008,
+              "uss_kib": 53952,
+              "cpu_ms": 650.0
+            },
+            {
+              "pid": 12426,
+              "exe": "/workspace/scratch/cube-public/source/waa-signer/bin/waa-signer",
+              "rss_kib": 14632,
+              "pss_kib": 14624,
+              "rss_hwm_kib": 14632,
+              "uss_kib": 14624,
+              "cpu_ms": 0.0
+            }
+          ],
+          "tree": {
+            "rss_kib": 74640,
+            "pss_kib": 71202,
+            "uss_kib": 68576,
+            "cpu_ms": 650.0
+          },
+          "idle_cpu_ms": 40.0,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 527.477,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "processes": [
+            {
+              "pid": 12467,
+              "exe": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3.12",
+              "rss_kib": 59612,
+              "pss_kib": 56182,
+              "rss_hwm_kib": 59624,
+              "uss_kib": 53556,
+              "cpu_ms": 550.0
+            },
+            {
+              "pid": 12468,
+              "exe": "/workspace/scratch/cube-public/source/waa-signer/bin/waa-signer",
+              "rss_kib": 14736,
+              "pss_kib": 14728,
+              "rss_hwm_kib": 14736,
+              "uss_kib": 14728,
+              "cpu_ms": 0.0
+            }
+          ],
+          "tree": {
+            "rss_kib": 74348,
+            "pss_kib": 70910,
+            "uss_kib": 68284,
+            "cpu_ms": 550.0
+          },
+          "idle_cpu_ms": 40.0,
+          "exit_code": -15
+        },
+        {
+          "ready_ms": 691.62,
+          "health": {
+            "status": "ok"
+          },
+          "process_count": 2,
+          "processes": [
+            {
+              "pid": 12491,
+              "exe": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3.12",
+              "rss_kib": 59396,
+              "pss_kib": 55966,
+              "rss_hwm_kib": 59396,
+              "uss_kib": 53340,
+              "cpu_ms": 690.0
+            },
+            {
+              "pid": 12492,
+              "exe": "/workspace/scratch/cube-public/source/waa-signer/bin/waa-signer",
+              "rss_kib": 14616,
+              "pss_kib": 14608,
+              "rss_hwm_kib": 14616,
+              "uss_kib": 14608,
+              "cpu_ms": 0.0
+            }
+          ],
+          "tree": {
+            "rss_kib": 74012,
+            "pss_kib": 70574,
+            "uss_kib": 67948,
+            "cpu_ms": 690.0
+          },
+          "idle_cpu_ms": 10.0,
+          "exit_code": -15
+        }
+      ],
+      "median_ready_ms": 586.236,
+      "median_tree_idle": {
+        "rss_kib": 74348,
+        "pss_kib": 70910,
+        "uss_kib": 68284
+      }
+    }
+  }
+}

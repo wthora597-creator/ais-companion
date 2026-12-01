@@ -1,0 +1,53 @@
+{
+  "cases": [
+    {
+      "cpu_total_ms": 22.124000000000002,
+      "frames": 256,
+      "p50_ms": 0.598525,
+      "p95_ms": 1.194586,
+      "request_bytes": 16423,
+      "response_bytes": 14356
+    },
+    {
+      "cpu_total_ms": 266.047,
+      "frames": 4096,
+      "p50_ms": 8.319774500000001,
+      "p95_ms": 9.351633,
+      "request_bytes": 16423,
+      "response_bytes": 229396
+    },
+    {
+      "cpu_total_ms": 25.64300000000003,
+      "frames": 256,
+      "p50_ms": 0.742226,
+      "p95_ms": 1.039569,
+      "request_bytes": 131111,
+      "response_bytes": 14356
+    },
+    {
+      "cpu_total_ms": 277.232,
+      "frames": 4096,
+      "p50_ms": 8.4289015,
+      "p95_ms": 11.559929,
+      "request_bytes": 131111,
+      "response_bytes": 229396
+    },
+    {
+      "cpu_total_ms": 95.90599999999995,
+      "frames": 256,
+      "p50_ms": 2.899838,
+      "p95_ms": 3.549949,
+      "request_bytes": 1048615,
+      "response_bytes": 14356
+    },
+    {
+      "cpu_total_ms": 370.40999999999997,
+      "frames": 4096,
+      "p50_ms": 10.991577,
+      "p95_ms": 14.224101,
+      "request_bytes": 1048615,
+      "response_bytes": 229396
+    }
+  ],
+  "max_rss_kib": 15968
+}

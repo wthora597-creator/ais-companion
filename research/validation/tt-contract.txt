@@ -1,0 +1,16 @@
+✔ bounded capability gate requires the exact protocol-v1 participant identity (1.304863ms)
+✔ Custom Gemini preview follows version, model and streaming URL rules without credentials (1.714429ms)
+✔ discovery excludes unavailable manifests and activation preserves required renderer errors (452.85984ms)
+✔ /api/extensions/branches preserves the upstream response shape (23.862248ms)
+✔ /api/extensions/switch returns an empty 204 response (0.418609ms)
+✔ extension script loading waits for top-level await evaluation (1.879437ms)
+✔ writes preserve call-time values and normalize Blob inputs (3.520364ms)
+✔ JSON lookup distinguishes missing from null and rejects malformed UTF-8 (8.223699ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1512.376885

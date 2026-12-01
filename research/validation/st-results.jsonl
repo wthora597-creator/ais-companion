@@ -1,0 +1,2 @@
+{"model":"probe-model","text":["你","你好","你好"],"first":"你","abortName":"AbortError","error":"Got response status 429","settingsEvents":3,"cancelBeforeEnd":true,"fixtureSecretStoredInPlainJSON":true}
+{"stMockFrontendToFirstYield":[{"promptBytes":1024,"n":20,"p50Ms":11.300000000046566,"p95Ms":20},{"promptBytes":131072,"n":20,"p50Ms":23.300000000046566,"p95Ms":35.59999999997672},{"promptBytes":1048576,"n":20,"p50Ms":79.59999999997672,"p95Ms":110}]}

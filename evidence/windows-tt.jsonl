@@ -1,0 +1,1 @@
+{"model":"ais-offline","normal":{"status":200,"done":true,"text":"本地响应🙂"},"firstText":true,"cancelled":true,"recovered":{"status":200,"done":true,"text":"本地响应🙂"},"quota":{"status":200,"done":true,"text":"[API 错误]\nCustom OpenAI endpoint failed with status 429: The configured fixture returned a quota error."}}

@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+
+const host = process.env.AIS_ST_FIXTURE_URL || 'http://127.0.0.1:18827';
+const input = [[[[[[[[null,"你好🙂 typed host"]],"model"]]]],[[[null,1]]]],[0]];
+const target = host + '/api/plugins/ais-fixture/decode';
+const credentials = await fetch(host + '/csrf-token');
+assert.equal(credentials.status, 200);
+const token = (await credentials.json()).token;
+const cookie = credentials.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
+const body = JSON.stringify({ frames: JSON.stringify(input) });
+const bad = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+assert.equal(bad.status, 403);
+const started = performance.now();
+const response = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token, Cookie: cookie }, body });
+assert.equal(response.status, 200);
+const result = await response.json();
+assert.equal(result.deltas, 1);
+assert.equal(result.textBytes, Buffer.byteLength('你好🙂 typed host'));
+if (process.env.AIS_ST_FIXTURE_PID) assert.equal(result.pid, Number(process.env.AIS_ST_FIXTURE_PID));
+console.log(JSON.stringify({ ...result, unauthorizedWithoutCsrf: bad.status, requestMs: performance.now() - started }));

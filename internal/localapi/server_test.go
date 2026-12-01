@@ -1,0 +1,191 @@
+package localapi
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Mag1cFall/AIStudio2API/companion/internal/core"
+)
+
+func pairingKey(t *testing.T) string {
+	t.Helper()
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+const stream = `{"model":"ais-offline","stream":true,"messages":[{"role":"user","content":"测试"}]}`
+
+func send(t *testing.T, method, url, key, host, origin, body string) *http.Response {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host != "" {
+		req.Host = host
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { res.Body.Close() })
+	return res
+}
+
+func TestLoopbackAndStream(t *testing.T) {
+	key := pairingKey(t)
+	if unexpected, err := Start("0.0.0.0:0", key); err == nil {
+		unexpected.Stop()
+		t.Fatal("accepted non-loopback bind")
+	}
+	s, err := Start("127.0.0.1:0", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	health := strings.TrimSuffix(s.BaseURL(), "/v1") + "/health"
+	for _, test := range []struct {
+		path, token, host, origin string
+		status                    int
+		cors                      string
+	}{
+		{health, "", "", "http://127.0.0.1:8000", 200, "http://127.0.0.1:8000"},
+		{health, "", "", "https://example.com", 403, ""},
+		{health, "", "attacker.invalid", "", 403, ""},
+		{s.BaseURL() + "/models", "", "", "", 401, ""},
+		{s.BaseURL() + "/models", pairingKey(t), "", "", 401, ""},
+		{s.BaseURL() + "/models", key, "", "http://127.0.0.1:8000", 401, ""},
+		{s.BaseURL() + "/models", key, "", "", 200, ""},
+	} {
+		res := send(t, http.MethodGet, test.path, test.token, test.host, test.origin, "")
+		if res.StatusCode != test.status || res.Header.Get("Access-Control-Allow-Origin") != test.cors {
+			t.Fatalf("expected %d/%q, got %d/%q", test.status, test.cors, res.StatusCode, res.Header.Get("Access-Control-Allow-Origin"))
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+	}
+	base := s.BaseURL() + "/chat/completions"
+	res := send(t, "POST", base, key, "", "", stream)
+	body, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != 200 || !bytes.Contains(body, []byte("本地")) ||
+		!bytes.Contains(body, []byte("响应🙂")) || !bytes.Contains(body, []byte(`"finish_reason":"stop"`)) ||
+		bytes.Count(body, []byte("data: [DONE]")) != 1 {
+		t.Fatalf("bad stream (%v): %s", err, body)
+	}
+	res = send(t, "POST", base, key, "", "", strings.Replace(stream, "true", "false", 1))
+	body, err = io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != 200 || !bytes.Contains(body, []byte("本地响应🙂")) {
+		t.Fatalf("bad completion (%v): %s", err, body)
+	}
+}
+
+type heldEngine struct{ exit, close chan struct{} }
+
+func (e *heldEngine) Name() string { return "held-engine" }
+func (e *heldEngine) Close()       { close(e.close) }
+func (e *heldEngine) Generate(ctx context.Context, _ []core.Message, emit func(string) error) (string, error) {
+	if err := emit("first"); err != nil {
+		return "", err
+	}
+	<-ctx.Done()
+	e.exit <- struct{}{}
+	return "", ctx.Err()
+}
+
+func TestCancelAndStopDrain(t *testing.T) {
+	engine := &heldEngine{exit: make(chan struct{}, 2), close: make(chan struct{})}
+	key := pairingKey(t)
+	factory := func() (core.Generator, error) { return engine, nil }
+	s, err := start("127.0.0.1:0", key, factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	base := s.BaseURL() + "/chat/completions"
+	res := send(t, "POST", base, key, "", "", stream)
+	reader := bufio.NewReader(res.Body)
+	if line, err := reader.ReadString('\n'); err != nil || !strings.Contains(line, "first") {
+		t.Fatalf("missing first delta %q: %v", line, err)
+	}
+	busy := send(t, "POST", base, key, "", "", stream)
+	if busy.StatusCode != 429 {
+		t.Fatalf("concurrent request expected 429, got %d", busy.StatusCode)
+	}
+	res.Body.Close()
+	select {
+	case <-engine.exit:
+	case <-time.After(time.Second):
+		t.Fatal("upstream still waiting after disconnect")
+	}
+	for deadline := time.Now().Add(time.Second); ; {
+		res = send(t, "POST", base, key, "", "", stream)
+		if res.StatusCode != 429 {
+			break
+		}
+		res.Body.Close()
+		if time.Now().After(deadline) {
+			t.Fatal("request slot not released")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	s.Stop()
+	<-engine.exit
+	<-engine.close
+}
+
+type errorEngine struct{ afterFirst bool }
+
+func (errorEngine) Name() string { return "error-engine" }
+func (errorEngine) Close()       {}
+func (e errorEngine) Generate(_ context.Context, _ []core.Message, emit func(string) error) (string, error) {
+	if e.afterFirst {
+		_ = emit("first")
+		return "", errors.New("private internal debug text")
+	}
+	return "", core.ErrQuota
+}
+
+func TestErrorTerminal(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		key := pairingKey(t)
+		s, err := start("127.0.0.1:0", key, func() (core.Generator, error) { return errorEngine{afterFirst: partial}, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Stop)
+		res := send(t, "POST", s.BaseURL()+"/chat/completions", key, "", "", stream)
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if partial && (bytes.Count(body, []byte(`"type":"generation_failed"`)) != 1 || bytes.Contains(body, []byte("[DONE]"))) {
+			t.Fatalf("invalid SSE terminal: %s", body)
+		}
+		if !partial && res.StatusCode != 429 {
+			t.Fatalf("expected 429, got %d", res.StatusCode)
+		}
+		if bytes.Contains(body, []byte("private internal")) {
+			t.Fatal("internal diagnostics leaked")
+		}
+	}
+}

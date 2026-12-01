@@ -1,0 +1,18 @@
+✔ byte stream delivers host chunks until an empty read, then closes once (39.323389ms)
+▶ byte stream closes the resource when a read fails
+  ✔ read rejection (0.88445ms)
+  ✔ non-binary response (0.446712ms)
+✔ byte stream closes the resource when a read fails (2.067309ms)
+✔ read failure retains both the original and cleanup errors (0.598691ms)
+✔ close failure is not a successful end of stream (0.493332ms)
+✔ cancelling during a read closes once and delivers no data (0.50487ms)
+✔ /proxy sends the page request to the target in either URL form (43.084405ms)
+✔ /proxy returns the target response with its body streamed from the host (6.864905ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 250.173599

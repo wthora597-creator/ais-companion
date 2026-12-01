@@ -1,0 +1,10 @@
+/workspace/scratch/migration-toolchain/ais_fixture-android.node: ELF 64-bit LSB shared object, ARM aarch64, version 1 (SYSV), dynamically linked, for Android 26, built by NDK r29 (14206865), not stripped
+ 0x000000000000001d (RUNPATH)            Library runpath: [$ORIGIN]
+ 0x0000000000000001 (NEEDED)             Shared library: [libaisfixture-android.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libdl.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so]
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x000b10 0x000b10 R E 0x4000
+  LOAD           0x000b10 0x0000000000004b10 0x0000000000004b10 0x000218 0x0004f0 RW  0x4000
+20d18569f1582cddf416db83acd237ac4f80dd1c436c998914e8faa9fc30ce5d  /workspace/scratch/migration-toolchain/ais_fixture-android.node
+d4134e8a7d48017838e23caba037145114c7a85a2aaaf70f2d0e8070ffebb751  /workspace/scratch/migration-toolchain/aisfixture.dll
+bf3a847d247178bf69cd294f32d8d90cb56c60915431e91b39a1b38f7ae95575  /workspace/scratch/migration-toolchain/libaisfixture-android.so

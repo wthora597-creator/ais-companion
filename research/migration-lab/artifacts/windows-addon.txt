@@ -1,0 +1,10 @@
+/workspace/scratch/migration-toolchain/ais_fixture-windows.node: PE32+ executable for MS Windows 6.00 (DLL), x86-64, 7 sections
+	DLL Name: aisfixture.dll
+	DLL Name: node.exe
+	DLL Name: api-ms-win-crt-runtime-l1-1-0.dll
+	DLL Name: KERNEL32.dll
+	DLL Name: api-ms-win-crt-stdio-l1-1-0.dll
+	DLL Name: api-ms-win-crt-heap-l1-1-0.dll
+	DLL Name: api-ms-win-crt-string-l1-1-0.dll
+	[   0] +base[   1]  0000 napi_register_module_v1
+92a0f33e94060f133e5cb3d8cd650d75650c08fe68abb74a0e3751e2e62aaaec  /workspace/scratch/migration-toolchain/ais_fixture-windows.node

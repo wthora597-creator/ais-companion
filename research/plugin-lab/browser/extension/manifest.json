@@ -1,0 +1,9 @@
+{
+  "display_name": "AIS offline Worker fixture",
+  "version": "0.0.1",
+  "author": "Local validation",
+  "loading_order": 110,
+  "js": "index.js",
+  "requires": [],
+  "optional": []
+}

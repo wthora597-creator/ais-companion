@@ -1,0 +1,6 @@
+=== RUN   TestReceive
+--- PASS: TestReceive (0.00s)
+=== RUN   TestCancelWhileSourceIsWaiting
+--- PASS: TestCancelWhileSourceIsWaiting (0.00s)
+PASS
+ok  	example.com/ais-migration-lab/core	0.007s

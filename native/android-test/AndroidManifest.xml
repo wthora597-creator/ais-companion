@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.ais.local.companion.test">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <application android:label="AIS prototype verification"/>
+    <instrumentation android:name="app.ais.local.companion.OfflineProbe"
+                     android:targetPackage="app.ais.local.companion" />
+</manifest>

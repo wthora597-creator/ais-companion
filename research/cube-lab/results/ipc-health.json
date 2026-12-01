@@ -1,0 +1,10 @@
+{
+  "engine": "spidermonkey-152",
+  "active_workers": 0,
+  "first_health_ms": 14.260075000038341,
+  "concurrent_correlated_health": 100,
+  "concurrent_health_wall_ms": 3.9141160000326636,
+  "child_crash_recovered": true,
+  "replacement_exited_cleanly": true,
+  "shutdown_ms": 0.5881750000185093
+}

@@ -1,0 +1,54 @@
+
+start   build started...
+ready   built in 0.68s
+---
+tool: "@rstest/core@0.12.6"
+timestamp: "2026-11-30T23:16:20.643Z"
+runtime: {"node":"v24.22.3","platform":"linux","cwd":"/workspace/scratch/TauriTavern"}
+---
+
+# Rstest Test Execution Report
+
+## Summary
+
+```json
+{
+  "status": "pass",
+  "counts": {
+    "testFiles": 1,
+    "failedFiles": 0,
+    "tests": 2,
+    "failedTests": 0,
+    "passedTests": 2,
+    "skippedTests": 0,
+    "todoTests": 0
+  },
+  "durationMs": {
+    "total": 9436,
+    "build": 832,
+    "tests": 8604
+  },
+  "snapshot": {
+    "added": 0,
+    "updated": 0,
+    "unmatched": 0,
+    "removed": 0,
+    "unchecked": 0
+  }
+}
+```
+
+## Tests
+
+### Passed
+
+- tests/webview/ais-wasm-r3.test.mjs :: third-party Worker on windows browser fixture
+- tests/webview/ais-wasm-r3.test.mjs :: third-party Worker on android browser fixture
+
+### Skipped
+
+None.
+
+## Failures
+
+No test failures reported.

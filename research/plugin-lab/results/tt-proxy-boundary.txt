@@ -1,0 +1,11 @@
+✔ ordinary fetch aborts before headers, but proxy transport has no early cancel command (47.134147ms)
+✔ ordinary fetch cancellation stops a blocked read after the first bytes (3.717157ms)
+✔ normal chat route keeps its existing generation dispatch and no per-provider callback (1.449092ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 155.687124

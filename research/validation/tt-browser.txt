@@ -1,0 +1,61 @@
+
+start   build started...
+ready   built in 2.14s
+---
+tool: "@rstest/core@0.12.6"
+timestamp: "2026-11-30T22:20:59.398Z"
+runtime: {"node":"v24.22.3","platform":"linux","cwd":"/workspace/scratch/TauriTavern"}
+---
+
+# Rstest Test Execution Report
+
+## Summary
+
+```json
+{
+  "status": "pass",
+  "counts": {
+    "testFiles": 3,
+    "failedFiles": 0,
+    "tests": 9,
+    "failedTests": 0,
+    "passedTests": 9,
+    "skippedTests": 0,
+    "todoTests": 0
+  },
+  "durationMs": {
+    "total": 28379,
+    "build": 3643,
+    "tests": 24736
+  },
+  "snapshot": {
+    "added": 0,
+    "updated": 0,
+    "unmatched": 0,
+    "removed": 0,
+    "unchecked": 0
+  }
+}
+```
+
+## Tests
+
+### Passed
+
+- tests/webview/fetch-abort-contract.test.mjs :: fetch interceptor rejects immediately when AbortSignal is already aborted
+- tests/webview/fetch-abort-contract.test.mjs :: fetch interceptor rejects when AbortSignal is aborted while routed request is pending
+- tests/webview/fetch-abort-contract.test.mjs :: fetch abort remains active after headers while a consumer reads the body
+- tests/webview/web-host-session.test.mjs :: Web Host preserves desktop session edits and replayed replies across reload
+- tests/webview/web-host-session.test.mjs :: Web Host preserves mobile session edits and replayed replies across reload
+- tests/webview/web-host-session.test.mjs :: Web Host stream reads replay an unacknowledged cursor and cancellation releases a blocked read
+- tests/webview/web-host-startup.test.mjs :: Web Host starts the desktop app and opens its character chat
+- tests/webview/web-host-startup.test.mjs :: Web Host starts the mobile app and opens its character chat
+- tests/webview/web-host-startup.test.mjs :: Web Host distinguishes a missing chat from an empty chat file
+
+### Skipped
+
+None.
+
+## Failures
+
+No test failures reported.

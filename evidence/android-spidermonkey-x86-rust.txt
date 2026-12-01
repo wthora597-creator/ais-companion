@@ -1,0 +1,100 @@
+   Compiling proc-macro2 v1.0.101
+   Compiling unicode-ident v1.0.12
+   Compiling stable_deref_trait v1.2.0
+   Compiling writeable v0.6.2
+   Compiling litemap v0.8.0
+   Compiling icu_locale_data v2.1.1
+   Compiling smallvec v1.15.2
+   Compiling target-features v0.1.6
+   Compiling libm v0.2.6
+   Compiling icu_properties_data v2.1.2 (/home/developer/ais-companion-work/firefox/third_party/rust/icu_properties_data)
+   Compiling rustversion v1.0.19
+   Compiling unicode-bidi v0.3.15 (https://github.com/servo/unicode-bidi?rev=ca612daf1c08c53abe07327cb3e6ef6e0a760f0c#ca612daf)
+   Compiling quote v1.0.40
+   Compiling syn v2.0.106
+   Compiling icu_normalizer_data v2.1.1 (/home/developer/ais-companion-work/firefox/third_party/rust/icu_normalizer_data)
+   Compiling serde_core v1.0.228
+   Compiling encoding_rs v0.8.40
+   Compiling core_maths v0.1.0
+   Compiling serde v1.0.228
+   Compiling icu_calendar_data v2.1.1
+   Compiling synstructure v0.13.1
+   Compiling mozbuild v0.1.0 (/home/developer/ais-companion-work/firefox/build/rust/mozbuild)
+   Compiling write16 v1.0.0
+   Compiling find-msvc-tools v0.1.12
+   Compiling cfg-if v1.0.0
+   Compiling shlex v2.0.1
+   Compiling icu_collator_data v2.1.1 (/home/developer/ais-companion-work/firefox/third_party/rust/icu_collator_data)
+   Compiling scopeguard v1.2.0
+   Compiling core_detect v1.0.0
+   Compiling semver v1.0.28
+   Compiling simdutf8 v0.1.5
+   Compiling icu_casemap_data v2.1.1
+   Compiling typenum v1.16.0
+   Compiling multiversion_no_op v1.0.0
+   Compiling rustc_version v0.4.0
+   Compiling cc v1.4.5 (/home/developer/ais-companion-work/firefox/third_party/rust/cc)
+   Compiling strck v1.0.0
+   Compiling ixdtf v0.6.4
+   Compiling icu_segmenter_data v2.1.1 (/home/developer/ais-companion-work/firefox/intl/icu_segmenter_data)
+   Compiling mozglue-static v0.1.0 (/home/developer/ais-companion-work/firefox/mozglue/static/rust)
+   Compiling encoding_c v0.9.8
+   Compiling encoding_c_mem v0.2.6
+   Compiling arrayvec v0.7.6
+   Compiling leb128fmt v0.1.0
+   Compiling diplomat-runtime v0.14.0
+warning: mozglue-static@0.1.0: In file included from wrappers.cpp:12:
+warning: mozglue-static@0.1.0: In file included from /mnt/d/android-build/ais-companion-mozjs/obj-x86/dist/include/mozilla/mozalloc_oom.h:8:
+warning: mozglue-static@0.1.0: /mnt/d/android-build/ais-companion-mozjs/obj-x86/dist/include/mozilla/mozalloc.h:168:34: warning: unused parameter 'aOldSize' [-Wunused-parameter]
+warning: mozglue-static@0.1.0:   168 |   T* pod_realloc(T* aPtr, size_t aOldSize, size_t aNewSize) {
+warning: mozglue-static@0.1.0:       |                                  ^
+warning: mozglue-static@0.1.0: /mnt/d/android-build/ais-companion-mozjs/obj-x86/dist/include/mozilla/mozalloc.h:177:30: warning: unused parameter 'aNumElems' [-Wunused-parameter]
+warning: mozglue-static@0.1.0:   177 |   void free_(T* aPtr, size_t aNumElems = 0) {
+warning: mozglue-static@0.1.0:       |                              ^
+warning: mozglue-static@0.1.0: 2 warnings generated.
+   Compiling wasm-encoder v0.244.0
+   Compiling zlib-rs v0.6.3 (/home/developer/ais-companion-work/firefox/third_party/rust/zlib-rs)
+   Compiling bumpalo v3.15.4
+   Compiling zerofrom-derive v0.1.3
+   Compiling yoke-derive v0.8.0
+   Compiling displaydoc v0.2.4
+   Compiling zerovec-derive v0.11.1
+   Compiling multiversion-macros v0.8.0
+   Compiling serde_derive v1.0.228
+   Compiling calendrical_calculations v0.2.3
+   Compiling memchr v2.7.4
+   Compiling unicode-width v0.2.0
+   Compiling wast v244.0.0
+   Compiling zerofrom v0.1.4
+   Compiling yoke v0.8.0
+   Compiling zerovec v0.11.4
+   Compiling zerotrie v0.2.2
+   Compiling potential_utf v0.1.4
+   Compiling icu_collections v2.1.1 (/home/developer/ais-companion-work/firefox/third_party/rust/icu_collections)
+   Compiling tinystr v0.8.1
+   Compiling icu_locale_core v2.1.1
+   Compiling utf8_iter v1.0.4 (/home/developer/ais-companion-work/firefox/third_party/rust/utf8_iter)
+   Compiling utf16_iter v1.0.5 (/home/developer/ais-companion-work/firefox/third_party/rust/utf16_iter)
+   Compiling multiversion v0.8.0
+   Compiling icu_provider v2.1.1
+   Compiling icu_locale v2.1.1
+   Compiling icu_properties v2.1.2 (/home/developer/ais-companion-work/firefox/third_party/rust/icu_properties)
+   Compiling icu_normalizer v2.1.1 (/home/developer/ais-companion-work/firefox/third_party/rust/icu_normalizer)
+   Compiling icu_calendar v2.1.1
+   Compiling diplomat_core v0.14.0
+   Compiling icu_collator v2.1.1 (/home/developer/ais-companion-work/firefox/third_party/rust/icu_collator)
+   Compiling icu_time v2.1.1
+   Compiling icu_casemap v2.1.1
+   Compiling icu_provider_adapters v2.1.1
+   Compiling icu_segmenter v2.1.2
+   Compiling properties_glue v0.1.0 (/home/developer/ais-companion-work/firefox/js/src/irregexp/properties_glue)
+   Compiling normalizer_glue v0.1.0 (/home/developer/ais-companion-work/firefox/js/src/builtin/normalizer_glue)
+   Compiling unicode-bidi-ffi v0.1.0 (/home/developer/ais-companion-work/firefox/intl/bidi/rust/unicode-bidi-ffi)
+   Compiling locale_glue v0.1.0 (/home/developer/ais-companion-work/firefox/js/src/builtin/intl/locale_glue)
+   Compiling diplomat v0.14.0
+   Compiling icu_capi v2.1.1 (/home/developer/ais-companion-work/firefox/intl/icu_capi)
+   Compiling arraystring v0.3.0
+   Compiling collator_glue v0.1.0 (/home/developer/ais-companion-work/firefox/js/src/builtin/intl/collator_glue)
+   Compiling jsrust_shared v0.1.0 (/home/developer/ais-companion-work/firefox/js/src/rust/shared)
+   Compiling jsrust v0.1.0 (/home/developer/ais-companion-work/firefox/js/src/rust)
+    Finished `release` profile [optimized] target(s) in 1m 08s

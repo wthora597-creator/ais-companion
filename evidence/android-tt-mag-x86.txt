@@ -1,0 +1,4 @@
+TT v2.5.1 official APK, same AVD. Companion uses x86_64 native Mag Client + SpiderMonkey.
+Custom endpoint status: Valid. Temporary Chat transcript:
+x86-mag fixture
+本地响应🙂

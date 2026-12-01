@@ -1,0 +1,7 @@
+Pinned SpiderMonkey 3fcda79339ccf7a674f7048c0bf129998cb5ba20
+NDK r30 API 26 aarch64 static archive after make -j6
+bytes=496323120
+156a3e48120c06c61766dec8b09039262f77c056f984efcad4e9123c256610c8
+Rust companion archive built for aarch64-linux-android with icu4x
+bytes=40106654
+dd849da45a6281b747cf6ba532217b7d4006047d9d62f710937d4d137c989eed

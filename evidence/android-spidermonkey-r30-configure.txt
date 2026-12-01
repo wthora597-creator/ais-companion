@@ -1,0 +1,160 @@
+Using Python 3.12.3 from /usr/bin/python3
+Created Python 3 virtualenv
+checking for vcs source checkout... git
+checking for a shell... /usr/bin/sh
+checking for host system type... x86_64-pc-linux-gnu
+checking for target system type... aarch64-unknown-linux-android
+checking if configuration file confvars.sh exists... no
+checking whether cross compiling... yes
+checking for Python 3... /home/developer/.mozbuild/srcdirs/firefox-3f2fa8c37656/_virtualenvs/build/bin/python (3.12.3)
+checking for git... /usr/bin/git
+checking for Git version... 2.43.0
+checking for android ndk version... <ReadOnlyNamespace {'major': '30', 'minor': '0'}>
+checking for the Android toolchain directory... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64
+checking for android sysroot directory... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+checking for the Android LLDB server... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/21/lib/linux/aarch64/lldb-server
+checking for GoogleVR SDK... Not specified
+checking for ccache... not found
+checking for the target C compiler... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
+checking whether the target C compiler can be used... yes
+checking the target C compiler version... 21.0.0
+checking the target C compiler works... yes
+checking for the target C++ compiler... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++
+checking whether the target C++ compiler can be used... yes
+checking the target C++ compiler version... 21.0.0
+checking the target C++ compiler works... yes
+checking for the host C compiler... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
+checking whether the host C compiler can be used... yes
+checking the host C compiler version... 21.0.0
+checking the host C compiler works... yes
+checking for the host C++ compiler... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++
+checking whether the host C++ compiler can be used... yes
+checking the host C++ compiler version... 21.0.0
+checking the host C++ compiler works... yes
+checking for target linker... lld
+checking for host linker... lld
+checking for 64-bit OS... yes
+checking for unwind.h... yes
+checking for _Unwind_Backtrace... yes
+checking for the assembler... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
+checking for llvm-objdump... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump
+checking for ar... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+checking whether ar supports response files... yes
+checking for host_ar... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+checking for nm... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm
+checking for i8mm target feature... yes
+checking for ARM SVE2 target feature... yes
+checking for ARM dotprod target feature... yes
+WARNING: When not building jemalloc, you need to build with --with-redist or set WIN32_REDIST_DIR.
+checking for strndup... yes
+checking for posix_memalign... yes
+checking for memalign... yes
+checking for malloc_usable_size... yes
+checking for malloc.h... yes
+checking whether malloc_usable_size definition can use const argument... yes
+checking for stdint.h... yes
+checking for inttypes.h... yes
+checking for alloca.h... yes
+checking for sys/byteorder.h... no
+checking for getopt.h... yes
+checking for unistd.h... yes
+checking for nl_types.h... yes
+checking for cpuid.h... no
+checking for fts.h... yes
+checking for sys/statvfs.h... yes
+checking for sys/statfs.h... yes
+checking for sys/vfs.h... yes
+checking for sys/mount.h... yes
+checking for sys/quota.h... no
+checking for linux/quota.h... yes
+checking for linux/if_addr.h... yes
+checking for linux/rtnetlink.h... yes
+checking for sys/queue.h... yes
+checking for sys/types.h... yes
+checking for netinet/in.h... yes
+checking for byteswap.h... yes
+checking for memfd_create in sys/mman.h... no
+checking for clock_gettime(CLOCK_MONOTONIC)... yes
+checking for res_ninit()... no
+checking for dladdr... yes
+checking for dlfcn.h... yes
+checking for dlopen in -ldl... yes
+checking for gethostbyname_r in -lc_r... no
+checking for socket in -lsocket... no
+checking for pthread_create... yes
+checking for pthread.h... yes
+checking whether the C compiler supports -pthread... yes
+checking whether 64-bits std::atomic requires -latomic... no
+checking whether the C++ compiler supports -Wdeprecated-literal-operator... yes
+checking whether the C compiler supports -Winvalid-utf8... yes
+checking whether the C++ compiler supports -Winvalid-utf8... yes
+checking whether the C compiler supports -Wformat... yes
+checking whether the C++ compiler supports -Wformat... yes
+checking whether the C++ compiler supports -fno-sized-deallocation... yes
+checking whether the C++ compiler supports -fno-aligned-new... yes
+checking whether we're trying to statically link with libstdc++... no
+checking whether the C compiler supports -fdiagnostics-absolute-paths... yes
+checking whether the C++ compiler supports -fdiagnostics-absolute-paths... yes
+checking whether the linker supports Identical Code Folding... yes
+checking whether the C linker supports -Wl,--build-id=sha1... yes
+checking whether the C assembler supports -Wa,--noexecstack... yes
+checking whether the C linker supports -Wl,-z,noexecstack... yes
+checking whether the C linker supports -Wl,-z,text... yes
+checking whether the C linker supports -Wl,-z,relro... yes
+checking whether the C linker supports -Wl,-z,now... yes
+checking whether the C linker supports -Wl,-z,nocopyreloc... yes
+checking whether the C assembler supports -fPIC... yes
+checking whether the C compiler supports -fPIC... yes
+checking whether the C++ compiler supports -fPIC... yes
+checking what kind of list files are supported by the linker... linkerlist
+checking for llvm_profdata... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata
+checking whether the linker supports call-graph profile sorting... yes
+checking for readelf... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf
+checking for objcopy... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy
+checking for rustc... /home/developer/.cargo/bin/rustc
+checking for cargo... /home/developer/.cargo/bin/cargo
+Actually using '/home/developer/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc' as rustc
+Actually using '/home/developer/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo' as cargo
+checking rustc version... 1.99.1
+checking cargo version... 1.99.1
+checking for rust host triplet... x86_64-unknown-linux-gnu
+checking for rust target triplet... aarch64-linux-android
+checking for rustdoc... /home/developer/.cargo/bin/rustdoc
+checking for cbindgen... /home/developer/ais-companion-work/toolchain/utils/bin/cbindgen
+checking for rustfmt... /home/developer/.cargo/bin/rustfmt
+checking for clang for bindgen... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++
+checking for libclang for bindgen... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/lib/libclang.so
+checking that libclang is new enough... yes
+checking bindgen cflags... ['-x', 'c++', '-fno-sized-deallocation', '-fno-aligned-new', '-DTRACING=1', '-DIMPL_LIBXUL', '-DMOZILLA_INTERNAL_API', '-DRUST_BINDGEN', '--sysroot=/home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/sysroot', '--gcc-toolchain=/home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64', '-std=gnu++20', '--target=aarch64-linux-android26']
+checking for tm_zone and tm_gmtoff in struct tm... yes
+checking for getpagesize... yes
+checking for gmtime_r... yes
+checking for localtime_r... yes
+checking for gettid... yes
+checking for setpriority... yes
+checking for syscall... yes
+checking for getc_unlocked... yes
+checking for pthread_getname_np... yes
+checking for pthread_get_name_np... no
+checking for nl_langinfo and CODESET... yes
+checking for __cxa_demangle... yes
+checking for _getc_nolock... no
+checking for localeconv... yes
+checking for valid C compiler optimization flags... yes
+checking for gmake... /usr/bin/gmake
+checking for gmake version... 4.3
+checking for watchman... not found
+checking for xargs... /usr/bin/xargs
+checking for strip... /home/developer/ais-companion-work/toolchain/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip
+Creating config.status
+Reticulating splines...
+Finished reading 121 moz.build files in 0.08s
+Read 0 gyp files in parallel contributing 0.00s to total wall time
+Processed into 413 build config descriptors in 0.04s
+RecursiveMake backend executed in 0.08s
+  237 total backend files; 135 created; 0 updated; 102 unchanged; 0 deleted; 4 -> 60 Makefile
+FasterMake backend executed in 0.00s
+  0 total backend files; 0 created; 0 updated; 0 unchanged; 0 deleted
+Clangd backend executed in 0.00s
+  0 total backend files; 0 created; 0 updated; 0 unchanged; 0 deleted
+Total wall time: 0.24s; CPU time: 0.20s; Efficiency: 82%; Untracked: 0.04s

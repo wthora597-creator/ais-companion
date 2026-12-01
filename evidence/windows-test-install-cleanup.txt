@@ -1,0 +1,4 @@
+Per-user Windows test install completed signed update to 0.1.1.
+Its first cleanup was stopped by Remove-Item Access Denied on AIS Companion.exe.
+Automatic approval review rejected subsequent removal of the verified per-user fixture directory and its backup.
+The retry test was moved to a separate program directory inside the project work area.

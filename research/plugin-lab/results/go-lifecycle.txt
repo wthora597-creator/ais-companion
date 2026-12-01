@@ -1,0 +1,5 @@
+=== RUN   TestAISPluginOfflineLifecycle
+AIS_LIFECYCLE_RESULT {"cancelObservedMs":[0.135,0.167,0.178,0.107],"closeVmMs":[0.686,1.516,0.664,0.55],"freshVmMs":[6.362,5.506,7.54,6.114],"memoryStartAndPrePostClose":[{"goroutines":3,"heapInUseKiB":3552,"pssKiB":24774,"rssKiB":25584},{"goroutines":7,"heapInUseKiB":92872,"pssKiB":136093,"rssKiB":136956},{"goroutines":3,"heapInUseKiB":93088,"pssKiB":134966,"rssKiB":135832},{"goroutines":7,"heapInUseKiB":113120,"pssKiB":136478,"rssKiB":137344},{"goroutines":6,"heapInUseKiB":113304,"pssKiB":135070,"rssKiB":135936},{"goroutines":7,"heapInUseKiB":45160,"pssKiB":128558,"rssKiB":129424},{"goroutines":5,"heapInUseKiB":45328,"pssKiB":127142,"rssKiB":128008},{"goroutines":7,"heapInUseKiB":39272,"pssKiB":128678,"rssKiB":129544},{"goroutines":4,"heapInUseKiB":39432,"pssKiB":127258,"rssKiB":128124}],"streams":{"128KiB":{"n":20,"p50Ms":0.959,"p95Ms":3.94},"1MiB":{"n":8,"p50Ms":7.192,"p95Ms":143.81},"6KiB":{"n":72,"p50Ms":0.236,"p95Ms":0.924}},"vmCreatesCloses":4}
+--- PASS: TestAISPluginOfflineLifecycle (0.46s)
+PASS
+ok  	github.com/Mag1cFall/AIStudio2API/internal/aistudio	0.478s

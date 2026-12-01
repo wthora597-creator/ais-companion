@@ -1,0 +1,11 @@
+x86_64,arm64-v8a
+4096
+primaryCpuAbi=arm64-v8a
+versionName=0.1.0-offline
+INSTRUMENTATION_RESULT: cancelAndNextCompletionMs=32
+INSTRUMENTATION_RESULT: firstHealthMs=136
+INSTRUMENTATION_RESULT: fixtureTotalP50Ms=30
+INSTRUMENTATION_RESULT: fixtureTotalP95Ms=37
+INSTRUMENTATION_RESULT: results=JNI load, 401, 429, truncation, cancel, stop/reopen, vault persistence and revocation passed
+INSTRUMENTATION_RESULT: stream=passed 100 requests with 2 frames and a single DONE each
+INSTRUMENTATION_CODE: -1

@@ -1,0 +1,184 @@
+
+> test:unit
+> node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.config.json --runInBand custom-auth.test.js custom-providers.test.js
+
+(node:11722) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS ./custom-providers.test.js
+  Custom provider registration
+    ✓ normalizes neutral defaults and isolates returned definitions (4 ms)
+    ✓ rejects collisions, invalid updates, and stale takeover handles (4 ms)
+    ✓ suspension rejects late activation while a new lifetime can register once (2 ms)
+    ✓ rejects an unsafe or completion URL https://u:p@example.test/v1
+    ✓ rejects an unsafe or completion URL https://example.test/v1?key=x
+    ✓ rejects an unsafe or completion URL https://example.test/v1#x (1 ms)
+    ✓ rejects an unsafe or completion URL https://example.test/v1/chat/completions
+    ✓ rejects an unsafe or completion URL file:///tmp/api (1 ms)
+    ✓ accepts known control names and rejects unknown or contradictory ones (2 ms)
+    ✓ keeps the root path and HTTP support (1 ms)
+  resolved connection state
+    ✓ authentication matrix {"mode":"none"} / {"mode":"none"} allowed=true
+    ✓ authentication matrix {"mode":"none"} / {"mode":"unbound"} allowed=false
+    ✓ authentication matrix {"mode":"none"} / {"mode":"reference","key":"api_key_openai","id":"id","endpoint":"https://example.test/v1"} allowed=false
+    ✓ authentication matrix {"mode":"none"} / {"mode":"legacy-custom","id":null} allowed=false
+    ✓ authentication matrix {"mode":"none"} / {"mode":"legacy-custom","id":"id"} allowed=false
+    ✓ authentication matrix {"mode":"bearer","required":false} / {"mode":"none"} allowed=true
+    ✓ authentication matrix {"mode":"bearer","required":false} / {"mode":"unbound"} allowed=true
+    ✓ authentication matrix {"mode":"bearer","required":false} / {"mode":"reference","key":"api_key_openai","id":"id","endpoint":"https://example.test/v1"} allowed=true (1 ms)
+    ✓ authentication matrix {"mode":"bearer","required":false} / {"mode":"legacy-custom","id":null} allowed=true
+    ✓ authentication matrix {"mode":"bearer","required":false} / {"mode":"legacy-custom","id":"id"} allowed=true (1 ms)
+    ✓ authentication matrix {"mode":"bearer","required":true} / {"mode":"none"} allowed=false
+    ✓ authentication matrix {"mode":"bearer","required":true} / {"mode":"unbound"} allowed=true
+    ✓ authentication matrix {"mode":"bearer","required":true} / {"mode":"reference","key":"api_key_openai","id":"id","endpoint":"https://example.test/v1"} allowed=true (1 ms)
+    ✓ authentication matrix {"mode":"bearer","required":true} / {"mode":"legacy-custom","id":null} allowed=false
+    ✓ authentication matrix {"mode":"bearer","required":true} / {"mode":"legacy-custom","id":"id"} allowed=false
+    ✓ reset reconciles policy {"mode":"none"} → {"mode":"none"} (1 ms)
+    ✓ reset reconciles policy {"mode":"none"} → {"mode":"bearer","required":false}
+    ✓ reset reconciles policy {"mode":"none"} → {"mode":"bearer","required":true}
+    ✓ reset reconciles policy {"mode":"bearer","required":false} → {"mode":"none"}
+    ✓ reset reconciles policy {"mode":"bearer","required":false} → {"mode":"bearer","required":false}
+    ✓ reset reconciles policy {"mode":"bearer","required":false} → {"mode":"bearer","required":true} (1 ms)
+    ✓ reset reconciles policy {"mode":"bearer","required":true} → {"mode":"none"}
+    ✓ reset reconciles policy {"mode":"bearer","required":true} → {"mode":"bearer","required":false}
+    ✓ reset reconciles policy {"mode":"bearer","required":true} → {"mode":"bearer","required":true} (1 ms)
+    ✓ root reconciliation keeps only exact normalized approval and isolated overrides share validation (1 ms)
+    ✓ rejects incompatible authentication tuple {"mode":"none"} / {"mode":"reference","key":"api_key_openai","id":"id","endpoint":"https://example.test/v1"} at capture and restoration (1 ms)
+    ✓ rejects incompatible authentication tuple {"mode":"none"} / {"mode":"legacy-custom","id":"id"} at capture and restoration (3 ms)
+    ✓ rejects incompatible authentication tuple {"mode":"bearer","required":true} / {"mode":"none"} at capture and restoration (1 ms)
+    ✓ rejects incompatible authentication tuple {"mode":"bearer","required":true} / {"mode":"legacy-custom","id":null} at capture and restoration (1 ms)
+    ✓ rejects incompatible authentication tuple {"mode":"bearer","required":false} / {"mode":"reference","key":"api_key_openai","id":"id","endpoint":"https://other.test/v1"} at capture and restoration (1 ms)
+    ✓ Manual → A → B → Manual retains exact values and captured key ID (1 ms)
+    ✓ updates, reload, missing extensions and profile copies cannot reset edits (1 ms)
+    ✓ unknown selections and future versions preserve the existing state (1 ms)
+    ✓ requires complete snapshots and disallows named legacy bindings
+    ✓ two same-provider profiles restore independent tuples (1 ms)
+    ✓ profile exclusion and contradictory/future records stay distinct from legacy (1 ms)
+    ✓ legacy profiles use Manual and their own preset, not the active provider (1 ms)
+    ✓ keyless legacy Profiles can change roots without becoming unbound
+    ✓ legacy replay preserves normalized-equivalent roots for {"mode":"legacy-custom","id":"captured-id"} (1 ms)
+    ✓ legacy replay preserves normalized-equivalent roots for {"mode":"reference","key":"api_key_openai","id":"reference-id","endpoint":"http://localhost:1234/v1"} (1 ms)
+    ✓ isolated request overlays preserve empties and reject unapproved rerouting (1 ms)
+
+  console.info
+    Available models: [ 'model' ]
+
+      at ../src/endpoints/backends/chat-completions.js:2143:29
+
+  console.debug
+    Chat Completion request: {
+      messages: [ { role: 'user', content: 'Synthetic' } ],
+      prompt: undefined,
+      model: 'model',
+      temperature: undefined,
+      max_tokens: undefined,
+      max_completion_tokens: undefined,
+      stream: undefined,
+      presence_penalty: undefined,
+      frequency_penalty: undefined,
+      top_p: undefined,
+      stop: undefined,
+      logit_bias: undefined,
+      seed: undefined,
+      n: undefined,
+      logprobs: undefined,
+      top_logprobs: undefined,
+      marker: 'profile-a'
+    }
+
+      at ../src/endpoints/backends/chat-completions.js:2707:17
+
+  console.debug
+    Chat Completion response: { data: [ { id: 'model' } ], choices: [ { message: [Object] } ] }
+
+      at ../src/endpoints/backends/chat-completions.js:2719:21
+
+  console.debug
+    Multimodal captioning request {
+      model: 'model',
+      messages: [ { role: 'user', content: [Array] } ],
+      marker: 'profile-a'
+    }
+
+      at ../src/endpoints/openai.js:241:17
+
+  console.info
+    Multimodal captioning response { data: [ { id: 'model' } ], choices: [ { message: [Object] } ] }
+
+      at ../src/endpoints/openai.js:262:17
+
+  console.info
+    Available models: [ 'model' ]
+
+      at ../src/endpoints/backends/chat-completions.js:2143:29
+
+  console.debug
+    Chat Completion request: {
+      messages: [],
+      prompt: undefined,
+      model: undefined,
+      temperature: undefined,
+      max_tokens: undefined,
+      max_completion_tokens: undefined,
+      stream: undefined,
+      presence_penalty: undefined,
+      frequency_penalty: undefined,
+      top_p: undefined,
+      top_k: undefined,
+      stop: undefined,
+      logit_bias: undefined,
+      seed: undefined,
+      n: undefined,
+      logprobs: undefined,
+      top_logprobs: undefined
+    }
+
+      at ../src/endpoints/backends/chat-completions.js:2707:17
+
+  console.error
+    Generation failed Redirect refused
+
+      2740 |         const errorMessage = redactCustomKey(customAuth, String(error.message ?? ''));
+      2741 |         if (customAuth?.key) {
+    > 2742 |             console.error('Generation failed', errorMessage, error.code ?? '');
+           |                     ^
+      2743 |         } else {
+      2744 |             console.error('Generation failed', error);
+      2745 |         }
+
+      at ../src/endpoints/backends/chat-completions.js:2742:21
+
+PASS ./custom-auth.test.js
+  ✓ eligible keys cover every Chat Completion source that has a key category (1 ms)
+  ✓ a resolved key is removed from logged text and objects, other values pass through (1 ms)
+  ✓ header authentication sends the bare key under the provider header and reserves that header (3 ms)
+  ✓ a key echoed by a failing upstream never reaches the client or the log, streaming or not (4 ms)
+  exact per-account Custom credentials
+    ✓ non-activating writes preserve the category active key (3 ms)
+    ✓ exact references never use the active native or Custom key (2 ms)
+    ✓ invalid binding fails before upstream: unbound $key (34 ms)
+    ✓ invalid binding fails before upstream: none $key (6 ms)
+    ✓ invalid binding fails before upstream: reference vertexai_service_account_json (5 ms)
+    ✓ invalid binding fails before upstream: reference api_key_openai (4 ms)
+    ✓ invalid binding fails before upstream: reference api_key_openai (4 ms)
+    ✓ actual route /chat/status sends the exact chosen credential and strips local metadata (17 ms)
+    ✓ actual route /chat/generate sends the exact chosen credential and strips local metadata (6 ms)
+    ✓ actual route /openai/caption-image sends the exact chosen credential and strips local metadata (4 ms)
+    ✓ explicit optional no-key omits Authorization (2 ms)
+    ✓ contradictory policy fails at every route: {"auth":{"mode":"none"},"credential":{"mode":"legacy-custom","id":null}} (2 ms)
+    ✓ contradictory policy fails at every route: {"auth":{"mode":"none"},"credential":{"mode":"legacy-custom","id":"captured"}} (3 ms)
+    ✓ contradictory policy fails at every route: {"auth":{"mode":"none"},"credential":{"mode":"reference","key":"api_key_openai","id":"captured","endpoint":"https://provider.test/tenant/v1"}} (3 ms)
+    ✓ contradictory policy fails at every route: {"auth":{"mode":"bearer","required":true},"credential":{"mode":"legacy-custom","id":null}} (3 ms)
+    ✓ contradictory policy fails at every route: {"auth":{"mode":"bearer","required":true},"credential":{"mode":"none"}} (3 ms)
+    ✓ legacy captured null is keyless and a captured ID remains exact (1 ms)
+    ✓ managed configuration errors fail locally: {"custom_include_headers":"Authorization: conflict"} (1 ms)
+    ✓ managed configuration errors fail locally: {"custom_include_headers":"- authorization: conflict"} (2 ms)
+    ✓ managed configuration errors fail locally: {"custom_include_body":"bad: [syntax"} (1 ms)
+    ✓ managed configuration errors fail locally: {"custom_exclude_body":"[bad"} (1 ms)
+    ✓ managed configuration errors fail locally: {"custom_include_body":"custom_auth: {}"} (1 ms)
+    ✓ credential-bearing requests refuse redirects (4 ms)
+
+Test Suites: 2 passed, 2 total
+Tests:       78 passed, 78 total
+Snapshots:   0 total
+Time:        0.84 s
+Ran all test suites matching /custom-auth.test.js|custom-providers.test.js/i.

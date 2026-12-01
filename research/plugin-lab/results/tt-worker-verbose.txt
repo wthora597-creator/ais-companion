@@ -1,0 +1,23 @@
+
+start   build started...
+ready   built in 0.82s
+
+info | tests/webview/ais-wasm-r3.test.mjs
+Download the React DevTools for a better development experience: https://react.dev/link/react-devtools
+
+
+log | tests/webview/ais-wasm-r3.test.mjs > third-party Worker on windows browser fixture
+AIS_WORKER_RESULT {"identity":{"platform":"windows","kind":"desktop"},"cold":{"ready":true,"type":"application/octet-stream","wasmMs":429.5,"hasNativeAbi":false,"startMs":500},"reopened":{"ready":true,"type":"application/octet-stream","wasmMs":119.39999999990687,"hasNativeAbi":false,"startMs":134.79999999981374},"p95":{"256":45.299999999813735,"4096":90.39999999990687}}
+
+
+log | tests/webview/ais-wasm-r3.test.mjs > third-party Worker on android browser fixture
+AIS_WORKER_RESULT {"identity":{"platform":"android","kind":"mobile"},"cold":{"ready":true,"type":"application/octet-stream","wasmMs":75.6999999997206,"hasNativeAbi":false,"startMs":85.8000000002794},"reopened":{"ready":true,"type":"application/octet-stream","wasmMs":63.5,"hasNativeAbi":false,"startMs":72.09999999962747},"p95":{"256":17.5,"4096":47.6999999997206}}
+
+ ✓ tests/webview/ais-wasm-r3.test.mjs (2) 11.3s
+  ✓ third-party Worker on windows browser fixture (7.68s)
+  ✓ third-party Worker on android browser fixture (3.59s)
+
+ Test Files 1 passed
+      Tests 2 passed
+   Duration 13.5s (build 1.12s, tests 12.4s)
+

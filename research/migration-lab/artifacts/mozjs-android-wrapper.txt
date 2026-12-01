@@ -1,0 +1,1 @@
+Compiled CGO shim with Android NDK r29 API 26 and the pinned Linux parent headers. Compilation only. Android SpiderMonkey link and execution were not attempted without Android SDK libraries.

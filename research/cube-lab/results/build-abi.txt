@@ -1,0 +1,21 @@
+go version go1.27.4 linux/amd64
+0.16.0
+/workspace/scratch/cube-public/source/waa-signer/bin/waa-signer: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=v4tVUBPluTfFDDhQGYUv/xHXd3NJ758iks6YhFBVU/edqDGH7REYv4oX75ejnd/otjA2AtIfbY8eOlJn-b9, stripped
+bytes 54711808
+66a5e9ce9c73fb1ccde5a60867cb1e30593b6792e86441a369f0dbe46111ed64  /workspace/scratch/cube-public/source/waa-signer/bin/waa-signer
+  LOAD           0x000000 0x0000000001000000 0x0000000001000000 0x1b28a00 0x1b28a00 R   0x1000
+  LOAD           0x1b28a00 0x0000000002b29a00 0x0000000002b29a00 0x16a06da 0x16a06da R E 0x1000
+  LOAD           0x31c90e0 0x00000000041cb0e0 0x00000000041cb0e0 0x08b368 0x08bf20 RW  0x1000
+  LOAD           0x3254450 0x0000000004257450 0x0000000004257450 0x1d8a18 0x2258688 RW  0x1000
+
+There is no dynamic section in this file.
+/dev/shm/ais-cube-arm/waa-signer/bin/waa-signer: ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=hXfqhzAeIi2kA8x_MV6k/vZuSMoQ7ZGVq02rFtTXM/WKr1cILn7V6rUDJcUih8/YR8NWGtht-nfo0vj8_83, stripped
+bytes 51360192
+c49d9f342687923ade5add450a5f46e41ed6b88c8d1f5ff7931b71595f8e0370  /dev/shm/ais-cube-arm/waa-signer/bin/waa-signer
+  LOAD           0x000000 0x0000000001000000 0x0000000001000000 0x1a228c8 0x1a228c8 R   0x10000
+  LOAD           0x1a228d0 0x0000000002a328d0 0x0000000002a328d0 0x147408c 0x147408c R E 0x10000
+  LOAD           0x2e96960 0x0000000003eb6960 0x0000000003eb6960 0x08b678 0x08b6a0 RW  0x10000
+  LOAD           0x2f21fe0 0x0000000003f51fe0 0x0000000003f51fe0 0x1d8a30 0x225f0e8 RW  0x10000
+
+There is no dynamic section in this file.
+{"engine":"spidermonkey-152","mode":"ipc","ok":true}

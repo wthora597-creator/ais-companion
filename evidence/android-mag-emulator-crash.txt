@@ -1,0 +1,36 @@
+--------- beginning of crash
+12-01 15:30:39.352  4145  4206 F libc    : Fatal signal 4 (SIGILL), code -6 (SI_TKILL) in tid 4206 (pool-2-thread-1), pid 4145 (local.companion)
+12-01 15:30:39.908  4219  4219 F DEBUG   : *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+12-01 15:30:39.908  4219  4219 F DEBUG   : Build fingerprint: 'google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.043/12960925:userdebug/dev-keys'
+12-01 15:30:39.908  4219  4219 F DEBUG   : Revision: '0'
+12-01 15:30:39.908  4219  4219 F DEBUG   : ABI: 'x86_64'
+12-01 15:30:39.909  4219  4219 F DEBUG   : Guest architecture: 'arm64'
+12-01 15:30:39.909  4219  4219 F DEBUG   : Timestamp: 2026-12-01 15:30:39.517914700+0800
+12-01 15:30:39.909  4219  4219 F DEBUG   : Process uptime: 2s
+12-01 15:30:39.909  4219  4219 F DEBUG   : Cmdline: app.ais.local.companion
+12-01 15:30:39.909  4219  4219 F DEBUG   : pid: 4145, tid: 4206, name: pool-2-thread-1  >>> app.ais.local.companion <<<
+12-01 15:30:39.909  4219  4219 F DEBUG   : uid: 10209
+12-01 15:30:39.909  4219  4219 F DEBUG   : signal 4 (SIGILL), code -6 (SI_TKILL), fault addr --------
+12-01 15:30:39.909  4219  4219 F DEBUG   :     rax 0000000000000000  rbx 00007dfbcb2f3020  rcx 00007dfbb5bb61f7  rdx 0000000000000004
+12-01 15:30:39.909  4219  4219 F DEBUG   :     r8  0000000000000001  r9  0000000000000001  r10 00007ffe625470a0  r11 0000000000000202
+12-01 15:30:39.909  4219  4219 F DEBUG   :     r12 00007df8e1378da8  r13 0000000000b17220  r14 00007df8e1377220  r15 00007df7f4b17220
+12-01 15:30:39.909  4219  4219 F DEBUG   :     rdi 0000000000001031  rsi 000000000000106e
+12-01 15:30:39.909  4219  4219 F DEBUG   :     rbp 00007dfbcb2f3020  rsp 00007df7f141c408  rip 00007dfbb5bb61f7
+12-01 15:30:39.910  4219  4219 F DEBUG   : 2 total frames
+12-01 15:30:39.910  4219  4219 F DEBUG   : backtrace:
+12-01 15:30:39.910  4219  4219 F DEBUG   :       #00 pc 00000000000cd1f7  /apex/com.android.runtime/lib64/bionic/libc.so (tgkill+7) (BuildId: eb58b4d427279994f00c0e1818477e4f)
+12-01 15:30:39.910  4219  4219 F DEBUG   :       #01 pc 000000000021abc8  /memfd:exec (deleted)
+12-01 15:30:39.913  4219  4219 F DEBUG   : 1 total frames
+12-01 15:30:39.914  4219  4219 F DEBUG   : backtrace:
+12-01 15:30:39.914  4219  4219 F DEBUG   : 1 total frames
+12-01 15:30:39.914  4219  4219 F DEBUG   : backtrace:
+12-01 15:30:39.914  4219  4219 F DEBUG   : 1 total frames
+12-01 15:30:39.914  4219  4219 F DEBUG   : backtrace:
+12-01 15:30:39.914  4219  4219 F DEBUG   : 1 total frames
+12-01 15:30:39.914  4219  4219 F DEBUG   : backtrace:
+12-01 15:30:39.915  4219  4219 F DEBUG   : 1 total frames
+12-01 15:30:39.915  4219  4219 F DEBUG   : backtrace:
+12-01 15:30:39.915  4219  4219 F DEBUG   : 1 total frames
+12-01 15:30:39.915  4219  4219 F DEBUG   : backtrace:
+12-01 15:30:39.915  4219  4219 F DEBUG   : 1 total frames
+12-01 15:30:39.915  4219  4219 F DEBUG   : backtrace:

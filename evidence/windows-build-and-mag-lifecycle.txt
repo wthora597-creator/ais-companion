@@ -1,0 +1,5 @@
+=== RUN   TestAISPluginOfflineLifecycle
+AIS_LIFECYCLE_RESULT {"cancelObservedMs":[0,0,0,0],"closeVmMs":[0.988,0.526,1.503,0],"freshVmMs":[20.57,4.015,4.591,4.014],"memoryStartAndPrePostClose":[{"goroutines":3,"heapInUseKiB":4240},{"goroutines":7,"heapInUseKiB":94248},{"goroutines":6,"heapInUseKiB":94456},{"goroutines":7,"heapInUseKiB":114736},{"goroutines":6,"heapInUseKiB":114896},{"goroutines":7,"heapInUseKiB":35336},{"goroutines":6,"heapInUseKiB":35568},{"goroutines":7,"heapInUseKiB":55568},{"goroutines":6,"heapInUseKiB":55728}],"streams":{"128KiB":{"n":20,"p50Ms":0.994,"p95Ms":1.504},"1MiB":{"n":8,"p50Ms":4.157,"p95Ms":58.19},"6KiB":{"n":72,"p50Ms":0,"p95Ms":1.504}},"vmCreatesCloses":4}
+--- PASS: TestAISPluginOfflineLifecycle (0.22s)
+PASS
+ok  	github.com/Mag1cFall/AIStudio2API/internal/aistudio	0.565s

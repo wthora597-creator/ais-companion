@@ -1,0 +1,4 @@
+ok  	github.com/Mag1cFall/AIStudio2API/internal/aistudio	0.021s
+ok  	github.com/Mag1cFall/AIStudio2API/internal/api	0.047s
+ok  	github.com/Mag1cFall/AIStudio2API/internal/config	0.008s
+ok  	github.com/Mag1cFall/AIStudio2API/internal/sqlitedb	0.019s

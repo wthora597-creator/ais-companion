@@ -1,0 +1,10 @@
+TT v2.5.1 official ARM64 APK on API 35 x86_64 emulator (ARM translation)
+Native authorization approved for http://127.0.0.1:41891
+Model discovered: ais-offline
+Temporary Chat transcript:
+offline test
+本地响应🙂
+Abort request visible before tap: True
+Ready after tap: True
+Number of prior full replies after cancel: 2
+Custom OpenAI endpoint failed with status 429: The configured fixture returned a quota error.

@@ -1,0 +1,5 @@
+INSTRUMENTATION_RESULT: shortMsg=Process crashed.
+INSTRUMENTATION_CODE: 0
+--------- beginning of main
+12-01 15:38:33.535  4639  4695 I AISNativeProbe: JNI start entry
+12-01 15:38:33.545  4639  4695 I AISNativeProbe: before Go start

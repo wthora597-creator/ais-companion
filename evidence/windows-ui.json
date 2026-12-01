@@ -1,0 +1,27 @@
+{
+  "uiMs": 150.9144,
+  "clickToHealthMs": 606.416,
+  "stoppedWindow": {
+    "workingSetMiB": 29.14,
+    "privateMiB": 22.4
+  },
+  "initializedFixture": {
+    "workingSetMiB": 60.98,
+    "privateMiB": 88.47,
+    "treeCpuSeconds": 0.2188
+  },
+  "idleAfter10Seconds": {
+    "workingSetMiB": 60.98,
+    "privateMiB": 88.47,
+    "treeCpuSeconds": 0.2188
+  },
+  "after1MiBRequest": {
+    "workingSetMiB": 195.06,
+    "privateMiB": 219.89,
+    "treeCpuSeconds": 0.8125
+  },
+  "usedDpapi": true,
+  "persistedAcrossRestart": true,
+  "removePairing": true,
+  "installedAndUninstalled": true
+}

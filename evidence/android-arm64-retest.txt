@@ -1,0 +1,9 @@
+d299227e37b9c6622da44db1039d63790c90613917beb77791705c3c019e51fc
+primaryCpuAbi=arm64-v8a
+INSTRUMENTATION_RESULT: cancelAndNextCompletionMs=44
+INSTRUMENTATION_RESULT: firstHealthMs=123
+INSTRUMENTATION_RESULT: fixtureTotalP50Ms=30
+INSTRUMENTATION_RESULT: fixtureTotalP95Ms=34
+INSTRUMENTATION_RESULT: results=JNI load, 401, 429, truncation, cancel, stop/reopen, vault persistence and revocation passed
+INSTRUMENTATION_RESULT: stream=passed 100 requests with 2 frames and a single DONE each
+INSTRUMENTATION_CODE: -1

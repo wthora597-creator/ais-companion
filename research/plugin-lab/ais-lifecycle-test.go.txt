@@ -1,0 +1,341 @@
+// Offline lifecycle integration. Place in the pinned upstream internal/aistudio package.
+package aistudio
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Mag1cFall/AIStudio2API/internal/waa/mozjs"
+)
+
+type virtualAccount struct {
+	Account string
+	Epoch   int
+}
+
+type offlineLifecycleTransport struct {
+	server  string
+	account string
+	mode    string
+	client  *http.Client
+}
+
+func (f offlineLifecycleTransport) Do(context.Context, RPCRequest) (*RPCResponse, error) {
+	return nil, errors.New("unexpected ordinary RPC")
+}
+
+func (f offlineLifecycleTransport) DoProtected(ctx context.Context, input GenerateRequest, wire RPCRequest) (*RPCResponse, error) {
+	if input.AccountID != f.account || wire.Method != "GenerateContent" || !wire.Streaming || !json.Valid(wire.Body) {
+		return nil, errors.New("unexpected offline request")
+	}
+	var body io.Reader
+	if os.Getenv("AIS_FIXTURE_REUSE_BODY") == "1" {
+		body = bytes.NewReader(wire.Body)
+	} else {
+		body = strings.NewReader(string(wire.Body))
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, f.server+"/"+f.mode, body)
+	if err != nil {
+		return nil, err
+	}
+	response, err := f.client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	return &RPCResponse{StatusCode: response.StatusCode, Header: response.Header, Body: response.Body}, nil
+}
+
+func offlineSpidermonkey() (func(), error) {
+	ready := make(chan error, 1)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		defer close(done)
+		vm, err := mozjs.NewContext(mozjs.Options{Locale: "en-US"})
+		if err != nil {
+			ready <- err
+			return
+		}
+		defer vm.Close()
+		global, err := vm.NewGlobal(0, "UTC")
+		if err != nil {
+			ready <- err
+			return
+		}
+		_, err = vm.Evaluate(global, `throw new Error("offline fixture")`, "offline.js", 1)
+		if err == nil {
+			ready <- errors.New("VM failed to surface the synthetic exception")
+			return
+		}
+		_, err = vm.Evaluate(global, `globalThis.ready = 0; Promise.resolve(7).then(value => { globalThis.ready = value; })`, "offline.js", 1)
+		if err != nil {
+			ready <- err
+			return
+		}
+		vm.RunJobs()
+		value, err := vm.Get(global, "ready")
+		if err == nil && value.Number != 7 {
+			err = errors.New("VM microtask did not complete")
+		}
+		ready <- err
+		if err == nil {
+			<-stop
+		}
+	}()
+	if err := <-ready; err != nil {
+		<-done
+		return nil, err
+	}
+	return sync.OnceFunc(func() {
+		close(stop)
+		<-done
+	}), nil
+}
+
+func TestAISPluginOfflineLifecycle(t *testing.T) {
+	const sessionEpoch = 2
+	profile := filepath.Join(t.TempDir(), "virtual-state.json")
+	raw, err := json.Marshal(virtualAccount{Account: "offline-demo", Epoch: sessionEpoch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readState := func() (virtualAccount, error) {
+		var state virtualAccount
+		b, err := os.ReadFile(profile)
+		if err == nil {
+			err = json.Unmarshal(b, &state)
+		}
+		if err == nil && (state.Account == "" || state.Epoch != sessionEpoch) {
+			err = errors.New("virtual session is stale")
+		}
+		return state, err
+	}
+
+	content := []any{[]any{[]any{nil, "本地响应🙂"}}, "model"}
+	frame, err := json.Marshal([]any{[]any{[]any{content}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := "[[" + string(frame) + ","
+	complete := part + "[[[null,1]]]],[0]]"
+	stopped := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+		if err != nil || !json.Valid(body) {
+			http.Error(w, "invalid offline input", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", JSONProtobufContentType)
+		switch r.URL.Path {
+		case "/hold":
+			_, _ = io.WriteString(w, part)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			stopped <- struct{}{}
+		case "/quota":
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `[8,"offline quota"]`)
+		case "/bad":
+			_, _ = io.WriteString(w, part)
+		case "/normal":
+			_, _ = io.WriteString(w, complete)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	transport := &http.Transport{MaxIdleConnsPerHost: 2}
+	defer transport.CloseIdleConnections()
+	httpClient := &http.Client{Transport: transport, Timeout: 2 * time.Second}
+	var startMs, exitMs, cancelMs []float64
+	nextMs := map[string][]float64{"6KiB": {}, "128KiB": {}, "1MiB": {}}
+	var memory []map[string]uint64
+	sample := func() {
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats)
+		sample := map[string]uint64{"heapInUseKiB": stats.HeapInuse / 1024, "goroutines": uint64(runtime.NumGoroutine())}
+		if data, err := os.ReadFile("/proc/self/smaps_rollup"); err == nil {
+			for _, row := range strings.Split(string(data), "\n") {
+				var n uint64
+				if _, err := fmt.Sscanf(row, "Pss: %d kB", &n); err == nil {
+					sample["pssKiB"] = n
+				}
+				if _, err := fmt.Sscanf(row, "Rss: %d kB", &n); err == nil {
+					sample["rssKiB"] = n
+				}
+			}
+		}
+		memory = append(memory, sample)
+	}
+	sample()
+	for restart := 0; restart < 4; restart++ {
+		started := time.Now()
+		account, err := readState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		closeVm, err := offlineSpidermonkey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(closeVm)
+		startMs = append(startMs, elapsed(started))
+		client, request, fixture := offlineTextClient(server.URL, account, "normal", httpClient)
+		for pass := 0; pass < 25; pass++ {
+			var label string
+			var textSize int
+			switch {
+			case pass < 18:
+				label, textSize = "6KiB", 6<<10
+			case pass < 23:
+				label, textSize = "128KiB", 128<<10
+			default:
+				label, textSize = "1MiB", 1<<20
+			}
+			request.Contents[0].Parts[0].Text = strings.Repeat("文字", textSize/6)
+			started := time.Now()
+			events, err := client.Generate(t.Context(), request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var text, finish string
+			for result := range events {
+				if result.Err != nil {
+					t.Fatal(result.Err)
+				}
+				switch result.Kind {
+				case EventText:
+					text += result.Text
+				case EventFinish:
+					finish = result.FinishReason
+				}
+			}
+			if text != "本地响应🙂" || finish != "stop" {
+				t.Fatalf("unexpected text or outcome: %q/%q", text, finish)
+			}
+			nextMs[label] = append(nextMs[label], elapsed(started))
+		}
+
+		sample()
+		request.Contents[0].Parts[0].Text = "cancellation fixture"
+		fixture.mode = "hold"
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		events, err := client.Generate(ctx, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case event := <-events:
+			if event.Kind != EventText {
+				t.Fatalf("unexpected first event %s", event.Kind)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("no first frame")
+		}
+		started = time.Now()
+		cancel()
+		select {
+		case <-stopped:
+		case <-time.After(time.Second):
+			t.Fatal("upstream HTTP socket not cancelled")
+		}
+		select {
+		case _, ok := <-events:
+			if ok {
+				t.Fatal("unexpected event after cancellation")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("generation did not release its event channel")
+		}
+		cancelMs = append(cancelMs, elapsed(started))
+
+		fixture.mode = "quota"
+		if _, err := client.Generate(t.Context(), request); !errors.As(err, new(*RPCError)) {
+			t.Fatalf("missing quota error: %v", err)
+		}
+
+		fixture.mode = "bad"
+		events, err = client.Generate(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failures := 0
+		for event := range events {
+			if event.Kind == EventError {
+				failures++
+			}
+		}
+		if failures != 1 {
+			t.Fatalf("missing or duplicate terminal stream error: %d", failures)
+		}
+
+		started = time.Now()
+		closeVm()
+		closeVm()
+		transport.CloseIdleConnections()
+		exitMs = append(exitMs, elapsed(started))
+		sample()
+	}
+	if err := os.Remove(profile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readState(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("local revoke failed")
+	}
+	bench := map[string]any{}
+	for label, times := range nextMs {
+		bench[label] = map[string]any{"n": len(times), "p50Ms": offlineQuantile(times, 50), "p95Ms": offlineQuantile(times, 95)}
+	}
+	result, err := json.Marshal(map[string]any{
+		"vmCreatesCloses": len(startMs), "freshVmMs": startMs, "streams": bench,
+		"cancelObservedMs": cancelMs, "closeVmMs": exitMs, "memoryStartAndPrePostClose": memory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("AIS_LIFECYCLE_RESULT " + string(result))
+}
+
+func offlineTextClient(server string, account virtualAccount, mode string, httpClient *http.Client) (*Client, GenerateRequest, *offlineLifecycleTransport) {
+	const modelID = "offline-text"
+	f := &offlineLifecycleTransport{server: server, account: account.Account, mode: mode, client: httpClient}
+	client := NewClient(ClientOptions{Transport: f, Protected: f})
+	model := Model{ID: modelID}
+	client.setModelCatalog(account.Account, modelCatalog{
+		models: []Model{model}, entries: map[string]modelEntry{modelID: {
+			model: model, defaults: GenerationDefaults{MaxOutputTokens: 100},
+		}},
+	})
+	request := GenerateRequest{
+		ID: "offline", Model: modelID, AccountID: account.Account, System: []string{"synthetic system"},
+		Contents: []Content{{Role: RoleUser, Parts: []Part{{Text: strings.Repeat("文字", 1024)}}}},
+	}
+	return client, request, f
+}
+
+func elapsed(begin time.Time) float64 { return float64(time.Since(begin).Microseconds()) / 1000 }
+
+func offlineQuantile(data []float64, percentile int) float64 {
+	slices.Sort(data)
+	return data[(len(data)*percentile+99)/100-1]
+}

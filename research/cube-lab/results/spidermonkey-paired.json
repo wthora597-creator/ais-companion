@@ -1,0 +1,376 @@
+{
+  "cube152": [
+    {
+      "argv": [
+        "/dev/shm/ais-cube-fixtures/spidermonkey-152-neutral",
+        "/workspace/shared/ais-research/migration-lab/engines/contract.mjs"
+      ],
+      "wall_ms": 99.38051999995423,
+      "cpu_ms": 105.741,
+      "peak_rss_kib": 35136,
+      "output": {
+        "bootMs": 7.259,
+        "result": {
+          "types": {
+            "Intl": "object",
+            "WebAssembly": "object",
+            "Promise": "function",
+            "Proxy": "function",
+            "WeakRef": "function",
+            "URL": "undefined",
+            "TextEncoder": "undefined",
+            "fetch": "undefined",
+            "crypto": "undefined",
+            "queueMicrotask": "undefined",
+            "setTimeout": "undefined",
+            "MessageChannel": "undefined",
+            "document": "undefined",
+            "performance": "undefined",
+            "structuredClone": "undefined"
+          },
+          "intlValue": "janvier \u00e0 09 h",
+          "checksum": 213696,
+          "requestCodeUnits": 183329,
+          "frames": 256,
+          "p50Ms": 0.5987500000000008,
+          "sampleMaxMs": 0.8246249999999993
+        }
+      }
+    },
+    {
+      "argv": [
+        "/dev/shm/ais-cube-fixtures/spidermonkey-152-neutral",
+        "/workspace/shared/ais-research/migration-lab/engines/contract.mjs"
+      ],
+      "wall_ms": 104.00593099996058,
+      "cpu_ms": 109.115,
+      "peak_rss_kib": 35312,
+      "output": {
+        "bootMs": 8.002,
+        "result": {
+          "types": {
+            "Intl": "object",
+            "WebAssembly": "object",
+            "Promise": "function",
+            "Proxy": "function",
+            "WeakRef": "function",
+            "URL": "undefined",
+            "TextEncoder": "undefined",
+            "fetch": "undefined",
+            "crypto": "undefined",
+            "queueMicrotask": "undefined",
+            "setTimeout": "undefined",
+            "MessageChannel": "undefined",
+            "document": "undefined",
+            "performance": "undefined",
+            "structuredClone": "undefined"
+          },
+          "intlValue": "janvier \u00e0 09 h",
+          "checksum": 213696,
+          "requestCodeUnits": 183329,
+          "frames": 256,
+          "p50Ms": 0.6592500000000001,
+          "sampleMaxMs": 1.0817499999999995
+        }
+      }
+    },
+    {
+      "argv": [
+        "/dev/shm/ais-cube-fixtures/spidermonkey-152-neutral",
+        "/workspace/shared/ais-research/migration-lab/engines/contract.mjs"
+      ],
+      "wall_ms": 68.28625200000715,
+      "cpu_ms": 72.267,
+      "peak_rss_kib": 35256,
+      "output": {
+        "bootMs": 6.151,
+        "result": {
+          "types": {
+            "Intl": "object",
+            "WebAssembly": "object",
+            "Promise": "function",
+            "Proxy": "function",
+            "WeakRef": "function",
+            "URL": "undefined",
+            "TextEncoder": "undefined",
+            "fetch": "undefined",
+            "crypto": "undefined",
+            "queueMicrotask": "undefined",
+            "setTimeout": "undefined",
+            "MessageChannel": "undefined",
+            "document": "undefined",
+            "performance": "undefined",
+            "structuredClone": "undefined"
+          },
+          "intlValue": "janvier \u00e0 09 h",
+          "checksum": 213696,
+          "requestCodeUnits": 183329,
+          "frames": 256,
+          "p50Ms": 0.5181250000000004,
+          "sampleMaxMs": 0.5456250000000002
+        }
+      }
+    },
+    {
+      "argv": [
+        "/dev/shm/ais-cube-fixtures/spidermonkey-152-neutral",
+        "/workspace/shared/ais-research/migration-lab/engines/contract.mjs"
+      ],
+      "wall_ms": 67.48867299995709,
+      "cpu_ms": 70.11399999999999,
+      "peak_rss_kib": 35180,
+      "output": {
+        "bootMs": 6.424,
+        "result": {
+          "types": {
+            "Intl": "object",
+            "WebAssembly": "object",
+            "Promise": "function",
+            "Proxy": "function",
+            "WeakRef": "function",
+            "URL": "undefined",
+            "TextEncoder": "undefined",
+            "fetch": "undefined",
+            "crypto": "undefined",
+            "queueMicrotask": "undefined",
+            "setTimeout": "undefined",
+            "MessageChannel": "undefined",
+            "document": "undefined",
+            "performance": "undefined",
+            "structuredClone": "undefined"
+          },
+          "intlValue": "janvier \u00e0 09 h",
+          "checksum": 213696,
+          "requestCodeUnits": 183329,
+          "frames": 256,
+          "p50Ms": 0.5042499999999999,
+          "sampleMaxMs": 0.5514999999999999
+        }
+      }
+    },
+    {
+      "argv": [
+        "/dev/shm/ais-cube-fixtures/spidermonkey-152-neutral",
+        "/workspace/shared/ais-research/migration-lab/engines/contract.mjs"
+      ],
+      "wall_ms": 82.51112899995405,
+      "cpu_ms": 85.29199999999999,
+      "peak_rss_kib": 34868,
+      "output": {
+        "bootMs": 7.178,
+        "result": {
+          "types": {
+            "Intl": "object",
+            "WebAssembly": "object",
+            "Promise": "function",
+            "Proxy": "function",
+            "WeakRef": "function",
+            "URL": "undefined",
+            "TextEncoder": "undefined",
+            "fetch": "undefined",
+            "crypto": "undefined",
+            "queueMicrotask": "undefined",
+            "setTimeout": "undefined",
+            "MessageChannel": "undefined",
+            "document": "undefined",
+            "performance": "undefined",
+            "structuredClone": "undefined"
+          },
+          "intlValue": "janvier \u00e0 09 h",
+          "checksum": 213696,
+          "requestCodeUnits": 183329,
+          "frames": 256,
+          "p50Ms": 0.568624999999999,
+          "sampleMaxMs": 0.7046250000000001
+        }
+      }
+    }
+  ],
+  "mag158": [
+    {
+      "argv": [
+        "/workspace/scratch/migration-toolchain/mozjs-contract",
+        "/workspace/shared/ais-research/migration-lab/engines/contract.mjs"
+      ],
+      "wall_ms": 106.85344700004862,
+      "cpu_ms": 97.87,
+      "peak_rss_kib": 33628,
+      "output": {
+        "bootMs": 14.817,
+        "result": {
+          "types": {
+            "Intl": "object",
+            "WebAssembly": "object",
+            "Promise": "function",
+            "Proxy": "function",
+            "WeakRef": "function",
+            "URL": "undefined",
+            "TextEncoder": "undefined",
+            "fetch": "undefined",
+            "crypto": "undefined",
+            "queueMicrotask": "undefined",
+            "setTimeout": "undefined",
+            "MessageChannel": "undefined",
+            "document": "undefined",
+            "performance": "undefined",
+            "structuredClone": "undefined"
+          },
+          "intlValue": "janvier \u00e0 09 h",
+          "checksum": 213696,
+          "requestCodeUnits": 183329,
+          "frames": 256,
+          "p50Ms": 0.38425000000000153,
+          "sampleMaxMs": 0.49612500000000015
+        }
+      }
+    },
+    {
+      "argv": [
+        "/workspace/scratch/migration-toolchain/mozjs-contract",
+        "/workspace/shared/ais-research/migration-lab/engines/contract.mjs"
+      ],
+      "wall_ms": 46.53048799991666,
+      "cpu_ms": 49.168,
+      "peak_rss_kib": 33900,
+      "output": {
+        "bootMs": 6.924,
+        "result": {
+          "types": {
+            "Intl": "object",
+            "WebAssembly": "object",
+            "Promise": "function",
+            "Proxy": "function",
+            "WeakRef": "function",
+            "URL": "undefined",
+            "TextEncoder": "undefined",
+            "fetch": "undefined",
+            "crypto": "undefined",
+            "queueMicrotask": "undefined",
+            "setTimeout": "undefined",
+            "MessageChannel": "undefined",
+            "document": "undefined",
+            "performance": "undefined",
+            "structuredClone": "undefined"
+          },
+          "intlValue": "janvier \u00e0 09 h",
+          "checksum": 213696,
+          "requestCodeUnits": 183329,
+          "frames": 256,
+          "p50Ms": 0.2488750000000004,
+          "sampleMaxMs": 0.3155000000000001
+        }
+      }
+    },
+    {
+      "argv": [
+        "/workspace/scratch/migration-toolchain/mozjs-contract",
+        "/workspace/shared/ais-research/migration-lab/engines/contract.mjs"
+      ],
+      "wall_ms": 45.012419000045156,
+      "cpu_ms": 48.891999999999996,
+      "peak_rss_kib": 33256,
+      "output": {
+        "bootMs": 7.743,
+        "result": {
+          "types": {
+            "Intl": "object",
+            "WebAssembly": "object",
+            "Promise": "function",
+            "Proxy": "function",
+            "WeakRef": "function",
+            "URL": "undefined",
+            "TextEncoder": "undefined",
+            "fetch": "undefined",
+            "crypto": "undefined",
+            "queueMicrotask": "undefined",
+            "setTimeout": "undefined",
+            "MessageChannel": "undefined",
+            "document": "undefined",
+            "performance": "undefined",
+            "structuredClone": "undefined"
+          },
+          "intlValue": "janvier \u00e0 09 h",
+          "checksum": 213696,
+          "requestCodeUnits": 183329,
+          "frames": 256,
+          "p50Ms": 0.23812500000000014,
+          "sampleMaxMs": 0.28862500000000013
+        }
+      }
+    },
+    {
+      "argv": [
+        "/workspace/scratch/migration-toolchain/mozjs-contract",
+        "/workspace/shared/ais-research/migration-lab/engines/contract.mjs"
+      ],
+      "wall_ms": 52.77199399995425,
+      "cpu_ms": 57.506,
+      "peak_rss_kib": 33508,
+      "output": {
+        "bootMs": 7.83,
+        "result": {
+          "types": {
+            "Intl": "object",
+            "WebAssembly": "object",
+            "Promise": "function",
+            "Proxy": "function",
+            "WeakRef": "function",
+            "URL": "undefined",
+            "TextEncoder": "undefined",
+            "fetch": "undefined",
+            "crypto": "undefined",
+            "queueMicrotask": "undefined",
+            "setTimeout": "undefined",
+            "MessageChannel": "undefined",
+            "document": "undefined",
+            "performance": "undefined",
+            "structuredClone": "undefined"
+          },
+          "intlValue": "janvier \u00e0 09 h",
+          "checksum": 213696,
+          "requestCodeUnits": 183329,
+          "frames": 256,
+          "p50Ms": 0.26137500000000014,
+          "sampleMaxMs": 0.27500000000000036
+        }
+      }
+    },
+    {
+      "argv": [
+        "/workspace/scratch/migration-toolchain/mozjs-contract",
+        "/workspace/shared/ais-research/migration-lab/engines/contract.mjs"
+      ],
+      "wall_ms": 42.43960700000571,
+      "cpu_ms": 44.663999999999994,
+      "peak_rss_kib": 33448,
+      "output": {
+        "bootMs": 6.181,
+        "result": {
+          "types": {
+            "Intl": "object",
+            "WebAssembly": "object",
+            "Promise": "function",
+            "Proxy": "function",
+            "WeakRef": "function",
+            "URL": "undefined",
+            "TextEncoder": "undefined",
+            "fetch": "undefined",
+            "crypto": "undefined",
+            "queueMicrotask": "undefined",
+            "setTimeout": "undefined",
+            "MessageChannel": "undefined",
+            "document": "undefined",
+            "performance": "undefined",
+            "structuredClone": "undefined"
+          },
+          "intlValue": "janvier \u00e0 09 h",
+          "checksum": 213696,
+          "requestCodeUnits": 183329,
+          "frames": 256,
+          "p50Ms": 0.24587499999999984,
+          "sampleMaxMs": 0.31962500000000027
+        }
+      }
+    }
+  ]
+}

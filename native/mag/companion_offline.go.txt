@@ -1,0 +1,12 @@
+// This local build overlay seeds a synthetic model without account discovery.
+package aistudio
+
+func (c *Client) CompanionSetOfflineModel(account, id string) {
+	model := Model{ID: id}
+	c.setModelCatalog(account, modelCatalog{
+		models: []Model{model},
+		entries: map[string]modelEntry{id: {
+			model: model, defaults: GenerationDefaults{MaxOutputTokens: 100},
+		}},
+	})
+}

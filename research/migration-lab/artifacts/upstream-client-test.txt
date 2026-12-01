@@ -1,0 +1,6 @@
+=== RUN   TestAISMigrationUpstreamGenerate
+--- PASS: TestAISMigrationUpstreamGenerate (0.11s)
+=== RUN   TestAISMigrationUpstreamCancel
+--- PASS: TestAISMigrationUpstreamCancel (0.00s)
+PASS
+ok  	github.com/Mag1cFall/AIStudio2API/internal/aistudio	0.123s

@@ -1,0 +1,10 @@
+4096
+primaryCpuAbi=x86_64
+versionName=0.1.0-offline
+INSTRUMENTATION_RESULT: cancelAndNextCompletionMs=39
+INSTRUMENTATION_RESULT: firstHealthMs=359
+INSTRUMENTATION_RESULT: fixtureTotalP50Ms=29
+INSTRUMENTATION_RESULT: fixtureTotalP95Ms=39
+INSTRUMENTATION_RESULT: results=JNI load, 401, 429, truncation, cancel, stop/reopen, vault persistence and revocation passed
+INSTRUMENTATION_RESULT: stream=passed 100 requests with 2 frames and a single DONE each
+INSTRUMENTATION_CODE: -1

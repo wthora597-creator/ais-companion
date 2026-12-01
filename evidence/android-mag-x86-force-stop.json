@@ -1,0 +1,8 @@
+{
+  "platform": "Android API 35 x86_64 AVD",
+  "engine": "mag-client-spidermonkey-fixture",
+  "foregroundStoppedAfterForceStop": true,
+  "foregroundAfterManualStart": true,
+  "existingTTProfileSecondPrompt": true,
+  "completeFixtureRepliesInChat": 2
+}
