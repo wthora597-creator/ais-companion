@@ -1,0 +1,8 @@
+#ais-companion-settings {
+    padding: 0.65rem;
+    margin-block: 0.4rem;
+    border: 1px solid currentColor;
+    border-radius: 0.4rem;
+}
+#ais-companion-settings summary { cursor: pointer; }
+#ais-companion-settings button { margin: 0.3rem; }
