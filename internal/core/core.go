@@ -8,6 +8,7 @@ import (
 
 const Model = "ais-offline"
 const Address = "127.0.0.1:41891"
+const Version = "0.2.0"
 
 var ErrQuota = errors.New("fixture quota exceeded")
 

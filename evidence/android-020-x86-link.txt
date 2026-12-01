@@ -1,0 +1,59 @@
+
+Elf file type is DYN (Shared object file)
+Entry point 0x0
+There are 9 program headers, starting at offset 64
+
+Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x0001f8 0x0001f8 R   0x8
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x39a7330 0x39a7330 R E 0x4000
+  LOAD           0x39a7340 0x00000000039ab340 0x00000000039ab340 0x2462a8 0x246cc0 RW  0x4000
+  LOAD           0x3bed5f0 0x0000000003bf55f0 0x0000000003bf55f0 0x3a8f60 0x2421190 RW  0x4000
+  DYNAMIC        0x3bea858 0x0000000003bee858 0x0000000003bee858 0x0001c0 0x0001c0 RW  0x8
+  GNU_RELRO      0x39a7340 0x00000000039ab340 0x00000000039ab340 0x2462a8 0x246cc0 R   0x1
+  GNU_EH_FRAME   0x1e1f4cc 0x0000000001e1f4cc 0x0000000001e1f4cc 0x0657ac 0x0657ac R   0x4
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x0
+  NOTE           0x000238 0x0000000000000238 0x0000000000000238 0x000120 0x000120 R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00
+   01     .note.android.ident .note.go.buildid .note.gnu.build-id .dynsym .gnu.version .gnu.version_r .gnu.hash .dynstr .rela.dyn .rela.plt .rodata .gopclntab .gcc_except_table .eh_frame_hdr .eh_frame .text __lcxx_override .plt
+   02     .data.rel.ro .fini_array .init_array .dynamic .got .got.plt .relro_padding
+   03     .go.buildinfo .go.fipsinfo .go.module .noptrdata .data .bss .noptrbss
+   04     .dynamic
+   05     .data.rel.ro .fini_array .init_array .dynamic .got .got.plt .relro_padding
+   06     .eh_frame_hdr
+   07
+   08     .note.android.ident .note.go.buildid .note.gnu.build-id
+   None   .comment .shstrtab
+Dynamic section at offset 0x3bea858 contains 28 entries:
+  Tag                Type           Name/Value
+  0x0000000000000001 (NEEDED)       Shared library: [liblog.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libm.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libdl.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libandroid.so]
+  0x0000000000000001 (NEEDED)       Shared library: [libc.so]
+  0x000000000000001e (FLAGS)        SYMBOLIC BIND_NOW
+  0x000000006ffffffb (FLAGS_1)      NOW NODELETE
+  0x0000000000000007 (RELA)         0xd67a8
+  0x0000000000000008 (RELASZ)       3118392 (bytes)
+  0x0000000000000009 (RELAENT)      24 (bytes)
+  0x000000006ffffff9 (RELACOUNT)    129794
+  0x0000000000000017 (JMPREL)       0x3cfce0
+  0x0000000000000002 (PLTRELSZ)     6408 (bytes)
+  0x0000000000000003 (PLTGOT)       0x3bf0d78
+  0x0000000000000014 (PLTREL)       RELA
+  0x0000000000000006 (SYMTAB)       0x358
+  0x000000000000000b (SYMENT)       24 (bytes)
+  0x0000000000000005 (STRTAB)       0x43e4c
+  0x000000000000000a (STRSZ)        600406 (bytes)
+  0x000000006ffffef5 (GNU_HASH)     0x35fb0
+  0x0000000000000019 (INIT_ARRAY)   0x3bee7d8
+  0x000000000000001b (INIT_ARRAYSZ) 128 (bytes)
+  0x000000000000001a (FINI_ARRAY)   0x3bee7c8
+  0x000000000000001c (FINI_ARRAYSZ) 16 (bytes)
+  0x000000006ffffff0 (VERSYM)       0x31d08
+  0x000000006ffffffe (VERNEED)      0x35f2c
+  0x000000006fffffff (VERNEEDNUM)   3
+  0x0000000000000000 (NULL)         0x0

@@ -57,6 +57,66 @@ $prior = Join-Path $parent ('AIS Companion Rollback ' + $suffix)
 New-Item -ItemType Directory -Path $stage | Out-Null
 $commit = [Threading.Mutex]::new($false, 'Local\AisCompanionUpdate')
 $ownsCommit = $false
+$restartApp = $false
+$restartService = $false
+$reopened = $false
+$installedVersion = $null
+
+function Get-InstallProcesses {
+    Get-Process 'AIS Companion','ais-service' -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -and $_.Path -in @((Join-Path $target 'AIS Companion.exe'), (Join-Path $target 'ais-service.exe'))
+    }
+}
+
+function Set-OutsideWorkingDirectory {
+    if ((Get-Location).Provider.Name -eq 'FileSystem' -and
+        ((Get-Location).Path -eq $target -or (Get-Location).Path.StartsWith("$target\", [StringComparison]::OrdinalIgnoreCase))) {
+        Set-Location -LiteralPath $parent
+    }
+    if ([Environment]::CurrentDirectory -eq $target -or
+        [Environment]::CurrentDirectory.StartsWith("$target\", [StringComparison]::OrdinalIgnoreCase)) {
+        [Environment]::CurrentDirectory = $parent
+    }
+}
+
+function Test-StagedWorker {
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo.FileName = Join-Path $stage 'ais-service.exe'
+    $process.StartInfo.WorkingDirectory = $stage
+    $process.StartInfo.UseShellExecute = $false
+    $process.StartInfo.CreateNoWindow = $true
+    $process.StartInfo.RedirectStandardInput = $true
+    $process.StartInfo.RedirectStandardOutput = $true
+    $process.StartInfo.RedirectStandardError = $true
+    $fixtureKey = New-Object byte[] 32
+    $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $started = $false
+    try {
+        $random.GetBytes($fixtureKey)
+        $pairing = [Convert]::ToBase64String($fixtureKey).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+        $started = $process.Start()
+        if (!$started) { throw 'Could not start the worker.' }
+        $process.BeginErrorReadLine()
+        $process.StandardInput.WriteLine((@{pairingKey=$pairing;listen='127.0.0.1:0'} | ConvertTo-Json -Compress))
+        $process.StandardInput.Flush()
+        $ready = $process.StandardOutput.ReadLineAsync()
+        if (!$ready.Wait(5000) -or $ready.Result -notmatch '^ready http://127\.0\.0\.1:[1-9][0-9]{0,4}/v1$') {
+            throw 'The worker did not announce readiness on an ephemeral loopback port.'
+        }
+        $process.StandardInput.Close()
+        if (!$process.WaitForExit(5000) -or $process.ExitCode -ne 0) { throw 'The staged worker could not shut down normally.' }
+    } catch { throw 'Signed update rejected during staged worker preflight. The current installation was preserved.' }
+    finally {
+        if ($started -and !$process.HasExited) {
+            $process.Kill()
+            $null = $process.WaitForExit(1000)
+        }
+        [Array]::Clear($fixtureKey, 0, $fixtureKey.Length)
+        $random.Dispose()
+        $process.Dispose()
+    }
+}
+
 try {
     foreach ($name in $payload) {
         $hash = $manifest.files.$name
@@ -72,31 +132,61 @@ try {
     if ([version]$manifest.version -le (Get-InstalledVersion)) {
         throw 'The installed version changed while preparing the update.'
     }
-    $running = Get-Process 'AIS Companion','ais-service' -ErrorAction SilentlyContinue | Where-Object {
-        $_.Path -and (Split-Path -Parent $_.Path) -eq $target
-    }
-    if ($running) { throw 'Close the companion and its worker before updating.' }
+    Test-StagedWorker
+    $running = @(Get-InstallProcesses)
+    $window = $running | Where-Object ProcessName -eq 'AIS Companion'
+    $hadWorker = [bool]($running | Where-Object ProcessName -eq 'ais-service')
+    foreach ($process in $window) { $restartApp = $process.CloseMainWindow() -or $restartApp }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ((Get-InstallProcesses) -and $clock.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 150 }
+    if (Get-InstallProcesses) { throw 'Close the companion and its worker before updating.' }
+    $restartService = $restartApp -and $hadWorker
     if ((Resolve-Path -LiteralPath $target).Path -ne $target -or
         (Resolve-Path -LiteralPath $stage).Path -ne $stage -or
         (Test-Path -LiteralPath $prior)) {
         throw 'The installation or staging path changed.'
     }
+    Set-OutsideWorkingDirectory
     Move-Item -LiteralPath $target -Destination $prior
+    $promoted = $false
     try {
+        if (Test-Path -LiteralPath $target) { throw 'The installation path became occupied during the update.' }
         Move-Item -LiteralPath $stage -Destination $target
+        $promoted = $true
+        foreach ($name in $payload) {
+            if ((Get-FileHash -LiteralPath (Join-Path $target $name)).Hash -ne $manifest.files.$name) {
+                throw "Installed update verification failed for $name."
+            }
+        }
+        if ((Get-InstalledVersion) -ne [version]$manifest.version) { throw 'Installed update version verification failed.' }
+        $installedVersion = $manifest.version
     } catch {
+        if ($promoted) { Move-Item -LiteralPath $target -Destination $stage }
+        if (Test-Path -LiteralPath $target) { throw "Update could not restore the installation. Previous version remains at $prior." }
         Move-Item -LiteralPath $prior -Destination $target
         throw
     }
 } finally {
-    if ($ownsCommit) { $commit.ReleaseMutex() }
-    $commit.Dispose()
-    if (Test-Path -LiteralPath $stage) {
-        foreach ($name in $payload + 'version.txt') {
-            $file = Join-Path $stage $name
-            if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file }
+    try {
+        if (Test-Path -LiteralPath $stage) {
+            foreach ($name in $payload + 'version.txt') {
+                $file = Join-Path $stage $name
+                if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file -Force }
+            }
+            if (!(Get-ChildItem -LiteralPath $stage -Force)) { [IO.Directory]::Delete($stage) }
         }
-        if (!(Get-ChildItem -LiteralPath $stage -Force)) { Remove-Item -LiteralPath $stage }
+    } finally {
+        if ($ownsCommit) { $commit.ReleaseMutex() }
+        $commit.Dispose()
+        $launcher = Join-Path $target 'AIS Companion.exe'
+        # Restart the visible app that was open before the update, including after a rollback.
+        if ($restartApp -and (Test-Path -LiteralPath $launcher -PathType Leaf)) {
+            try {
+                if ($restartService) { Start-Process -FilePath $launcher -WorkingDirectory $target -ArgumentList '--resume-service' }
+                else { Start-Process -FilePath $launcher -WorkingDirectory $target }
+                $reopened = $true
+            } catch { Write-Warning 'The companion could not reopen automatically. Open it from Start.' }
+        }
     }
 }
-[pscustomobject]@{Version=$manifest.version; PreviousInstallPath=$prior}
+[pscustomobject]@{Version=$installedVersion; PreviousInstallPath=$prior; RestartedApp=$reopened}

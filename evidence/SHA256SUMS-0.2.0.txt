@@ -1,0 +1,6 @@
+20948bf04423070da6ac4fe2720309f5efaaa5299b4ea5df573943e0c4165d33  ais-companion-android-arm64-mag-debug.apk
+e7a1ea8b57c963a7e14dd6d3d975f993df4fdec3fdd5a7d468c56735b94e595e  ais-companion-android-arm64-mag-v3-debug.apk
+09a328cfbd9122ad839a2cd04a1da622761d9f898697c0677aaf49eb3f24a6db  ais-companion-android-x86_64-mag-v3-debug.apk
+532c224f4f422fd9f6f51807cd4ead713ef8f7a7d0d34d316465c4d9967d66a1  ais-companion-source-0.2.0.zip
+c9bada608370cef1b4d4f73aa30d5400b99a5a70ce0e41f55dda78e1ff814e85  ais-companion-st-extension-0.2.0.zip
+3b62969ae483830bc7a7ebd41488029463b90b02c5e30abb1830e7c686c1e1bc  ais-companion-windows-x64-0.2.0.zip

@@ -13,6 +13,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".work"
 DIST = ROOT / "dist"
+VERSION = "0.2.0"
 MAG = "3a85bded75697e23025a9ac7875b27005d7732e2"
 SPIDERMONKEY = "v158.0.1-aistudio2api.2"
 WEBP = "v1.6.0-aistudio2api.1"
@@ -64,7 +65,7 @@ def zip_files(dest, entries):
         for path, name in entries:
             package.write(path, name)
 
-def build_windows(args):
+def build_windows(args, *, service_only=False):
     mag = mag_source()
     moz = asset("firefox", SPIDERMONKEY, "spidermonkey", "windows-amd64")
     webp = asset("libwebp", WEBP, "libwebp", "windows-amd64")
@@ -87,24 +88,30 @@ def build_windows(args):
         '\nrequire github.com/Mag1cFall/AIStudio2API v0.0.0\n'
         'replace github.com/Mag1cFall/AIStudio2API => ./.work/mag\n', encoding="utf-8")
     shutil.copyfile(mag / "go.sum", modfile.with_suffix(".sum"))
-    output = DIST / "windows"
-    output.mkdir(exist_ok=True)
+    output = args.windows_output.resolve() if args.windows_output else DIST / f"windows-{VERSION}"
+    output.mkdir(parents=True, exist_ok=True)
     run(args.go, "build", f"-modfile={modfile}", "-mod=mod", "-tags=mag", "-trimpath",
         "-ldflags=-s -w -extldflags '-Wl,--gc-sections -Wl,--icf=safe'",
         "-o", output / "ais-service.exe", "./cmd/service", env=env)
+    if service_only:
+        return
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     run(csc, "/nologo", "/codepage:65001", "/target:winexe", "/optimize+", "/platform:x64",
         "/reference:System.Security.dll", "/reference:System.Windows.Forms.dll",
-        "/reference:System.Drawing.dll", f"/out:{output / 'AIS Companion.exe'}", ROOT / "windows/Companion.cs")
+        "/reference:System.Drawing.dll", "/reference:System.Web.Extensions.dll",
+        f"/out:{output / 'AIS Companion.exe'}", *sorted((ROOT / "windows").glob("*.cs")))
     for name in ("Install.ps1", "Uninstall.ps1", "Update.ps1"):
         content = (ROOT / "windows" / name).read_text(encoding="utf-8")
         (output / name).write_text(content, encoding="utf-8-sig")
     shutil.copyfile(mag / "LICENSE", output / "LICENSE-upstream.txt")
     payload = ["AIS Companion.exe", "ais-service.exe", "Uninstall.ps1", "Update.ps1", "LICENSE-upstream.txt"]
     (output / "payload.json").write_text(json.dumps({name:sha(output / name) for name in payload}, indent=2))
-    zip_files(DIST / "ais-companion-windows-x64-prototype.zip", [(p,p.name) for p in output.iterdir() if p.is_file()])
+    zip_files(DIST / f"ais-companion-windows-x64-{VERSION}.zip",
+              [(output / name, name) for name in [*payload, "Install.ps1", "payload.json"]])
     run(args.go, "test", "-mod=readonly", "-trimpath", "./internal/aistudio",
         "-run", "^TestAISPluginOfflineLifecycle$", "-count=1", "-v", env=env, cwd=mag)
+    run(args.go, "test", f"-modfile={modfile}", "-mod=mod", "-tags=mag", "-trimpath",
+        "-count=1", "-v", "./internal/localapi", env=env)
 
 def build_android(args):
     env = os.environ | {"JAVA_HOME": str(args.java), "GOOS": "android", "CGO_ENABLED": "1",
@@ -117,6 +124,8 @@ def build_android(args):
     android_work = WORK / "android"
     classes = android_work / "classes"
     classes.mkdir(parents=True, exist_ok=True)
+    for compiled in classes.rglob("*.class"):
+        compiled.unlink()
     java_sources = list((ROOT / "android/src").rglob("*.java"))
     if (args.mag_cxx_runtime and not args.mag_library) or (args.mag_library and args.emulator):
         raise SystemExit("A Mag variant requires its matching C++ runtime and uses only one ABI")
@@ -191,6 +200,8 @@ def build_android_test(args):
     probe = ROOT / "native/android-test"
     classes = base / "test-classes"
     classes.mkdir(exist_ok=True)
+    for compiled in classes.rglob("*.class"):
+        compiled.unlink()
     env = os.environ | {"JAVA_HOME": str(args.java)}
     tools = args.sdk / "build-tools/36.0.0"
     android_jar = args.sdk / "platforms/android-36/android.jar"
@@ -223,35 +234,36 @@ def probe_android_runtime(args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("target", choices=("windows", "android", "android-test", "extension", "source", "probe-android-runtime", "checksums"))
+    parser.add_argument("target", choices=("windows", "windows-service", "android", "android-test", "extension", "source", "probe-android-runtime", "checksums"))
     parser.add_argument("--go", type=Path, default=Path.home() / "go-sdk/go/bin/go.exe")
     parser.add_argument("--sdk", type=Path, default=Path("D:/android-sdk"))
     parser.add_argument("--java", type=Path, default=Path("D:/airi-toolchain/jdk21/jdk-21.0.12.1+1"))
     parser.add_argument("--mingw", type=Path, default=WORK / "llvm-mingw-20261020-ucrt-x86_64")
+    parser.add_argument("--windows-output", type=Path, help="Optional Windows build output directory")
     parser.add_argument("--emulator", action="store_true", help="Include x86_64 JNI for an emulator")
     parser.add_argument("--mag-library", type=Path, help="Shared library output from build-android-mag.sh")
     parser.add_argument("--mag-abi", choices=("arm64-v8a","x86_64"), default="arm64-v8a")
     parser.add_argument("--mag-cxx-runtime", type=Path, help="Matching r30 NDK libc++_shared.so")
-    parser.add_argument("--version-code", type=int, default=1)
-    parser.add_argument("--version-name", default="0.1.0-offline")
+    parser.add_argument("--version-code", type=int, default=3)
+    parser.add_argument("--version-name", default="0.2.0-offline")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True)
     DIST.mkdir(exist_ok=True)
-    if args.target == "windows":
-        build_windows(args)
+    if args.target in ("windows", "windows-service"):
+        build_windows(args, service_only=args.target == "windows-service")
     elif args.target == "android":
         build_android(args)
     elif args.target == "android-test":
         build_android_test(args)
     elif args.target == "extension":
-        zip_files(DIST / "ais-companion-st-extension.zip",
+        zip_files(DIST / f"ais-companion-st-extension-{VERSION}.zip",
             [(path,f"ais-companion/{path.name}") for path in sorted((ROOT / "extension").iterdir())])
     elif args.target == "source":
         files = []
         for name in ("android", "cmd", "docs", "evidence", "extension", "internal", "native", "scripts", "windows"):
             files.extend(p for p in (ROOT / name).rglob("*") if p.is_file() and "__pycache__" not in p.parts)
         files.extend(ROOT / name for name in ("README.md", "go.mod", ".gitignore"))
-        zip_files(DIST / "ais-companion-source.zip",
+        zip_files(DIST / f"ais-companion-source-{VERSION}.zip",
             [(path, "ais-companion/" + path.relative_to(ROOT).as_posix()) for path in sorted(files)])
     elif args.target == "checksums":
         files = [p for p in sorted(DIST.iterdir()) if p.suffix in (".apk", ".zip")]

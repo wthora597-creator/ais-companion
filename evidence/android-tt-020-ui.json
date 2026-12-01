@@ -1,0 +1,12 @@
+{
+  "host": "TauriTavern 2.5.1 original Android APK",
+  "environment": "API 35 x86_64 emulator, official TT ARM64 APK",
+  "companion": "0.2.0 x86_64 Mag",
+  "endpoint": "http://127.0.0.1:41891/v1",
+  "model": "ais-offline",
+  "connection": "Valid",
+  "viaNativeCustom": true,
+  "temporaryChat": true,
+  "reply": "本地响应🙂",
+  "quota": "Custom OpenAI endpoint failed with status 429: The configured fixture returned a quota error."
+}

@@ -17,6 +17,9 @@ import (
 )
 
 const account = "offline-companion"
+const VersionDescription = "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2"
+const EngineName = "mag-client-spidermonkey-fixture"
+const HasSpiderMonkey = true
 
 type transport struct{}
 
@@ -33,8 +36,8 @@ func (transport) DoProtected(ctx context.Context, input aistudio.GenerateRequest
 	if mode == "quota" {
 		return &aistudio.RPCResponse{
 			StatusCode: http.StatusTooManyRequests,
-			Header: http.Header{"Content-Type": []string{aistudio.JSONProtobufContentType}},
-			Body: io.NopCloser(strings.NewReader(fixture.QuotaWire)),
+			Header:     http.Header{"Content-Type": []string{aistudio.JSONProtobufContentType}},
+			Body:       io.NopCloser(strings.NewReader(fixture.QuotaWire)),
 		}, nil
 	}
 	return &aistudio.RPCResponse{
@@ -59,13 +62,15 @@ func New() (Generator, error) {
 	return &magFixture{client: client, closeVM: closeVM}, nil
 }
 
-func (e *magFixture) Name() string { return "mag-client-spidermonkey-fixture" }
+func (e *magFixture) Name() string { return EngineName }
 func (e *magFixture) Close()       { e.closeVM() }
 
 func (e *magFixture) Generate(ctx context.Context, messages []Message, emit func(string) error) (string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	input := aistudio.GenerateRequest{Model: Model, AccountID: account}
+	input := aistudio.GenerateRequest{
+		Model: Model, AccountID: account, Contents: make([]aistudio.Content, 0, len(messages)),
+	}
 	for _, message := range messages {
 		if message.Role == "system" {
 			input.System = append(input.System, message.Content)

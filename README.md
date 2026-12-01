@@ -1,8 +1,8 @@
 # AIS 本地伴侣
 
-[下载离线原型工件](https://github.com/wthora597-creator/ais-companion/releases/tag/v0.1.0-prototype) · [四轮研究与复现材料](research/研究结果索引.md) · [第三方许可及对应源码](THIRD_PARTY_NOTICES.md)
+[0.2.0 验收记录](docs/0.2.0.md) · [0.1.0 原型工件](https://github.com/wthora597-creator/ais-companion/releases/tag/v0.1.0-prototype) · [研究归档](research/研究结果索引.md) · [第三方许可及对应源码](THIRD_PARTY_NOTICES.md)
 
-0.1.0 是面向四端联调的离线原型。Windows 和 Android x86_64 运行固定的 Mag1cFall/AIStudio2API v0.3.16 `Client.Generate` 和 SpiderMonkey。Android ARM64 交付经过模拟器验证的 JNI 接收侧联调包，以及用于进一步验收的完整引擎诊断包。ARM64 诊断包完成了 Bionic 链接及安装，在 x86_64 模拟器的 ARM 翻译层中启动崩溃。所有模型输出都是合成文本。
+0.2.0 是四端离线候选版。Windows x64 和 Android ARM64 完整包使用 Mag1cFall/AIStudio2API v0.3.16 和 SpiderMonkey。`ais-offline` 启动时验证 SpiderMonkey，文本请求走 Mag Client 的编解码链并由进程内合成服务响应。用户已报告 0.1.0 ARM64 完整包在实体设备启动并完成基础离线对话。更多证据、候选版验收和待测项见 [0.2.0 验收记录](docs/0.2.0.md)。
 
 | 路径 | 内容 |
 |---|---|
@@ -17,11 +17,11 @@
 
 ## 运行
 
-- Windows x64。解压 `ais-companion-windows-x64-prototype.zip`，可直接运行同目录下的 `AIS Companion.exe`。可选执行同目录的 `Install.ps1`，安装到当前用户、创建开始菜单入口和 `ais-companion://open`。关闭窗口和服务后执行 `Uninstall.ps1`，默认删除配对密钥。原型 ZIP 未做发行签名。
-- Android ARM64 联调。安装 `ais-companion-android-arm64-debug.apk`，打开应用并点击「启动服务」。通知含停止入口。双 ABI 接收侧 APK 也可供 x86_64 模拟器使用。
-- Android 完整引擎。x86_64 模拟器使用 `ais-companion-android-x86_64-mag-debug.apk`。ARM64 完整引擎工件 `ais-companion-android-arm64-mag-debug.apk` 用于排障和真机复验，当前 ARM 翻译模拟器测试在初始化前触发 SIGILL。
+- Windows x64。解压 `ais-companion-windows-x64-0.2.0.zip`，运行 `AIS Companion.exe`，或执行 `Install.ps1` 安装到当前用户并创建开始菜单入口。`Uninstall.ps1` 可关闭已安装的伴侣并清理程序与本地账户数据，默认一并删除配对密钥。ZIP 是未签名的开发安装包。
+- Android ARM64。安装 `ais-companion-android-arm64-mag-v3-debug.apk`，打开应用并点击「启动服务」。通知包含停止入口。Android x86_64 模拟器可使用 `ais-companion-android-x86_64-mag-v3-debug.apk`。两个 APK 均为本地开发签名。
 - 两端使用相同的本地端点 `http://127.0.0.1:41891/v1`，模型 `ais-offline`。在伴侣应用复制配对密钥到同设备宿主的 Custom API Key 字段。详见 [宿主配置](docs/hosts.md)。
-- 普通提示词收到「本地响应🙂」。输入 `[ais-test:hold]` 可测试首片后取消，`[ais-test:quota]` 返回 429，`[ais-test:truncate]` 在首片后结束并发送一个错误终态。原型仅使用合成内容和配对令牌。
+- 「离线测试账户」使用应用生成的虚拟会话，24 小时后到期，可退出和清除。离线生成可独立于测试账户运行。使用应用内「诊断」查看核心、请求与回收状态。Windows 一键保存到「文档 / AIS Companion」，Android 通过系统文件选择器保存。
+- 普通提示词收到「本地响应🙂」。输入 `[ais-test:hold]` 可测试首片后取消，`[ais-test:quota]` 返回 429，`[ais-test:truncate]` 在首片后结束并发送一个错误终态。
 
 ## 构建和复验
 
@@ -32,6 +32,7 @@ python -X utf8 scripts/build.py windows --go <go.exe> --mingw <llvm-mingw-202610
 python -X utf8 scripts/build.py android --go <go.exe> --sdk <sdk> --java <jdk21>
 python -X utf8 scripts/build.py android --emulator
 python -X utf8 scripts/build.py extension
+python -X utf8 scripts/build.py source
 python -X utf8 scripts/build.py checksums
 go test -count=1 -v ./...
 python -X utf8 scripts/smoke.py --port 41892
@@ -48,4 +49,4 @@ python -X utf8 scripts/smoke.py --port 41892
 - Android ST 后端使用原版 1.19.1，Termux 下使用 Node 24.22.3。先更新 Termux 的依赖，启动隔离的 ST data root 并将扩展解压至该 profile。将 `native/st/android-st.mjs` 和 `native/st/android-st-check.sh` 分别复制为 `/sdcard/Download/ais-android-st.mjs` 和 `/sdcard/Download/ais-android-st-check.sh`。在 Termux 运行后者并粘贴同一模拟器的测试配对密钥，脚本以隐藏终端输入读取，向真实 ST 后端发起测试并将结果保存到 Downloads。
 - Android TT 使用官方 2.5.1 ARM64 APK、Custom 连接与临时聊天。本机配对后在聊天中发送普通文本，再分别发送 `[ais-test:hold]` 并点击停止、发送 `[ais-test:quota]` 检查错误。
 
-查看 [架构、安全、验证矩阵和预算](docs/prototype.md) 及 [离线更新和卸载验证](docs/updates.md)。
+查看 [0.2.0 验收、性能和真机清单](docs/0.2.0.md)、[安装和更新](docs/updates.md) 及 [0.1.0 架构与历史证据](docs/prototype.md)。

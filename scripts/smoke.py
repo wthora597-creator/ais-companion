@@ -49,6 +49,8 @@ def memory(process_id):
     close_handle.argtypes = (wintypes.HANDLE,)
     read_memory = ctypes.windll.psapi.GetProcessMemoryInfo
     read_memory.argtypes = (wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD)
+    read_times = ctypes.windll.kernel32.GetProcessTimes
+    read_times.argtypes = (wintypes.HANDLE, *(ctypes.POINTER(wintypes.FILETIME),) * 4)
     handle = open_process(0x410, False, process_id)
     if not handle:
         raise OSError("OpenProcess failed")
@@ -57,14 +59,21 @@ def memory(process_id):
     try:
         if not read_memory(handle, ctypes.byref(stats), stats.cb):
             raise OSError("GetProcessMemoryInfo failed")
-        return {"workingSetMiB": round(stats.working / 1048576, 3),
-                "privateUsageMiB": round(stats.private / 1048576, 3)}
+        result = {"workingSetMiB": round(stats.working / 1048576, 3),
+                  "privateUsageMiB": round(stats.private / 1048576, 3)}
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if read_times(handle, *(ctypes.byref(value) for value in times)):
+            ticks = sum((value.dwHighDateTime << 32) | value.dwLowDateTime for value in times[2:])
+            result["cpuMs"] = round(ticks / 10000, 3)
+        return result
     finally:
         close_handle(handle)
 
-def generate(port, key, size, *, cancel=False):
+def generate(port, key, size, *, cancel=False, messages=None):
+    if messages is None:
+        messages = [{"role": "user", "content": "[ais-test:hold]" if cancel else "x" * size}]
     body = json.dumps({"model": "ais-offline", "stream": True,
-                       "messages": [{"role":"user", "content":"x" * size}]}).encode()
+                       "messages": messages}, ensure_ascii=False).encode()
     start = timestamp()
     conn, response = run_http(port, "POST", "/v1/chat/completions", key, body)
     try:
@@ -78,14 +87,14 @@ def generate(port, key, size, *, cancel=False):
             data = raw[6:].strip()
             if data == b"[DONE]":
                 assert finished == 1 and "".join(text) == "本地响应🙂"
-                return {"firstDeltaMs":first, "totalMs":ms(start)}
+                return {"firstDeltaMs":first, "totalMs":ms(start), "requestBytes":len(body)}
             choice = json.loads(data)["choices"][0]
             if content := choice["delta"].get("content"):
                 text.append(content)
                 if first is None:
                     first = ms(start)
                     if cancel:
-                        return {"firstDeltaMs":first}
+                        return {"firstDeltaMs":first, "requestBytes":len(body)}
             if choice["finish_reason"] == "stop":
                 finished += 1
         raise AssertionError("stream ended without terminator")
@@ -98,7 +107,7 @@ def generate(port, key, size, *, cancel=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--service", type=Path, default=ROOT / "dist/windows/ais-service.exe")
+    parser.add_argument("--service", type=Path, default=ROOT / "dist/windows-0.2.0/ais-service.exe")
     parser.add_argument("--port", type=int, default=41891)
     parser.add_argument("--requests", type=int, default=100)
     args = parser.parse_args()

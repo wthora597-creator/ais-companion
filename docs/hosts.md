@@ -1,6 +1,6 @@
 # SillyTavern 和 TauriTavern 接入
 
-先在同一台设备启动伴侣并复制配对密钥。填写以下值。
+在酒馆所在设备打开 AIS 本地伴侣，启动服务并复制配对密钥。0.2.0 离线候选通过合成夹具响应 `ais-offline`，可用来验证接入和取消流程。
 
 | 字段 | 值 |
 |---|---|
@@ -13,17 +13,26 @@
 
 ## SillyTavern
 
-在本机 ST 用户目录的 `extensions/` 下解压扩展 ZIP，使 `ais-companion/manifest.json` 位于该目录下，重载页面。在「扩展」面板可检测伴侣和复制端点。Windows 安装脚本或 Android APK 注册了打开入口，浏览器可能要求确认。扩展健康检查可能触发浏览器本地网络权限，需要通过正常提示授权。
+1. 在 ST 当前用户目录的 `extensions/` 下解压扩展 ZIP，使 `ais-companion/manifest.json` 位于该目录下。重新载入页面。
+2. 在本机环回地址打开 ST，进入「扩展」→「AIS 本地伴侣」。点击「检测服务」，确认伴侣已运行。浏览器若提示访问本地网络，请按正常权限提示处理。
+3. 点击「配置本地连接」。扩展填入 API 类型、来源、地址、模型并开启流式输出。前往「API 连接」，将配对密钥粘贴到 `Custom API Key`，点击「连接」。模型列表应出现 `ais-offline`。
+4. 测试一条中文消息，确认流式收到 `本地响应🙂`。可将此连接保存在 ST 的连接配置中。
 
-聊天使用 ST 原有 Custom 连接。请在 API 连接面板粘贴配对令牌，扩展本身无权变更凭据或宿主 API 设置。Windows 1.19.1 测试中 ST 在其本地 `secrets.json` 保留测试令牌，管理该文件与备份时按密钥处理。Android 上 ST 自身仍按其官方 Termux 安装方式运行，伴侣 APK 独立安装。 [ST Chat Completions 文档](https://docs.sillytavern.app/usage/api-connections/openai/)
+如果已有其他 Custom 地址、自定义参数或待确认的密钥，扩展会提示手动配置并保留现有设置。可先保存原连接，再直接按上表配置。扩展只通过主动点击写入非密钥设置。ST 1.19.1 将配对密钥保留在本地 `secrets.json`，请按密钥处理该文件及备份。Android 上继续在 Termux 中运行原版 ST 并用浏览器打开本机地址。Windows 安装脚本和 Android APK 注册了「打开伴侣程序」的系统入口，浏览器可能要求确认。 [ST Chat Completions 文档](https://docs.sillytavern.app/usage/api-connections/openai/) · [连接配置](https://docs.sillytavern.app/usage/core-concepts/connection-profiles/)
+
+实际移动浏览器回归可在独立 Android 模拟器运行 `native/st/mobile-browser.cjs`。准备上述原版 Termux ST 的空白配置、端口 `18751` 和 Android Chrome，并用 ADB 转发 `localabstract:chrome_devtools_remote` 到临时桌面端口。设置 `AIS_ANDROID_SERIAL`、`AIS_MOBILE_CHROME_CDP` 和包含 Playwright 的 `NODE_PATH`。`AIS_ANDROID_START=1` 可让测试点击伴侣的启动按钮。测试通过系统剪贴板在模拟器内粘贴测试配对密钥，输出仅包含配置与请求结果。
 
 ## TauriTavern
 
-在 TT 自带的 API 连接面板填写相同信息。首次请求时核对原生端点授权对话框，确认目标为本机显示的环回地址和端口。使用原生聊天入口，用户可在 TT 的端点授权设置里撤销许可。 [TT v2.5.1 端点权限](https://github.com/Darkatse/TauriTavern/blob/v2.5.1/docs/CurrentState/UserEndpointAccess.md)
+1. 打开 TT 自带的「API 连接」，选择 `Chat Completion` → `Custom (OpenAI-compatible)`。
+2. 填入 `http://127.0.0.1:41891/v1` 和配对密钥，点击「连接」。原生授权弹窗出现时，核对 `127.0.0.1:41891` 后确认。
+3. 选择 `ais-offline`，启用流式输出，然后在原生聊天或临时聊天中发送一条测试消息。可在 TT 的端点授权设置撤销许可。 [TT v2.5.1 端点权限](https://github.com/Darkatse/TauriTavern/blob/v2.5.1/docs/CurrentState/UserEndpointAccess.md)
 
 ## 故障与信任边界
 
-- 模型列表空时，先确认伴侣正在运行，宿主与伴侣位于同一设备，地址使用 `127.0.0.1` 且含 `/v1`。
-- 401 表示配对令牌失效或未带令牌。重新复制伴侣令牌并替换宿主保存值。删除配对密钥会先停止服务。
-- 第三方云酒馆的后端拥有自己的环回地址，远程服务无法连接到设备上的伴侣。配对只适用于本机受信的宿主配置和扩展。
-- 429 可能是当前原型只允许一个生成请求，或命中 429 测试夹具。取消后可再次提交。
+- 模型列表为空或连接被拒绝时，确认伴侣正在运行，地址含 `/v1`，宿主后端与伴侣位于同一设备。TT 上还可检查原生端点授权。
+- 401 表示请求未带有效配对密钥。重新复制伴侣密钥，替换宿主保存值。删除伴侣的配对密钥会停止服务，先重启服务再连接。
+- 429 可由已有生成占用服务或 `[ais-test:quota]` 夹具触发。取消当前生成并等待结束后可重试。
+- 可以发送 `[ais-test:hold]`，等首片出现后停止，再发送普通文本检查恢复。发送 `[ais-test:truncate]` 可验证中途失败提示。部分宿主会把错误显示在流中。
+- 服务重启后保留配对密钥的情况下，点击宿主「连接」或直接重新发送即可验证恢复。持续不可达时，先用伴侣的诊断报告核对服务和最近错误。
+- 本机端点适用于同一设备上受信的宿主和扩展。远程、云端或容器中的酒馆拥有各自的环回地址。

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -76,6 +77,8 @@ func TestLoopbackAndStream(t *testing.T) {
 		{s.BaseURL() + "/models", pairingKey(t), "", "", 401, ""},
 		{s.BaseURL() + "/models", key, "", "http://127.0.0.1:8000", 401, ""},
 		{s.BaseURL() + "/models", key, "", "", 200, ""},
+		{s.BaseURL() + "/diagnostics", "", "", "", 401, ""},
+		{s.BaseURL() + "/diagnostics", key, "", "http://127.0.0.1:8000", 401, ""},
 	} {
 		res := send(t, http.MethodGet, test.path, test.token, test.host, test.origin, "")
 		if res.StatusCode != test.status || res.Header.Get("Access-Control-Allow-Origin") != test.cors {
@@ -96,6 +99,50 @@ func TestLoopbackAndStream(t *testing.T) {
 	body, err = io.ReadAll(res.Body)
 	if err != nil || res.StatusCode != 200 || !bytes.Contains(body, []byte("本地响应🙂")) {
 		t.Fatalf("bad completion (%v): %s", err, body)
+	}
+}
+
+func TestDiagnosticsRedactionAndCounters(t *testing.T) {
+	key := pairingKey(t)
+	s, err := Start("127.0.0.1:0", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	if initial := s.Diagnostics(); initial.RequestPath != "none" || initial.State != "running" ||
+		initial.Engine != core.EngineName || initial.Successful != 0 {
+		t.Fatalf("unexpected initial status: %#v", initial)
+	}
+	base := s.BaseURL()
+	const private = "private test conversation"
+	for _, tc := range []struct {
+		text   string
+		status int
+	}{{private, 200}, {"[ais-test:quota]", 429}} {
+		payload := strings.Replace(stream, "测试", tc.text, 1)
+		res := send(t, http.MethodPost, base+"/chat/completions", key, "", "", payload)
+		_, _ = io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if res.StatusCode != tc.status {
+			t.Fatalf("expected %d, got %d", tc.status, res.StatusCode)
+		}
+	}
+	res := send(t, http.MethodGet, base+"/diagnostics", key, "", "", "")
+	data, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != 200 || bytes.Contains(data, []byte(private)) || bytes.Contains(data, []byte(key)) {
+		t.Fatal("diagnostics unavailable or includes sensitive data")
+	}
+	var report Diagnostic
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Successful != 1 || report.Failed != 1 || report.LastError != "quota" || report.Active ||
+		report.Cleanup != "request_drained" || report.RequestPath != report.Engine || len(report.Memory) == 0 {
+		t.Fatalf("unexpected request status: %#v", report)
+	}
+	s.Stop()
+	if final := s.Diagnostics(); final.State != "stopped" || final.Cleanup != "engine_released" || final.Active {
+		t.Fatalf("unexpected stopped status: %#v", final)
 	}
 }
 
@@ -151,6 +198,9 @@ func TestCancelAndStopDrain(t *testing.T) {
 	s.Stop()
 	<-engine.exit
 	<-engine.close
+	if got := s.Diagnostics(); got.Cancelled != 2 || got.Active || got.Cleanup != "engine_released" {
+		t.Fatalf("unexpected cancellation diagnostics: %#v", got)
+	}
 }
 
 type errorEngine struct{ afterFirst bool }

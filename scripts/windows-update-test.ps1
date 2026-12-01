@@ -1,18 +1,34 @@
+param([string]$PackageDirectory, [string]$BaselineDirectory, [string]$WorkDirectory, [switch]$Live)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security.Cryptography.Pkcs
 Add-Type -AssemblyName System.Security.Cryptography.ProtectedData
 $root = Split-Path -Parent $PSScriptRoot
-$package = Join-Path $root 'dist/windows'
 $payload = @('AIS Companion.exe','ais-service.exe','Uninstall.ps1','Update.ps1','LICENSE-upstream.txt')
-$trial = Join-Path $root ('.work/update-test-' + [Guid]::NewGuid().ToString('N'))
+$testRoot = if ($WorkDirectory) { (Resolve-Path -LiteralPath $WorkDirectory).Path } else { Join-Path $root '.work' }
+$trial = Join-Path $testRoot ('update-test-' + [Guid]::NewGuid().ToString('N'))
 $programs = Join-Path $trial 'Programs'
 $installPath = Join-Path $programs 'AIS Companion Prototype'
 $bundle = Join-Path $trial 'bundle'
-New-Item -ItemType Directory -Force -Path $bundle,$installPath | Out-Null
+New-Item -ItemType Directory -Force -Path $bundle,$programs | Out-Null
+$package = if ($PackageDirectory) { (Resolve-Path -LiteralPath $PackageDirectory).Path } else {
+    $unpacked = Join-Path $trial 'package'
+    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-0.2.0.zip') -DestinationPath $unpacked
+    $unpacked
+}
+$baseline = if ($BaselineDirectory) { (Resolve-Path -LiteralPath $BaselineDirectory).Path } else { Join-Path $root 'dist/windows' }
 $result = $null
 $pairingPath = Join-Path $trial 'state/pairing.dpapi'
+$accountPath = Join-Path $trial 'state/offline-account.dpapi'
 $signingKey = [Security.Cryptography.RSA]::Create(2048)
 $certificate = $null
+function Wait-Ready([scriptblock]$Test) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if (& $Test) { return }
+        Start-Sleep -Milliseconds 100
+    } while ($clock.Elapsed.TotalSeconds -lt 10)
+    throw 'The running-update fixture did not reach the expected state.'
+}
 function Assert-Rejected([scriptblock]$invocation,[string]$matches) {
     try {
         & $invocation
@@ -23,10 +39,15 @@ function Assert-Rejected([scriptblock]$invocation,[string]$matches) {
     throw 'The invalid update was accepted.'
 }
 try {
-    foreach ($path in $payload) { Copy-Item -LiteralPath (Join-Path $package $path) -Destination $installPath }
+    $launcher = & (Join-Path $package 'Install.ps1') -ProgramsDirectory $programs -SkipShellIntegration
+    if ($launcher -ne (Join-Path $installPath 'AIS Companion.exe') -or !(Test-Path -LiteralPath $launcher)) { throw 'Install failed' }
     $versionPath = Join-Path $installPath 'version.txt'
+    if ((Get-Content -LiteralPath $versionPath -Raw).Trim() -ne '0.2.0') { throw 'Unexpected newly installed version' }
+    $updater = Join-Path $package 'Update.ps1'
+    foreach ($path in $payload) {
+        Copy-Item -LiteralPath (Join-Path $baseline $path) -Destination $installPath -Force
+    }
     Set-Content -LiteralPath $versionPath -Value '0.1.0' -Encoding ascii
-    $updater = Join-Path $installPath 'Update.ps1'
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $pairingPath) | Out-Null
     $pair = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
     $sealed = [Security.Cryptography.ProtectedData]::Protect(
@@ -34,24 +55,31 @@ try {
     [Array]::Clear($pair,0,$pair.Length)
     [IO.File]::WriteAllBytes($pairingPath,$sealed)
     $pairHash = (Get-FileHash -LiteralPath $pairingPath).Hash
+    [IO.File]::WriteAllBytes($accountPath,[Security.Cryptography.ProtectedData]::Protect(
+        [byte[]]@(0),[Text.Encoding]::UTF8.GetBytes('AIS Companion Offline Account v1'),
+        [Security.Cryptography.DataProtectionScope]::CurrentUser))
+    $accountHash = (Get-FileHash -LiteralPath $accountPath).Hash
     $files = [ordered]@{}
     foreach ($path in $payload) {
         Copy-Item -LiteralPath (Join-Path $package $path) -Destination $bundle
         $files[$path] = (Get-FileHash -LiteralPath (Join-Path $bundle $path)).Hash
     }
-    $spec = [ordered]@{product='ais-companion-windows-x64';protocol=1;version='0.1.1';files=$files}
-    $bytes = [Text.Encoding]::UTF8.GetBytes(($spec | ConvertTo-Json -Depth 4 -Compress))
+    $spec = [ordered]@{product='ais-companion-windows-x64';protocol=1;version='0.2.0';files=$files}
     $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
         'CN=AIS Local Update Test',$signingKey,[Security.Cryptography.HashAlgorithmName]::SHA256,
         [Security.Cryptography.RSASignaturePadding]::Pkcs1)
     $now = [DateTimeOffset]::Now
     $certificate = $request.CreateSelfSigned($now.AddMinutes(-2),$now.AddHours(2))
-    $cms = [Security.Cryptography.Pkcs.SignedCms]::new([Security.Cryptography.Pkcs.ContentInfo]::new($bytes))
-    $signer = [Security.Cryptography.Pkcs.CmsSigner]::new($certificate)
-    $signer.IncludeOption = [Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
-    $cms.ComputeSignature($signer)
+    function New-SignedManifest {
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($spec | ConvertTo-Json -Depth 4 -Compress))
+        $cms = [Security.Cryptography.Pkcs.SignedCms]::new([Security.Cryptography.Pkcs.ContentInfo]::new($bytes))
+        $signer = [Security.Cryptography.Pkcs.CmsSigner]::new($certificate)
+        $signer.IncludeOption = [Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+        $cms.ComputeSignature($signer)
+        return ,$cms.Encode()
+    }
     $signature = Join-Path $bundle 'update.p7m'
-    $signed = $cms.Encode()
+    $signed = New-SignedManifest
     [IO.File]::WriteAllBytes($signature,$signed)
     $pin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($certificate.RawData))
     Assert-Rejected { & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 ('0' * 64) } 'trusted SHA-256 pin'
@@ -65,18 +93,120 @@ try {
     [IO.File]::AppendAllText($tampered,'tamper')
     Assert-Rejected { & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin } 'payload mismatch'
     if ((Get-Content -LiteralPath $versionPath -Raw).Trim() -ne '0.1.0') {throw 'Failed update changed version'}
+    [IO.File]::WriteAllText($tampered, 'Signed synthetic worker that cannot load')
+    $files['ais-service.exe'] = (Get-FileHash -LiteralPath $tampered).Hash
+    [IO.File]::WriteAllBytes($signature,(New-SignedManifest))
+    Assert-Rejected { & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin } 'staged worker preflight'
+    if ((Get-Content -LiteralPath $versionPath -Raw).Trim() -ne '0.1.0') { throw 'Preflight changed the existing installation' }
     Copy-Item -LiteralPath (Join-Path $package 'ais-service.exe') -Destination $tampered -Force
+    $files['ais-service.exe'] = (Get-FileHash -LiteralPath $tampered).Hash
+    [IO.File]::WriteAllBytes($signature,$signed)
+    $oldExe = (Get-FileHash -LiteralPath $launcher).Hash
+    & {
+        function Move-Item([string]$LiteralPath,[string]$Destination) {
+            if ((Split-Path -Leaf $LiteralPath) -like 'AIS Companion Stage *') { throw 'Synthetic swap failure' }
+            Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination
+        }
+        Assert-Rejected { & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin } 'Synthetic swap failure'
+    }
+    if ((Get-Content -LiteralPath $versionPath -Raw).Trim() -ne '0.1.0' -or (Get-FileHash -LiteralPath $launcher).Hash -ne $oldExe) {
+        throw 'Interrupted swap failed to roll back.'
+    }
     $result = & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin
-    if ((Get-Content -LiteralPath $versionPath -Raw).Trim() -ne '0.1.1' -or
+    if ((Get-Content -LiteralPath $versionPath -Raw).Trim() -ne '0.2.0' -or
         !(Test-Path -LiteralPath (Join-Path $result.PreviousInstallPath 'ais-service.exe')) -or
-        (Get-FileHash -LiteralPath $pairingPath).Hash -ne $pairHash) {
+        (Get-FileHash -LiteralPath $pairingPath).Hash -ne $pairHash -or (Get-FileHash -LiteralPath $accountPath).Hash -ne $accountHash) {
         throw 'Valid update did not replace the installation and preserve rollback files.'
     }
     Assert-Rejected { & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin } 'incompatible'
-    [ordered]@{oldVersion='0.1.0';installedVersion=$result.Version;signerMismatchRejected=$true;
+    $spec.version = '0.1.9'
+    [IO.File]::WriteAllBytes($signature,(New-SignedManifest))
+    Assert-Rejected { & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin } 'incompatible'
+    $liveUpdated = $false
+    if ($Live) {
+        if (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 41891 -State Listen -ErrorAction SilentlyContinue) {
+            throw 'Local port 41891 is in use.'
+        }
+        $source = Join-Path $trial 'LiveUpdateMain.cs'
+        Set-Content -LiteralPath $source -Encoding UTF8 @'
+using System;
+using System.IO;
+using System.Windows.Forms;
+using AisCompanion;
+internal class LiveUpdateMain {
+    [STAThread] private static void Main(string[] args) {
+        string state = Path.Combine(Directory.GetParent(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\')).Parent.FullName, "state");
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.Run(new CompanionForm(args.Length == 1 && args[0] == "--resume-service", state));
+    }
+}
+'@
+        $bundleLauncher = Join-Path $bundle 'AIS Companion.exe'
+        $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 /main:LiveUpdateMain `
+            /reference:System.Security.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
+            ('/out:' + $bundleLauncher) (Join-Path $root 'windows/Companion.cs') $source
+        if ($LASTEXITCODE) { throw 'Running-update fixture build failed' }
+        Copy-Item -LiteralPath $bundleLauncher -Destination $launcher -Force
+        $files['AIS Companion.exe'] = (Get-FileHash -LiteralPath $bundleLauncher).Hash
+        $spec.version = '0.2.1'
+        [IO.File]::WriteAllBytes($signature,(New-SignedManifest))
+        $workerPath = Join-Path $installPath 'ais-service.exe'
+        function Find-Worker {
+            Get-Process 'ais-service' -ErrorAction SilentlyContinue | Where-Object Path -eq $workerPath
+        }
+        $beforeApp = Start-Process -FilePath $launcher -WorkingDirectory $installPath -ArgumentList '--resume-service' -PassThru
+        Wait-Ready { $beforeApp.Refresh(); $beforeApp.MainWindowHandle -ne 0 -and [bool](Find-Worker) }
+        $beforeWorker = Find-Worker
+        $after = & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin
+        Wait-Ready { $beforeApp.HasExited -and $beforeWorker.HasExited -and [bool](Find-Worker) }
+        $afterWorker = Find-Worker
+        Wait-Ready {
+            try { (Invoke-RestMethod 'http://127.0.0.1:41891/health' -TimeoutSec 1).engine -eq 'mag-client-spidermonkey-fixture' }
+            catch { $false }
+        }
+        $health = Invoke-RestMethod 'http://127.0.0.1:41891/health' -TimeoutSec 2
+        if (!$after.RestartedApp -or $afterWorker.Id -eq $beforeWorker.Id -or
+            $health.engine -ne 'mag-client-spidermonkey-fixture' -or
+            (Get-FileHash -LiteralPath $pairingPath).Hash -ne $pairHash -or
+            (Get-FileHash -LiteralPath $accountPath).Hash -ne $accountHash) { throw 'Running update did not resume the paired service.' }
+        $liveUpdated = $true
+    }
+    $previousDirectory = Get-Location
+    $lockProbe = $null
+    try {
+        if (!$Live) {
+            $lockProbe = Start-ThreadJob -ScriptBlock {
+                param($path)
+                $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+                try { Write-Output 'locked'; Start-Sleep -Milliseconds 1500 }
+                finally { $stream.Dispose() }
+            } -ArgumentList $launcher
+            Wait-Ready { (Receive-Job $lockProbe -Keep) -contains 'locked' }
+        }
+        Set-Location -LiteralPath $installPath
+        & (Join-Path $installPath 'Uninstall.ps1') -ProgramsDirectory $programs -DataDirectory (Split-Path -Parent $accountPath) -SkipShellIntegration
+    } finally {
+        Set-Location -LiteralPath $previousDirectory.Path
+        if ($lockProbe) { $null = Wait-Job $lockProbe; Remove-Job $lockProbe }
+    }
+    if ((Test-Path -LiteralPath $installPath) -or (Test-Path -LiteralPath $result.PreviousInstallPath) -or
+        (Test-Path -LiteralPath $pairingPath) -or (Test-Path -LiteralPath $accountPath)) { throw 'Uninstall left product files.' }
+    [ordered]@{oldVersion='0.1.0';installedVersion=$result.Version;cleanInstall=$true;signerMismatchRejected=$true;
         corruptedSignatureRejected=$true;tamperedPayloadRejected=$true;staleVersionRejected=$true;
-        vaultPreserved=$true;rollbackDirectoryRetained=$true} | ConvertTo-Json
+        downgradeRejected=$true;pairingVaultPreserved=$true;accountVaultPreserved=$true;interruptedSwapRolledBack=$true;
+        signedBrokenWorkerRejectedBeforeSwap=$true;
+        rollbackDirectoryRetained=$true;uninstalledFromInstallDirectory=$true;accountAndPairingCleared=$true;
+        runningUpdateResumedWorker=$(if ($Live) { $liveUpdated }); uninstalledWhileRunning=$(if ($Live) { $afterWorker.HasExited });
+        uninstalledDuringTransientExeLock=$(if (!$Live) { $true }) } | ConvertTo-Json
 } finally {
+    if ($Live) {
+        Get-Process 'AIS Companion' -ErrorAction SilentlyContinue | Where-Object Path -eq $launcher | ForEach-Object {
+            $null = $_.CloseMainWindow()
+            $null = $_.WaitForExit(7000)
+        }
+    }
     if ($certificate) { $certificate.Dispose() }
     $signingKey.Dispose()
 }

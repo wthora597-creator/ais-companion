@@ -20,6 +20,12 @@ import (
 
 const maxBody = 4 << 20
 
+var (
+	ErrInvalidSettings    = errors.New("invalid local endpoint or pairing token")
+	ErrPortUnavailable    = errors.New("local port unavailable")
+	ErrCoreInitialization = errors.New("offline core initialization failed")
+)
+
 type Service struct {
 	listener net.Listener
 	server   *http.Server
@@ -29,6 +35,8 @@ type Service struct {
 	stop     func()
 	key      [sha256.Size]byte
 	active   chan struct{}
+	diagMu   sync.Mutex
+	diag     Diagnostic
 }
 
 func Start(address, token string) (*Service, error) { return start(address, token, core.New) }
@@ -36,21 +44,29 @@ func Start(address, token string) (*Service, error) { return start(address, toke
 func start(address, token string, factory func() (core.Generator, error)) (*Service, error) {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil || host != "127.0.0.1" || !core.ValidToken(token) {
-		return nil, errors.New("invalid local endpoint or pairing token")
+		return nil, ErrInvalidSettings
 	}
 	listener, err := net.Listen("tcp4", address)
 	if err != nil {
-		return nil, errors.New("local port unavailable")
+		return nil, ErrPortUnavailable
 	}
 	engine, err := factory()
 	if err != nil {
 		_ = listener.Close()
-		return nil, err
+		return nil, ErrCoreInitialization
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	diag := IdleDiagnostics()
+	diag.State = "running"
+	diag.Engine = engine.Name()
+	diag.Cleanup = "ready"
+	diag.SpiderMonkey = "not_in_build"
+	if core.HasSpiderMonkey && diag.Engine == core.EngineName {
+		diag.SpiderMonkey = "initialized"
+	}
 	s := &Service{
 		listener: listener, engine: engine, cancel: cancel, done: make(chan struct{}),
-		key: sha256.Sum256([]byte(token)), active: make(chan struct{}, 1),
+		key: sha256.Sum256([]byte(token)), active: make(chan struct{}, 1), diag: diag,
 	}
 	s.server = &http.Server{
 		Handler: s, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second,
@@ -66,6 +82,10 @@ func (s *Service) BaseURL() string { return "http://" + s.listener.Addr().String
 func (s *Service) Stop()           { s.stop() }
 
 func (s *Service) stopAndDrain() {
+	s.diagMu.Lock()
+	s.diag.State = "stopping"
+	s.diag.Cleanup = "stopping"
+	s.diagMu.Unlock()
 	s.cancel()
 	// Close is also safe before Serve registers this listener.
 	_ = s.listener.Close()
@@ -79,6 +99,13 @@ func (s *Service) stopAndDrain() {
 		_ = s.server.Close()
 	}
 	<-s.done
+	s.diagMu.Lock()
+	s.diag.State = "stopped"
+	s.diag.Cleanup = "engine_released"
+	if s.diag.SpiderMonkey == "initialized" {
+		s.diag.SpiderMonkey = "context_closed"
+	}
+	s.diagMu.Unlock()
 }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +128,8 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/diagnostics":
+		writeJSON(w, http.StatusOK, s.Diagnostics())
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
 		writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": []map[string]string{
 			{"id": core.Model, "object": "model", "owned_by": "local-fixture"},
@@ -146,25 +175,39 @@ type request struct {
 }
 
 func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
+	code := "cancelled"
+	acquired := false
+	defer func() { s.recordCompletion(code, acquired) }()
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	defer r.Body.Close()
 	decoder := json.NewDecoder(r.Body)
 	var input request
 	err := decoder.Decode(&input)
-	if err == nil && decoder.Decode(new(any)) != io.EOF {
-		err = errors.New("extra data")
+	if err == nil {
+		err = decoder.Decode(new(json.RawMessage))
+		if err == io.EOF {
+			err = nil
+		} else if err == nil {
+			err = errors.New("extra data")
+		}
 	}
 	if err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
-			writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "The request exceeds 4 MiB.")
+			code = "body_too_large"
+			writeError(w, http.StatusRequestEntityTooLarge, code, "The request exceeds 4 MiB.")
 			return
 		}
-		writeError(w, http.StatusBadRequest, "invalid_json", "Provide a JSON Chat Completions request.")
+		if r.Context().Err() != nil {
+			return
+		}
+		code = "invalid_json"
+		writeError(w, http.StatusBadRequest, code, "Provide a JSON Chat Completions request.")
 		return
 	}
 	if !validInput(input) {
-		writeError(w, http.StatusBadRequest, "invalid_input", "Choose ais-offline and send text messages.")
+		code = "invalid_input"
+		writeError(w, http.StatusBadRequest, code, "Choose ais-offline and send text messages.")
 		return
 	}
 
@@ -172,9 +215,10 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	select {
 	case s.active <- struct{}{}:
-		defer func() { <-s.active }()
+		acquired = true
 	default:
-		writeError(w, http.StatusTooManyRequests, "busy", "A generation is already running.")
+		code = "busy"
+		writeError(w, http.StatusTooManyRequests, code, "A generation is already running.")
 		return
 	}
 	if ctx.Err() != nil {
@@ -195,6 +239,14 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	var combined strings.Builder
 	started := false
+	writeFailed := false
+	s.diagMu.Lock()
+	s.diag.Active = true
+	s.diag.RequestPath = s.diag.Engine
+	if s.diag.State == "running" {
+		s.diag.Cleanup = "request_active"
+	}
+	s.diagMu.Unlock()
 	finish, err := s.engine.Generate(ctx, input.Messages, func(text string) error {
 		if !input.Stream {
 			combined.WriteString(text)
@@ -206,32 +258,56 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 			delta["role"] = "assistant"
 			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		}
-		return streaming(delta, nil)
+		err := streaming(delta, nil)
+		writeFailed = err != nil
+		return err
 	})
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		code = "request_timeout"
+		if started {
+			_ = sendEvent(w, errorBody(code, "The request timed out. Retry the request."))
+		} else {
+			writeError(w, http.StatusGatewayTimeout, code, "The request timed out. Retry the request.")
+		}
+		return
+	}
 	if ctx.Err() != nil {
 		return
 	}
+	if writeFailed {
+		code = "client_write_failed"
+		return
+	}
 	if err != nil || finish == "" {
+		code = "generation_failed"
 		if started {
-			_ = sendEvent(w, errorBody("generation_failed", "The fixture stream ended early. Retry the request."))
+			_ = sendEvent(w, errorBody(code, "The fixture stream ended early. Retry the request."))
 		} else if errors.Is(err, core.ErrQuota) {
-			writeError(w, http.StatusTooManyRequests, "quota", "The configured fixture returned a quota error.")
+			code = "quota"
+			writeError(w, http.StatusTooManyRequests, code, "The configured fixture returned a quota error.")
 		} else {
-			writeError(w, http.StatusBadGateway, "generation_failed", "The fixture generation failed.")
+			writeError(w, http.StatusBadGateway, code, "The fixture generation failed.")
 		}
 		return
 	}
 	if input.Stream {
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		if streaming(map[string]string{}, finish) == nil {
-			_ = flushFrame(w, []byte("[DONE]"))
+		if streaming(map[string]string{}, finish) == nil && flushFrame(w, []byte("[DONE]")) == nil {
+			code = ""
+		} else if ctx.Err() == nil {
+			code = "client_write_failed"
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, base("chat.completion", map[string]any{
+	err = writeJSON(w, http.StatusOK, base("chat.completion", map[string]any{
 		"index": 0, "finish_reason": finish,
 		"message": map[string]string{"role": "assistant", "content": combined.String()},
 	}))
+	if err == nil {
+		code = ""
+	} else if ctx.Err() == nil {
+		code = "client_write_failed"
+	}
 }
 
 func validInput(input request) bool {
@@ -278,9 +354,9 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, errorBody(code, message))
 }
 
-func writeJSON(w http.ResponseWriter, status int, value any) {
+func writeJSON(w http.ResponseWriter, status int, value any) error {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(3 * time.Second))
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	return json.NewEncoder(w).Encode(value)
 }

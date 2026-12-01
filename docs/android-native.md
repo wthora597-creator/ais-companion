@@ -1,6 +1,6 @@
 # Android Mag + SpiderMonkey 原生构建
 
-日常离线原型 APK 可用 Windows SDK r28c 构建。含完整 Mag Client 和 SpiderMonkey 的诊断 APK 使用固定源码另编 Bionic 运行时。这两类工件共用 JNI 和应用管理界面。
+接收侧对照 APK 可用 Windows SDK r28c 构建。含完整 Mag Client 和 SpiderMonkey 的候选 APK 使用固定源码另编 Bionic 运行时。这两类工件共用 JNI 和应用管理界面。
 
 ## Linux 构建机
 
@@ -29,11 +29,13 @@ x86_64 模拟器对照可在 configure、Rust 和 Mag 脚本的最后一项传 `
 将链接产物路径传给 Windows 打包工具。若 ELF 的动态依赖包括 `libc++_shared.so`，同时传入相同 NDK 及 ABI 的该库。打包脚本验证 APK 签名和 16 KiB ZIP 对齐，输出两个库的 ELF headers。
 
 ```powershell
-python -X utf8 scripts/build.py android --mag-library <libais.so>
+python -X utf8 scripts/build.py android --mag-library <libais.so> --version-code 3 --version-name 0.2.0-offline
 python -X utf8 scripts/build.py android-test
-adb install -r --abi arm64-v8a dist/ais-companion-android-arm64-mag-debug.apk
+adb install -r --abi arm64-v8a dist/ais-companion-android-arm64-mag-v3-debug.apk
 adb install -r .work/android/test.apk
 adb shell am instrument -w -r -e engine mag-client-spidermonkey-fixture app.ais.local.companion.test/app.ais.local.companion.OfflineProbe
 ```
+
+同一探针可追加 `-e mode performance`，在隔离模拟器记录前台、后台 1／5／10／15 分钟、五次启停及 PSS、Go 堆和测试用 Java 堆。以 `-e idle_seconds 60,300,600,900` 指定采样点。调用示例见 [0.2.0 性能原始输出](../evidence/android-020-performance.txt)。
 
 要复验分阶段日志，编译 `libais.so` 前在构建 shell 设置 `AIS_ANDROID_VM_PROBE=trace`，然后在隔离设备读取 `adb logcat -d -s AISNativeProbe:I`。跟踪只含函数阶段名，不含请求或配对令牌。探针结果 `-1` 才表示 JNI、离线生成和重开验收通过。APK 安装成功、加载器状态、VM 初始化、真实账号会话和设备验收分别记录。原始证据见 [evidence](../evidence/)。

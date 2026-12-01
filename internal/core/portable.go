@@ -11,8 +11,12 @@ import (
 
 type offlineDecoder struct{}
 
+const VersionDescription = "Mag v0.3.16 receive decoder"
+const EngineName = "mag-receive-fixture"
+const HasSpiderMonkey = false
+
 func New() (Generator, error)       { return offlineDecoder{}, nil }
-func (offlineDecoder) Name() string { return "mag-receive-fixture" }
+func (offlineDecoder) Name() string { return EngineName }
 func (offlineDecoder) Close()       {}
 
 func (offlineDecoder) Generate(ctx context.Context, messages []Message, emit func(string) error) (string, error) {

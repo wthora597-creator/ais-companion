@@ -1,4 +1,6 @@
 #include <jni.h>
+#include <stdlib.h>
+#include <string.h>
 #include "_cgo_export.h"
 
 #ifdef AIS_ANDROID_TRACE
@@ -24,4 +26,14 @@ Java_app_ais_local_companion_CompanionService_startNative(JNIEnv *env, jclass cl
 JNIEXPORT void JNICALL
 Java_app_ais_local_companion_CompanionService_stopNative(JNIEnv *env, jclass cls) {
     aisStop();
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_ais_local_companion_CompanionService_diagnosticsNative(JNIEnv *env, jclass cls) {
+    char *report = aisDiagnostics();
+    jsize length = (jsize)strlen(report);
+    jbyteArray result = (*env)->NewByteArray(env, length);
+    if (result != NULL) (*env)->SetByteArrayRegion(env, result, 0, length, (jbyte *)report);
+    free(report);
+    return result;
 }

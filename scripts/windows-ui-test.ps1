@@ -1,3 +1,4 @@
+param([string]$PackageDirectory, [string]$WorkDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -9,21 +10,71 @@ public static class CompanionUiTest {
 }
 '@
 $root = Split-Path -Parent $PSScriptRoot
-$package = Join-Path $root 'dist/windows'
-$data = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AIS Companion Prototype/pairing.dpapi'
-if (Test-Path -LiteralPath $data) { throw 'Use a clean development profile for this install test.' }
+$testRoot = if ($WorkDirectory) { (Resolve-Path -LiteralPath $WorkDirectory).Path } else { Join-Path $root '.work' }
+$trial = Join-Path $testRoot ('windows-ui-test-' + [Guid]::NewGuid().ToString('N'))
+$dataDirectory = Join-Path $trial 'data'
+$data = Join-Path $dataDirectory 'pairing.dpapi'
+$account = Join-Path $dataDirectory 'offline-account.dpapi'
+$launcher = Join-Path $trial 'AIS Companion.exe'
+$source = Join-Path $trial 'UiTestMain.cs'
+New-Item -ItemType Directory -Path $trial | Out-Null
+$package = if ($PackageDirectory) { (Resolve-Path -LiteralPath $PackageDirectory).Path } else {
+    $unpacked = Join-Path $trial 'package'
+    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-0.2.0.zip') -DestinationPath $unpacked
+    $unpacked
+}
+Copy-Item -LiteralPath (Join-Path $package 'ais-service.exe') -Destination $trial
+Set-Content -LiteralPath $source -Encoding UTF8 @'
+using System;
+using System.IO;
+using System.Windows.Forms;
+using AisCompanion;
+internal class UiTestMain {
+    [STAThread] private static void Main(string[] args) {
+        string state = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
+        if (args.Length == 1 && args[0] == "--seed-expired") {
+            new OfflineAccount(Path.Combine(state, "offline-account.dpapi")).SignIn(DateTime.UtcNow.AddHours(-25));
+            return;
+        }
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.Run(new CompanionForm(false, state, AppDomain.CurrentDomain.BaseDirectory));
+    }
+}
+'@
+$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+& $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 /main:UiTestMain `
+    /reference:System.Security.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
+    ('/out:' + $launcher) (Join-Path $root 'windows/Companion.cs') $source
+if ($LASTEXITCODE) { throw 'Companion UI test build failed' }
 $endpoint = 'http://127.0.0.1:41891'
+if (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 41891 -State Listen -ErrorAction SilentlyContinue) { throw 'Local port 41891 is in use.' }
 $process = $null
-$installed = $false
-function Invoke-Button([string]$text) {
+function Find-Control([string]$text) {
     $test = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $text)
-    $item = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $test)
+    $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $test)
+}
+function Invoke-Button([string]$text) {
+    $item = Find-Control $text
     if (!$item) { throw "Companion control unavailable: $text" }
     if ($item.Current.ProcessId -ne $process.Id -or !$item.Current.NativeWindowHandle) {
         throw 'Unexpected button owner.'
     }
     if (![CompanionUiTest]::PostMessage([IntPtr]$item.Current.NativeWindowHandle, 0xf5, [IntPtr]::Zero, [IntPtr]::Zero)) {
         throw "Could not click companion control: $text"
+    }
+}
+function Test-Text([string]$text) { $null -ne (Find-Control $text) }
+function Open-UI {
+    $script:process = Start-Process -FilePath $launcher -PassThru
+    $ms = Wait-Probe { $process.Refresh(); $process.MainWindowHandle -ne 0 }
+    $script:window = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+    $ms
+}
+function Close-UI {
+    if ($process -and !$process.HasExited) {
+        $null = $process.CloseMainWindow()
+        if (!$process.WaitForExit(7000)) { throw 'The companion test window did not exit.' }
     }
 }
 function Wait-Probe([scriptblock]$test) {
@@ -41,14 +92,18 @@ function Snapshot {
                 privateMiB = [Math]::Round(($process.PrivateMemorySize64 + $worker.PrivateMemorySize64)/1MB, 2)
                 treeCpuSeconds = [Math]::Round(($process.TotalProcessorTime.TotalSeconds + $worker.TotalProcessorTime.TotalSeconds), 4) }
 }
+$stage = 'initial UI'
 try {
-    $launcher = & (Join-Path $package 'Install.ps1')
-    $installed = $true
-    $process = Start-Process -FilePath $launcher -PassThru
-    $uiMs = Wait-Probe { $process.Refresh(); $process.MainWindowHandle -ne 0 }
-    $window = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+    $uiMs = Open-UI
+    $null = Wait-Probe { Test-Text '尚未创建本地测试会话。无需录入真实账户。' }
+    Invoke-Button '创建测试会话'
+    $null = Wait-Probe { (Test-Path -LiteralPath $account) -and (Test-Text '本地测试会话有效。离线服务可独立使用。') }
+    Close-UI
+    $null = Open-UI
+    $null = Wait-Probe { Test-Text '本地测试会话有效。离线服务可独立使用。' }
     $process.Refresh()
     $stoppedWindow = [ordered]@{ workingSetMiB=[Math]::Round($process.WorkingSet64 / 1MB,2); privateMiB=[Math]::Round($process.PrivateMemorySize64 / 1MB,2) }
+    $stage = 'start and query service'
     Invoke-Button '启动服务'
     $startMs = Wait-Probe { (Invoke-RestMethod "$endpoint/health" -TimeoutSec 1).engine -eq 'mag-client-spidermonkey-fixture' }
     $workerPid = (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 41891 -State Listen).OwningProcess
@@ -68,19 +123,45 @@ try {
     $body = @{ model='ais-offline'; stream=$false; messages=@(@{role='user'; content=('x'*1MB)}) } | ConvertTo-Json -Depth 4 -Compress
     $reply = Invoke-RestMethod "$endpoint/v1/chat/completions" -Method Post -ContentType 'application/json' -Body $body -Headers @{Authorization="Bearer $key"}
     if ($reply.choices[0].message.content -ne '本地响应🙂') { throw 'Wrong fixture completion' }
+    $diagnostic = Invoke-RestMethod "$endpoint/v1/diagnostics" -Headers @{Authorization="Bearer $key"}
+    if ($diagnostic.successful -ne 1 -or $diagnostic.core_version -notmatch '0\.3\.16' -or
+        $diagnostic.request_path -ne 'mag-client-spidermonkey-fixture') { throw 'Unexpected diagnostics snapshot' }
+    $stage = 'export the diagnostic report'
+    Invoke-Button '导出诊断报告'
+    $null = Wait-Probe { @(Get-ChildItem -LiteralPath $trial -Filter 'ais-diagnostics-*.json' -File).Count -eq 1 }
+    $report = Get-ChildItem -LiteralPath $trial -Filter 'ais-diagnostics-*.json' -File
+    $savedText = Get-Content -LiteralPath $report.FullName -Raw
+    $savedReport = $savedText | ConvertFrom-Json
+    if ($savedText.Contains($key) -or $savedText.Contains('本地响应') -or $savedReport.successful -ne 1 -or
+        $savedReport.request_path -ne $diagnostic.request_path) { throw 'Bad exported diagnostic report.' }
     $afterLong = Snapshot
+    $stage = 'restart and revoke pairing'
     Invoke-Button '停止服务'
     $null = Wait-Probe { $worker.HasExited }
     Invoke-Button '启动服务'
     $null = Wait-Probe { (Invoke-RestMethod "$endpoint/v1/models" -TimeoutSec 1 -Headers @{Authorization="Bearer $key"}).data[0].id -eq 'ais-offline' }
     Invoke-Button '删除密钥并停止'
     $null = Wait-Probe { !(Test-Path -LiteralPath $data) }
+    $stage = 'logout, verify expiry and erase the test account'
+    Invoke-Button '退出测试账户'
+    $null = Wait-Probe { (Test-Text '本地测试账户已退出。') -and (Test-Path -LiteralPath $account) }
+    Close-UI
+    $null = Start-Process -FilePath $launcher -ArgumentList '--seed-expired' -Wait
+    $null = Open-UI
+    $null = Wait-Probe { Test-Text '本地测试会话已过期，可重新创建。' }
+    Invoke-Button '清除账户数据'
+    $null = Wait-Probe { !(Test-Path -LiteralPath $account) -and (Test-Text '尚未创建本地测试会话。无需录入真实账户。') }
     $result = [ordered]@{ uiMs=$uiMs; clickToHealthMs=$startMs; stoppedWindow=$stoppedWindow
         initializedFixture=$idleStart; idleAfter10Seconds=$idleEnd; after1MiBRequest=$afterLong
-        usedDpapi=$true; persistedAcrossRestart=$true; removePairing=$true }
+        usedDpapi=$true; pairingPersistedAcrossServiceRestart=$true; removePairing=$true
+        createTestAccount=$true; restoreTestAccount=$true; expiredTestAccount=$true; signOut=$true; eraseTestAccount=$true
+        diagnosticEndpoint=$true; redactedDiagnosticExport=$true; profile='isolated Windows test UI built from Companion.cs' }
+} catch {
+    throw "Windows UI regression failed at $stage. $($_.Exception.Message)"
 } finally {
-    if ($process -and !$process.HasExited) { $null = $process.CloseMainWindow(); $null = $process.WaitForExit(7000) }
-    if ($installed) { & (Join-Path $package 'Uninstall.ps1') }
+    try { Close-UI } catch {
+        if ($process -and !$process.HasExited -and $process.Path -eq $launcher) { $process.Kill(); $null = $process.WaitForExit(3000) }
+        Write-Warning $_.Exception.Message
+    }
 }
-$result.installedAndUninstalled = $installed
 $result | ConvertTo-Json -Depth 5

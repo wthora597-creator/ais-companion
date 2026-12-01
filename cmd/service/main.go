@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 
@@ -20,7 +19,7 @@ func main() {
 	owner := bufio.NewReader(os.Stdin)
 	line, err := owner.ReadSlice('\n')
 	if err != nil || json.Unmarshal(line, &settings) != nil {
-		fmt.Fprintln(os.Stderr, "Invalid companion control message.")
+		fmt.Fprintln(os.Stderr, "start_error invalid_settings")
 		os.Exit(1)
 	}
 	if settings.Listen == "" {
@@ -28,15 +27,25 @@ func main() {
 	}
 	server, err := localapi.Start(settings.Listen, settings.PairingKey)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Companion service could not start.")
+		fmt.Fprintln(os.Stderr, "start_error", localapi.StartErrorCode(err))
 		os.Exit(1)
 	}
-	defer server.Stop()
 	fmt.Println("ready " + server.BaseURL())
+	emitDiagnostic := func() {
+		body, err := json.Marshal(server.Diagnostics())
+		if err == nil {
+			fmt.Printf("diagnostics %s\n", body)
+		}
+	}
 	ownerClosed := make(chan struct{})
 	go func() {
 		defer close(ownerClosed)
-		_, _ = io.Copy(io.Discard, owner)
+		commands := bufio.NewScanner(owner)
+		for commands.Scan() {
+			if commands.Text() == "diagnostics" {
+				emitDiagnostic()
+			}
+		}
 	}()
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
@@ -45,4 +54,6 @@ func main() {
 	case <-ownerClosed:
 	case <-sig:
 	}
+	server.Stop()
+	emitDiagnostic()
 }

@@ -1,29 +1,115 @@
-param([switch]$KeepPairing)
+param(
+    [switch]$KeepPairing,
+    [string]$ProgramsDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'),
+    [string]$DataDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AIS Companion Prototype'),
+    [switch]$SkipShellIntegration
+)
 $ErrorActionPreference = 'Stop'
-$target = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs/AIS Companion Prototype'
-$shell = Get-Process 'AIS Companion','ais-service' -ErrorAction SilentlyContinue
-foreach ($process in $shell) {
-    if ($process.Path -and (Split-Path -Parent $process.Path) -eq $target) {
-        throw 'Close the companion and stop its worker before uninstalling.'
+$parent = (Resolve-Path -LiteralPath $ProgramsDirectory).Path
+$target = Join-Path $parent 'AIS Companion Prototype'
+$launcher = Join-Path $target 'AIS Companion.exe'
+$payload = @('AIS Companion.exe','ais-service.exe','Uninstall.ps1','Update.ps1','LICENSE-upstream.txt','version.txt')
+
+function Remove-WithRetry([string]$path, [switch]$EmptyDirectory) {
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        if (!(Test-Path -LiteralPath $path)) { return }
+        try {
+            if ($EmptyDirectory) { [IO.Directory]::Delete($path) }
+            else { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+            return
+        } catch {
+            if ($attempt -eq 19) { throw }
+            Start-Sleep -Milliseconds 150
+        }
     }
 }
-$classKey = 'HKCU:\Software\Classes\ais-companion'
-$command = Get-Item -LiteralPath "$classKey\shell\open\command" -ErrorAction SilentlyContinue
-if ($command -and $command.GetValue('') -eq ('"' + (Join-Path $target 'AIS Companion.exe') + '"')) {
-    foreach ($suffix in @('\shell\open\command','\shell\open','\shell','')) {
-        Remove-Item -LiteralPath "$classKey$suffix"
+
+function Get-InstallProcesses([string]$directory) {
+    Get-Process 'AIS Companion','ais-service' -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -and $_.Path -in @((Join-Path $directory 'AIS Companion.exe'), (Join-Path $directory 'ais-service.exe'))
     }
 }
-$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'AIS 本地伴侣.lnk'
-if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
-foreach ($name in @('AIS Companion.exe','ais-service.exe','Uninstall.ps1','Update.ps1','LICENSE-upstream.txt','version.txt')) {
-    $path = Join-Path $target $name
-    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
+
+function Remove-Payload([string]$directory) {
+    if (!(Test-Path -LiteralPath $directory)) { return }
+    $item = Get-Item -LiteralPath $directory -Force
+    if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The companion installation must be a local directory.'
+    }
+    if ((Get-Location).Provider.Name -eq 'FileSystem' -and
+        ((Get-Location).Path -eq $directory -or (Get-Location).Path.StartsWith("$directory\", [StringComparison]::OrdinalIgnoreCase))) {
+        Set-Location -LiteralPath $parent
+    }
+    if ([Environment]::CurrentDirectory -eq $directory -or
+        [Environment]::CurrentDirectory.StartsWith("$directory\", [StringComparison]::OrdinalIgnoreCase)) {
+        [Environment]::CurrentDirectory = $parent
+    }
+    foreach ($entry in @(Get-ChildItem -LiteralPath $directory -Force)) {
+        if ($entry.Name -notin $payload -or $entry.PSIsContainer -or
+            ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Unexpected content in the companion program directory: $($entry.Name)"
+        }
+    }
+    foreach ($process in Get-InstallProcesses $directory) {
+        if ($process.ProcessName -eq 'AIS Companion') { $null = $process.CloseMainWindow() }
+    }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ((Get-InstallProcesses $directory) -and $clock.Elapsed.TotalSeconds -lt 10) {
+        Start-Sleep -Milliseconds 150
+    }
+    if (Get-InstallProcesses $directory) { throw 'Close the companion and stop its worker before uninstalling.' }
+
+    foreach ($name in $payload) { Remove-WithRetry (Join-Path $directory $name) }
+    if (Get-ChildItem -LiteralPath $directory -Force) { throw 'Unexpected files remain in the companion program directory.' }
+    Remove-WithRetry $directory -EmptyDirectory
 }
-if (Test-Path -LiteralPath $target) {
-    if (!(Get-ChildItem -LiteralPath $target -Force)) { Remove-Item -LiteralPath $target }
-}
-if (!$KeepPairing) {
-    $data = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AIS Companion Prototype/pairing.dpapi'
-    if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data }
+
+$commit = [Threading.Mutex]::new($false, 'Local\AisCompanionUpdate')
+$ownsCommit = $false
+try {
+    try { $ownsCommit = $commit.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $ownsCommit = $true }
+    if (!$ownsCommit) { throw 'Another companion installation operation is in progress.' }
+    Remove-Payload $target
+    Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object {
+        $_.Name -match '^AIS Companion Rollback [a-fA-F0-9]{32}$' -and
+        !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    } | ForEach-Object { Remove-Payload $_.FullName }
+
+    if (!$SkipShellIntegration) {
+        $classKey = 'HKCU:\Software\Classes\ais-companion'
+        $command = Get-Item -LiteralPath "$classKey\shell\open\command" -ErrorAction SilentlyContinue
+        if ($command -and $command.GetValue('') -eq ('"' + $launcher + '"')) {
+            foreach ($suffix in @('\shell\open\command','\shell\open','\shell','')) {
+                Remove-Item -LiteralPath "$classKey$suffix"
+            }
+        }
+        $shortcutPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'AIS 本地伴侣.lnk'
+        if (Test-Path -LiteralPath $shortcutPath) {
+            $shell = New-Object -ComObject WScript.Shell
+            if ($shell.CreateShortcut($shortcutPath).TargetPath -eq $launcher) { Remove-WithRetry $shortcutPath }
+        }
+    }
+
+    if (Test-Path -LiteralPath $DataDirectory) {
+        $data = Get-Item -LiteralPath $DataDirectory -Force
+        if (!$data.PSIsContainer -or ($data.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'The companion data directory must be a local directory.'
+        }
+        $stateFiles = @('offline-account.dpapi','offline-account.dpapi.new')
+        if (!$KeepPairing) { $stateFiles += 'pairing.dpapi' }
+        foreach ($name in $stateFiles) {
+            $path = Join-Path $DataDirectory $name
+            if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-WithRetry $path }
+        }
+        if (!$KeepPairing) {
+            Get-ChildItem -LiteralPath $DataDirectory -File -Force | Where-Object {
+                $_.Name -match '^pairing\.dpapi\.[a-fA-F0-9]{32}$'
+            } | ForEach-Object { Remove-WithRetry $_.FullName }
+        }
+        if (!(Get-ChildItem -LiteralPath $DataDirectory -Force)) { Remove-WithRetry $DataDirectory -EmptyDirectory }
+    }
+} finally {
+    if ($ownsCommit) { $commit.ReleaseMutex() }
+    $commit.Dispose()
 }

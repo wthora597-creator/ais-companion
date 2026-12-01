@@ -4,76 +4,146 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { chromium } = require('playwright');
+const { chromium, devices } = require('playwright');
 
 const root = path.resolve(__dirname, '..');
 const host = 'http://127.0.0.1:18751';
 const companion = 'http://127.0.0.1:41891';
 
-async function test() {
-    const profile = process.env.ST_PROBE_DATA;
-    assert(profile, 'Set ST_PROBE_DATA to an isolated test profile');
-    const key = randomBytes(32).toString('base64url');
-    const worker = spawn(path.join(root, 'dist/windows/ais-service.exe'), { stdio: ['pipe', 'pipe', 'inherit'] });
+async function startWorker(key) {
+    const worker = spawn(process.env.AIS_PROBE_SERVICE || path.join(root, 'dist/windows-0.2.0/ais-service.exe'),
+        { stdio: ['pipe', 'pipe', 'inherit'] });
     const exited = once(worker, 'exit');
     worker.stdin.write(JSON.stringify({ pairingKey: key }) + '\n');
+    const [ready] = await once(worker.stdout, 'data');
+    assert.equal(ready.toString().trim(), 'ready ' + companion + '/v1');
+    return async () => { worker.stdin.end(); await exited; };
+}
+
+async function test() {
+    const profile = process.env.ST_PROBE_DATA;
+    assert(profile, 'Set ST_PROBE_DATA to a new isolated test profile');
+    const mobile = process.env.ST_PROBE_MOBILE === '1';
+    const key = randomBytes(32).toString('base64url');
+    let stopWorker = await startWorker(key);
     let browser;
     try {
-        const [ready] = await once(worker.stdout, 'data');
-        assert.equal(ready.toString().trim(), 'ready ' + companion + '/v1');
         fs.cpSync(path.join(root, 'extension'), path.join(profile, 'default-user/extensions/ais-companion'), { recursive: true });
         browser = await chromium.launch({ executablePath: process.env.PROBE_CHROMIUM });
-        const page = await browser.newPage();
+        const page = await browser.newPage(mobile ? devices['Pixel 7'] : {});
         await page.route('**/*', route => [host,companion].includes(new URL(route.request().url()).origin)
             ? route.continue() : route.abort());
         await page.goto(host);
         const panel = page.locator('#ais-companion-settings');
         await panel.waitFor({ state: 'attached', timeout: 30000 });
-        await panel.evaluate(element => { element.open = true; element.querySelector('button').click(); });
-        await panel.getByText('离线伴侣已运行', { exact:true }).waitFor({ state:'attached' });
-        const result = await page.evaluate(async ({ key, companion }) => {
-            const ctx = globalThis.SillyTavern.getContext();
-            const { oai_settings, sendOpenAIRequest } = await import('/scripts/openai.js');
-            const endpoint = companion + '/v1';
-            const post = (url, body) => fetch(url, { method:'POST', headers:ctx.getRequestHeaders(), body:JSON.stringify(body) });
-            const credential = await post('/api/secrets/write', { key:'api_key_custom', value:key, label:'AIS fixture' });
-            if (!credential.ok) throw new Error('Fixture secret setup failed: ' + credential.status);
-            const { id } = await credential.json();
-            const settings = {
-                chat_completion_source:'custom', custom_url:endpoint, custom_model:'ais-offline', stream_openai:true,
-                custom_include_body:'', custom_exclude_body:'', custom_include_headers:'',
-            };
-            Object.assign(oai_settings, settings);
-            const models = await post('/api/backends/chat-completions/status', { ...settings, secret_id:id });
-            const model = (await models.json()).data?.[0]?.id;
-            const run = (content, signal) => sendOpenAIRequest('normal', [{ role:'user',content }], signal);
-            const stream = await run('离线验证');
-            const chunks = [];
-            for await (const value of stream()) chunks.push(value.text);
+        const act = locator => mobile ? locator.tap() : locator.click();
+        const extensionDrawer = page.locator('#extensions-settings-button .drawer-toggle');
+        const apiDrawer = page.locator('#sys-settings-button .drawer-toggle');
+        const welcome = page.locator('dialog[open]').filter({ hasText:/Welcome to SillyTavern|欢迎来到 SillyTavern/ });
+        const onboarding = await welcome.waitFor({ timeout:2500 }).then(() => true, error => {
+            if (error.name !== 'TimeoutError') throw error;
+            return false;
+        });
+        if (onboarding) {
+            await welcome.locator('.popup-input').fill('AIS fixture');
+            await act(welcome.locator('.popup-button-ok'));
+        }
+        await act(extensionDrawer);
+        await act(panel.locator('summary'));
+        const detect = panel.getByRole('button', { name:'检测服务' });
+        const configure = panel.getByRole('button', { name:'配置本地连接' });
+        const state = panel.getByRole('status');
+        await act(detect);
+        await state.filter({ hasText:/离线伴侣已运行/ }).waitFor();
+
+        // Set an unrelated URL through ST's own input handler and ensure the extension preserves it.
+        const url = page.locator('#custom_api_url_text');
+        const originalURL = await url.inputValue();
+        const setURL = value => url.evaluate((element, next) => {
+            element.value = next;
+            element.dispatchEvent(new Event('input', { bubbles: true }));
+        }, value);
+        await setURL('http://unused.example.invalid/v1');
+        await act(configure);
+        await state.filter({ hasText:/已有其他端点/ }).waitFor();
+        assert.equal(await url.inputValue(), 'http://unused.example.invalid/v1');
+        await setURL(originalURL === companion + '/v1' ? originalURL : '');
+
+        await act(configure);
+        await state.filter({ hasText:/已填写本地连接/ }).waitFor();
+        assert.equal(await url.inputValue(), companion + '/v1');
+        assert.equal(await page.locator('#main_api').inputValue(), 'openai');
+        assert.equal(await page.locator('#chat_completion_source').inputValue(), 'custom');
+        assert.equal(await page.locator('#custom_model_id').inputValue(), 'ais-offline');
+        assert(await page.locator('#stream_toggle').isChecked());
+        await act(apiDrawer);
+        await page.locator('#api_key_custom').fill(key);
+        await act(page.locator('#api_button_openai'));
+        await page.locator('#model_custom_select option[value="ais-offline"]').waitFor({ state:'attached' });
+        const result = await page.evaluate(async () => {
+            const { sendOpenAIRequest } = await import('/scripts/openai.js');
+            const run = (prompt, signal) => sendOpenAIRequest('normal', typeof prompt === 'string'
+                ? [{ role:'user', content:prompt }] : prompt, signal);
+            async function text(messages) {
+                const chunks = [];
+                for await (const value of (await run(messages))()) chunks.push(value.text);
+                return chunks;
+            }
+            const chunks = await text('离线验证🌏 café 日本語 العربية');
             const stop = new AbortController();
             const iterator = (await run('[ais-test:hold]',stop.signal))();
             const first = (await iterator.next()).value.text;
             stop.abort();
             let aborted;
             try { await iterator.next(); } catch (error) { aborted = error.name; }
-            const recovered = [];
-            for await (const value of (await run('恢复验证'))()) recovered.push(value.text);
+            const recovered = await text('恢复验证');
+            const history = [
+                { role:'system', content:'fixture' },
+                { role:'user', content:'第一轮🙂' },
+                { role:'assistant', content:chunks.at(-1) },
+                { role:'user', content:'第二轮' },
+            ];
+            const continued = await text(history);
+            const long = await text([...history.slice(0, -1), { role:'user', content:'x'.repeat(1024 * 1024) }]);
             let quota;
             try { await run('[ais-test:quota]'); } catch (error) { quota = error.message; }
-            return { model, chunks, first, aborted, recovered, quota };
-        }, { key, companion });
-        assert.equal(result.model,'ais-offline');
+            return { chunks, first, aborted, recovered, continued:continued.at(-1),
+                longContextBytes:1024 * 1024, longContextResult:long.at(-1), quota };
+        });
         assert.equal(result.chunks.at(-1),'本地响应🙂');
         assert.equal(result.first,'本地');
         assert.equal(result.aborted,'AbortError');
         assert.equal(result.recovered.at(-1),'本地响应🙂');
+        assert.equal(result.continued,'本地响应🙂');
+        assert.equal(result.longContextResult,'本地响应🙂');
         assert.match(result.quota, /429/);
+
+        await stopWorker();
+        stopWorker = null;
+        if (!await panel.isVisible()) await act(extensionDrawer);
+        await act(detect);
+        await state.filter({ hasText:/不可达/ }).waitFor();
+        stopWorker = await startWorker(key);
+        await act(detect);
+        await state.filter({ hasText:/离线伴侣已运行/ }).waitFor();
+        const reconnected = await page.evaluate(async () => {
+            const { sendOpenAIRequest } = await import('/scripts/openai.js');
+            const stream = await sendOpenAIRequest('normal', [{ role:'user',content:'重启复连' }]);
+            let text;
+            for await (const value of stream()) text = value.text;
+            return text;
+        });
+        assert.equal(reconnected, '本地响应🙂');
         const fixtureSecretStoredInPlainJSON = fs.readFileSync(path.join(profile,'default-user/secrets.json'),'utf8').includes(key);
-        console.log(JSON.stringify({ extension: 'verified in actual ST', ...result, fixtureSecretStoredInPlainJSON }));
+        const diagnostics = await fetch(companion + '/v1/diagnostics', { headers:{ Authorization:`Bearer ${key}` } });
+        const report = diagnostics.ok ? await diagnostics.json() : {};
+        console.log(JSON.stringify({ environment:mobile ? 'Windows Chromium mobile viewport and touch' : 'Windows Chromium',
+            extension:'0.2.0', host:'ST 1.19.1', model:'ais-offline', preservedOtherEndpoint:true,
+            configuredThroughUI:true, ...result, unavailableDetected:true, reconnected, fixtureSecretStoredInPlainJSON,
+            companionVersion:report.version, coreVersion:report.core_version, engine:report.engine }));
     } finally {
         await browser?.close();
-        worker.stdin.end();
-        await exited;
+        await stopWorker?.();
     }
 }
 test().catch(error => { console.error(error.message); process.exitCode = 1; });

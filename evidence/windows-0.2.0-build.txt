@@ -1,0 +1,15 @@
+=== RUN   TestAISPluginOfflineLifecycle
+AIS_LIFECYCLE_RESULT {"cancelObservedMs":[0,0,0,0],"closeVmMs":[1.01,0.509,0.512,0],"freshVmMs":[7.931,3.495,4.207,3.631],"memoryStartAndPrePostClose":[{"goroutines":3,"heapInUseKiB":4136},{"goroutines":7,"heapInUseKiB":93720},{"goroutines":4,"heapInUseKiB":94064},{"goroutines":7,"heapInUseKiB":114432},{"goroutines":6,"heapInUseKiB":114616},{"goroutines":7,"heapInUseKiB":45320},{"goroutines":6,"heapInUseKiB":45592},{"goroutines":7,"heapInUseKiB":40464},{"goroutines":6,"heapInUseKiB":40680}],"streams":{"128KiB":{"n":20,"p50Ms":1.004,"p95Ms":1.503},"1MiB":{"n":8,"p50Ms":4.498,"p95Ms":72.401},"6KiB":{"n":72,"p50Ms":0,"p95Ms":1.005}},"vmCreatesCloses":4}
+--- PASS: TestAISPluginOfflineLifecycle (0.25s)
+PASS
+ok  	github.com/Mag1cFall/AIStudio2API/internal/aistudio	0.574s
+=== RUN   TestLoopbackAndStream
+--- PASS: TestLoopbackAndStream (0.06s)
+=== RUN   TestDiagnosticsRedactionAndCounters
+--- PASS: TestDiagnosticsRedactionAndCounters (0.03s)
+=== RUN   TestCancelAndStopDrain
+--- PASS: TestCancelAndStopDrain (0.05s)
+=== RUN   TestErrorTerminal
+--- PASS: TestErrorTerminal (0.00s)
+PASS
+ok  	github.com/Mag1cFall/AIStudio2API/companion/internal/localapi	0.481s

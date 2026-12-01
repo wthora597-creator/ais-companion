@@ -1,0 +1,10 @@
+{
+  "environment": "API 35 x86_64 emulator",
+  "wifiDisabledForTest": true,
+  "loopbackHealthyWithoutWifi": true,
+  "wifiRestored": true,
+  "simulatedSystemProcessDeath": true,
+  "foregroundServiceRestored": true,
+  "observationMs": 1347,
+  "ttExistingPairReconnected": true
+}

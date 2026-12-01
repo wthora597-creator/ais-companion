@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <application android:label="AIS 本地伴侣 · 原型" android:theme="@android:style/Theme.Material.Light.NoActionBar"
+    <application android:label="AIS 本地伴侣" android:theme="@android:style/Theme.Material.Light.NoActionBar"
                  android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="false">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
@@ -18,7 +18,8 @@
                 <data android:scheme="ais-companion" android:host="open" />
             </intent-filter>
         </activity>
-        <service android:name=".CompanionService" android:exported="false" android:foregroundServiceType="specialUse">
+        <service android:name=".CompanionService" android:exported="false" android:stopWithTask="false"
+                 android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                       android:value="User-enabled on-device companion endpoint for local tavern clients" />
         </service>

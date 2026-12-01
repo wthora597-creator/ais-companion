@@ -1,0 +1,20 @@
+{
+  "oldVersion": "0.1.0",
+  "installedVersion": "0.2.0",
+  "cleanInstall": true,
+  "signerMismatchRejected": true,
+  "corruptedSignatureRejected": true,
+  "tamperedPayloadRejected": true,
+  "staleVersionRejected": true,
+  "downgradeRejected": true,
+  "pairingVaultPreserved": true,
+  "accountVaultPreserved": true,
+  "interruptedSwapRolledBack": true,
+  "signedBrokenWorkerRejectedBeforeSwap": true,
+  "rollbackDirectoryRetained": true,
+  "uninstalledFromInstallDirectory": true,
+  "accountAndPairingCleared": true,
+  "runningUpdateResumedWorker": true,
+  "uninstalledWhileRunning": true,
+  "uninstalledDuringTransientExeLock": null
+}

@@ -1,19 +1,23 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("AIS 本地伴侣")]
-[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
 
 namespace AisCompanion {
     internal static class Program {
         [STAThread]
-        private static void Main() {
+        private static void Main(string[] args) {
             bool first;
             using (var instance = new Mutex(true, "Local\\AisCompanionPrototype", out first)) {
                 if (!first) {
@@ -22,28 +26,113 @@ namespace AisCompanion {
                 }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new CompanionForm());
+                Application.Run(new CompanionForm(args.Length == 1 && args[0] == "--resume-service"));
             }
+        }
+    }
+
+    internal sealed class OfflineAccount {
+        private static readonly byte[] Purpose = Encoding.UTF8.GetBytes("AIS Companion Offline Account v1");
+        private readonly string file;
+
+        internal OfflineAccount(string path) { file = path; }
+
+        internal string State(DateTime utcNow, out int untilExpiryMs) {
+            untilExpiryMs = 0;
+            if (!File.Exists(file)) return "cleared";
+            byte[] raw = ProtectedData.Unprotect(File.ReadAllBytes(file), Purpose, DataProtectionScope.CurrentUser);
+            try {
+                if (raw.Length == 1 && raw[0] == 0) return "signed_out";
+                if (raw.Length == 1 && raw[0] == 2) return "expired";
+                if (raw.Length != 41 || raw[0] != 1) return "invalid";
+                long expires = BitConverter.ToInt64(raw, 1);
+                if (expires <= DateTime.MinValue.Ticks || expires > DateTime.MaxValue.Ticks) return "invalid";
+                if (utcNow.Ticks >= expires) {
+                    Write(new byte[] { 2 });
+                    return "expired";
+                }
+                untilExpiryMs = (int)Math.Min(24 * 60 * 60 * 1000, (expires - utcNow.Ticks) / TimeSpan.TicksPerMillisecond + 1);
+                return "valid";
+            } finally { Array.Clear(raw, 0, raw.Length); }
+        }
+
+        internal void SignIn(DateTime utcNow) {
+            byte[] credential = new byte[32];
+            byte[] raw = new byte[41];
+            try {
+                using (var random = RandomNumberGenerator.Create()) random.GetBytes(credential);
+                raw[0] = 1;
+                Buffer.BlockCopy(BitConverter.GetBytes(utcNow.AddHours(24).Ticks), 0, raw, 1, 8);
+                Buffer.BlockCopy(credential, 0, raw, 9, credential.Length);
+                Write(raw);
+            } finally {
+                Array.Clear(credential, 0, credential.Length);
+                Array.Clear(raw, 0, raw.Length);
+            }
+        }
+
+        internal void SignOut() { if (File.Exists(file)) Write(new byte[] { 0 }); }
+
+        internal void Clear() {
+            File.Delete(file + ".new");
+            File.Delete(file);
+        }
+
+        private void Write(byte[] raw) {
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            string staging = file + ".new";
+            try {
+                File.WriteAllBytes(staging, ProtectedData.Protect(raw, Purpose, DataProtectionScope.CurrentUser));
+                if (File.Exists(file)) File.Replace(staging, file, null);
+                else File.Move(staging, file);
+            } finally { File.Delete(staging); }
         }
     }
 
     internal sealed class CompanionForm : Form {
         private const string Endpoint = "http://127.0.0.1:41891/v1";
-        private static readonly string Store = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AIS Companion Prototype", "pairing.dpapi");
-        private readonly Label status;
-        private readonly Button start, stop, forget;
+        private const string DiagnosticsPrefix = "diagnostics ";
+        private static readonly string[] DiagnosticFields = {
+            "service", "version", "core_version", "abi", "engine", "mode", "state", "spidermonkey",
+            "request_path", "successful", "failed", "cancelled", "active", "last_error", "cleanup", "memory"
+        };
+        private static readonly string[] MemoryFields = {
+            "go_heap_objects_bytes", "go_heap_free_bytes", "go_heap_unused_bytes", "go_heap_released_bytes",
+            "go_mapped_bytes", "go_last_gc_live_bytes", "go_gc_cycles", "go_goroutines"
+        };
+        private readonly string pairingStore;
+        private readonly OfflineAccount account;
+        private readonly string reportDirectory;
+        private readonly Label status, accountStatus, diagnosticSummary;
+        private readonly Button start, stop, refresh, export;
         private readonly System.Windows.Forms.Timer clearClipboard;
+        private readonly System.Windows.Forms.Timer diagnosticTimeout;
+        private readonly System.Windows.Forms.Timer accountExpiry;
         private string copiedPairingKey;
-        private Process worker;
+        private WorkerSession worker;
+        private Dictionary<string, object> lastDiagnostic;
+        private string serviceState = "stopped";
+        private string serviceError = "";
+        private bool exportPending;
 
-        internal CompanionForm() {
+        private sealed class WorkerSession {
+            internal readonly Process Process;
+            internal volatile string LatestDiagnostic;
+            internal volatile string StartError;
+            internal WorkerSession(Process process) { Process = process; }
+        }
+
+        internal CompanionForm(bool resumeService, string accountDirectory = null, string diagnosticsDirectory = null) {
+            string dataDirectory = accountDirectory ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AIS Companion Prototype");
+            pairingStore = Path.Combine(dataDirectory, "pairing.dpapi");
+            account = new OfflineAccount(Path.Combine(dataDirectory, "offline-account.dpapi"));
+            reportDirectory = diagnosticsDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AIS Companion");
             Text = "AIS 本地伴侣";
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(520, 380);
+            MinimumSize = new Size(510, 440);
             Font = new Font("Microsoft YaHei UI", 10);
-            Size = MinimumSize;
+            Size = new Size(610, 660);
             var layout = new FlowLayoutPanel {
                 Dock = DockStyle.Fill, Padding = new Padding(24), AutoScroll = true,
                 FlowDirection = FlowDirection.TopDown, WrapContents = false
@@ -52,7 +141,14 @@ namespace AisCompanion {
             layout.Controls.Add(new Label {
                 Text = "AIS 本地伴侣", AutoSize = true, Font = new Font(Font.FontFamily, 22)
             });
-            layout.Controls.Add(new Label { Text = "离线原型", AutoSize = true });
+            layout.Controls.Add(new Label { Text = "0.2.0 · 离线测试版", AutoSize = true });
+            accountStatus = new Label { AutoSize = true, MaximumSize = new Size(515, 0), Margin = new Padding(3, 14, 3, 4) };
+            layout.Controls.Add(accountStatus);
+            var accountControls = new FlowLayoutPanel { AutoSize = true, Width = 515, WrapContents = true };
+            layout.Controls.Add(accountControls);
+            AddButton(accountControls, "创建测试会话", delegate { ChangeAccount(delegate { account.SignIn(DateTime.UtcNow); }); });
+            AddButton(accountControls, "退出测试账户", delegate { ChangeAccount(account.SignOut); });
+            AddButton(accountControls, "清除账户数据", delegate { ChangeAccount(account.Clear); });
             status = new Label { Text = "服务已停止", AutoSize = true, Margin = new Padding(3, 16, 3, 8) };
             layout.Controls.Add(status);
             layout.Controls.Add(new TextBox { Text = Endpoint, ReadOnly = true, Width = 420 });
@@ -60,7 +156,7 @@ namespace AisCompanion {
                 Text = "在本机酒馆选择 Custom (OpenAI-compatible)，填入端点和配对密钥后选择 ais-offline。",
                 AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(3, 6, 3, 10)
             });
-            var controls = new FlowLayoutPanel { AutoSize = true, Width = 420, WrapContents = true };
+            var controls = new FlowLayoutPanel { AutoSize = true, Width = 515, WrapContents = true };
             layout.Controls.Add(controls);
             start = AddButton(controls, "启动服务", StartWorker);
             stop = AddButton(controls, "停止服务", delegate { StopWorker(); status.Text = "服务已停止"; });
@@ -73,11 +169,28 @@ namespace AisCompanion {
                     clearClipboard.Start();
                 } catch (Exception) { status.Text = "无法读取配对密钥。"; }
             });
-            forget = AddButton(controls, "删除密钥并停止", Forget);
+            AddButton(controls, "删除密钥并停止", Forget);
             stop.Enabled = false;
+            var diagnosticControls = new FlowLayoutPanel { AutoSize = true, Width = 515, WrapContents = true, Margin = new Padding(3, 12, 3, 2) };
+            layout.Controls.Add(diagnosticControls);
+            refresh = AddButton(diagnosticControls, "刷新诊断", delegate { ReadDiagnostics(false); });
+            export = AddButton(diagnosticControls, "导出诊断报告", delegate { ReadDiagnostics(true); });
+            diagnosticSummary = new Label { AutoSize = true, MaximumSize = new Size(515, 0), Margin = new Padding(3, 4, 3, 8) };
+            layout.Controls.Add(diagnosticSummary);
             clearClipboard = new System.Windows.Forms.Timer { Interval = 60000 };
             clearClipboard.Tick += delegate { ClearPairingClipboard(); };
-            FormClosing += delegate { ClearPairingClipboard(); StopWorker(); };
+            diagnosticTimeout = new System.Windows.Forms.Timer { Interval = 3000 };
+            diagnosticTimeout.Tick += delegate {
+                CompleteDiagnosticRequest();
+                diagnosticSummary.Text = "诊断读取超时。请稍后重试。";
+            };
+            accountExpiry = new System.Windows.Forms.Timer { Interval = 24 * 60 * 60 * 1000 };
+            accountExpiry.Tick += delegate { accountExpiry.Stop(); RefreshAccount(); };
+            Activated += delegate { RefreshAccount(); };
+            FormClosing += delegate { ClearPairingClipboard(); CompleteDiagnosticRequest(); StopWorker(); };
+            if (resumeService) Shown += delegate { StartWorker(); };
+            RefreshAccount();
+            ShowDiagnostics();
         }
 
         private static Button AddButton(Control parent, string text, Action action) {
@@ -85,6 +198,45 @@ namespace AisCompanion {
             button.Click += delegate { action(); };
             parent.Controls.Add(button);
             return button;
+        }
+
+        private void ChangeAccount(Action change) {
+            try { change(); }
+            catch (Exception) {
+                accountStatus.Text = "无法修改本地测试账户，请检查账户数据目录后重试。";
+                return;
+            }
+            RefreshAccount();
+        }
+
+        private void RefreshAccount() {
+            accountExpiry.Stop();
+            string state;
+            int untilExpiryMs;
+            try { state = account.State(DateTime.UtcNow, out untilExpiryMs); }
+            catch (Exception) {
+                accountStatus.Text = "无法验证本地测试会话，请清除账户数据后重试。";
+                return;
+            }
+            switch (state) {
+            case "valid":
+                accountStatus.Text = "本地测试会话有效。离线服务可独立使用。";
+                accountExpiry.Interval = untilExpiryMs;
+                accountExpiry.Start();
+                break;
+            case "expired":
+                accountStatus.Text = "本地测试会话已过期，可重新创建。";
+                break;
+            case "signed_out":
+                accountStatus.Text = "本地测试账户已退出。";
+                break;
+            case "invalid":
+                accountStatus.Text = "本地测试会话无效，请清除账户数据后重试。";
+                break;
+            default:
+                accountStatus.Text = "尚未创建本地测试会话。无需录入真实账户。";
+                break;
+            }
         }
 
         private void Copy(string value) {
@@ -100,18 +252,18 @@ namespace AisCompanion {
             copiedPairingKey = null;
         }
 
-        private static string PairingKey() {
+        private string PairingKey() {
             byte[] raw;
-            if (File.Exists(Store)) {
-                raw = ProtectedData.Unprotect(File.ReadAllBytes(Store), null, DataProtectionScope.CurrentUser);
+            if (File.Exists(pairingStore)) {
+                raw = ProtectedData.Unprotect(File.ReadAllBytes(pairingStore), null, DataProtectionScope.CurrentUser);
             } else {
-                Directory.CreateDirectory(Path.GetDirectoryName(Store));
+                Directory.CreateDirectory(Path.GetDirectoryName(pairingStore));
                 raw = new byte[32];
                 using (var random = RandomNumberGenerator.Create()) random.GetBytes(raw);
-                string temporary = Store + "." + Guid.NewGuid().ToString("N");
+                string temporary = pairingStore + "." + Guid.NewGuid().ToString("N");
                 try {
                     File.WriteAllBytes(temporary, ProtectedData.Protect(raw, null, DataProtectionScope.CurrentUser));
-                    File.Move(temporary, Store);
+                    File.Move(temporary, pairingStore);
                 } finally {
                     if (File.Exists(temporary)) File.Delete(temporary);
                 }
@@ -134,14 +286,41 @@ namespace AisCompanion {
                     },
                     EnableRaisingEvents = true
                 };
+                var session = new WorkerSession(process);
                 process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args) {
-                    if (args.Data == "ready " + Endpoint) UpdateWorker(process, "离线服务运行中", false);
+                    if (args.Data == null) return;
+                    if (args.Data == "ready " + Endpoint) {
+                        OnWorker(session, delegate {
+                            serviceState = "running";
+                            status.Text = "离线服务运行中";
+                            ReadDiagnostics(false);
+                        });
+                    } else if (args.Data.StartsWith(DiagnosticsPrefix, StringComparison.Ordinal)) {
+                        session.LatestDiagnostic = args.Data.Substring(DiagnosticsPrefix.Length);
+                        OnWorker(session, delegate {
+                            TakeDiagnostic(session.LatestDiagnostic);
+                            ShowDiagnostics();
+                            bool save = exportPending;
+                            CompleteDiagnosticRequest();
+                            if (save) SaveReport();
+                        });
+                    }
                 };
-                process.Exited += delegate { UpdateWorker(process, "服务已退出。可重新启动。", true); };
-                worker = process;
+                process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args) {
+                    if (args.Data == "start_error local_port_unavailable" || args.Data == "start_error port_unavailable")
+                        session.StartError = "port_unavailable";
+                    else if (args.Data == "start_error core_initialization_failed")
+                        session.StartError = "core_initialization_failed";
+                };
+                process.Exited += delegate { OnWorker(session, WorkerExited); };
+                worker = session;
+                serviceState = "starting";
+                serviceError = "";
+                lastDiagnostic = null;
                 status.Text = "正在启动离线核心…";
                 start.Enabled = false;
                 stop.Enabled = true;
+                ShowDiagnostics();
                 process.Start();
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
@@ -149,44 +328,161 @@ namespace AisCompanion {
                 process.StandardInput.Flush();
             } catch (Exception) {
                 StopWorker();
-                status.Text = "启动失败。检查本地端口是否占用，或重置配对密钥。";
+                serviceState = "failed";
+                serviceError = "worker_start_failed";
+                status.Text = "无法启动工作进程或读取配对密钥。";
+                ShowDiagnostics();
             }
         }
 
-        private void UpdateWorker(Process process, string message, bool exited) {
-            try {
-                BeginInvoke((Action)delegate {
-                    if (worker != process) return;
-                    if (exited) StopWorker();
-                    status.Text = message;
-                });
-            } catch (InvalidOperationException) {}
+        private void OnWorker(WorkerSession session, Action callback) {
+            try { BeginInvoke((Action)delegate { if (worker == session) callback(); }); }
+            catch (InvalidOperationException) {}
+        }
+
+        private void WorkerExited() {
+            bool starting = serviceState == "starting";
+            WorkerSession session = worker;
+            StopWorker();
+            serviceState = "failed";
+            serviceError = session.StartError ?? (starting ? "worker_start_failed" : "worker_exited");
+            switch (serviceError) {
+            case "port_unavailable": status.Text = "启动失败，本地端口 41891 被占用。"; break;
+            case "core_initialization_failed": status.Text = "离线核心初始化失败，请导出诊断报告。"; break;
+            default: status.Text = "工作进程已退出，可重新启动。"; break;
+            }
+            ShowDiagnostics();
         }
 
         private void StopWorker() {
-            Process process = worker;
+            WorkerSession session = worker;
             worker = null;
-            if (process != null) {
+            if (session != null) {
+                Process process = session.Process;
                 try {
                     if (!process.HasExited) {
                         process.StandardInput.Close();
                         if (!process.WaitForExit(4500)) {
                             process.Kill();
                             process.WaitForExit(1000);
+                            serviceError = "worker_force_stopped";
                         }
                     }
-                } catch (InvalidOperationException) {}
+                    if (process.HasExited) {
+                        process.WaitForExit();
+                        TakeDiagnostic(session.LatestDiagnostic);
+                    }
+                } catch (InvalidOperationException) { serviceError = "worker_stop_unconfirmed"; }
+                catch (System.ComponentModel.Win32Exception) { serviceError = "worker_stop_unconfirmed"; }
                 finally { process.Dispose(); }
             }
+            serviceState = "stopped";
+            CompleteDiagnosticRequest();
+            ShowDiagnostics();
             start.Enabled = true;
             stop.Enabled = false;
+        }
+
+        private void ReadDiagnostics(bool save) {
+            if (serviceState != "running" || worker == null) {
+                ShowDiagnostics();
+                if (save) SaveReport();
+                return;
+            }
+            try {
+                exportPending = save;
+                refresh.Enabled = export.Enabled = false;
+                diagnosticTimeout.Start();
+                worker.Process.StandardInput.WriteLine("diagnostics");
+                worker.Process.StandardInput.Flush();
+            } catch (IOException) {
+                CompleteDiagnosticRequest();
+                diagnosticSummary.Text = "工作进程已断开，无法刷新诊断。";
+            } catch (InvalidOperationException) {
+                CompleteDiagnosticRequest();
+                diagnosticSummary.Text = "工作进程已断开，无法刷新诊断。";
+            }
+        }
+
+        private void CompleteDiagnosticRequest() {
+            diagnosticTimeout.Stop();
+            exportPending = false;
+            refresh.Enabled = export.Enabled = true;
+        }
+
+        private void TakeDiagnostic(string json) {
+            if (String.IsNullOrEmpty(json) || json.Length > 16000) return;
+            try { lastDiagnostic = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json); }
+            catch (ArgumentException) {}
+        }
+
+        private Dictionary<string, object> Report() {
+            var values = new Dictionary<string, object>();
+            if (lastDiagnostic != null) {
+                foreach (string name in DiagnosticFields) {
+                    object value;
+                    if (!lastDiagnostic.TryGetValue(name, out value)) continue;
+                    if (name == "memory") {
+                        var measured = value as Dictionary<string, object>;
+                        if (measured == null) continue;
+                        var memory = new Dictionary<string, object>();
+                        foreach (string field in MemoryFields) {
+                            object number;
+                            if (measured.TryGetValue(field, out number) &&
+                                (number is int || number is long || number is decimal)) memory.Add(field, number);
+                        }
+                        values.Add(name, memory);
+                    } else values.Add(name, value);
+                }
+            }
+            if (!values.ContainsKey("abi")) values["abi"] = Environment.Is64BitProcess ? "amd64" : "386";
+            values["service"] = "ais-companion";
+            values["version"] = "0.2.0";
+            values["mode"] = "offline-fixture";
+            values["state"] = serviceState;
+            if (serviceError != "") values["last_error"] = serviceError;
+            if (serviceState == "failed" || serviceError == "worker_force_stopped" || serviceError == "worker_stop_unconfirmed")
+                values["cleanup"] = "unconfirmed";
+            return values;
+        }
+
+        private static string DiagnosticValue(Dictionary<string, object> values, string name, string fallback) {
+            object value;
+            if (!values.TryGetValue(name, out value) || value == null) return fallback;
+            string result = Convert.ToString(value, CultureInfo.InvariantCulture);
+            return result == "" ? fallback : result;
+        }
+
+        private void ShowDiagnostics() {
+            var values = Report();
+            diagnosticSummary.Text = String.Format(CultureInfo.InvariantCulture,
+                "ABI {0} · 核心 {1}\n运行模式 {2} · 服务 {3}\nSpiderMonkey {4}\n请求链 {5}\n成功 {6} · 失败 {7} · 已取消 {8} · 进行中 {9}\n最近错误 {10} · 资源回收 {11}",
+                DiagnosticValue(values, "abi", "未知"), DiagnosticValue(values, "core_version", "待启动"),
+                DiagnosticValue(values, "mode", "未知"), DiagnosticValue(values, "state", "未知"),
+                DiagnosticValue(values, "spidermonkey", "待启动"), DiagnosticValue(values, "request_path", "待启动"),
+                DiagnosticValue(values, "successful", "—"), DiagnosticValue(values, "failed", "—"),
+                DiagnosticValue(values, "cancelled", "—"), DiagnosticValue(values, "active", "—"),
+                DiagnosticValue(values, "last_error", "无"), DiagnosticValue(values, "cleanup", "待启动"));
+        }
+
+        private void SaveReport() {
+            try {
+                Directory.CreateDirectory(reportDirectory);
+                var report = new JavaScriptSerializer().Serialize(Report());
+                string fileName = "ais-diagnostics-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture) + ".json";
+                string path = Path.Combine(reportDirectory, fileName);
+                using (var file = new FileStream(path, FileMode.CreateNew))
+                using (var writer = new StreamWriter(file, new UTF8Encoding(false))) writer.Write(report);
+                diagnosticSummary.Text += "\n报告已保存到 " + path;
+            } catch (IOException) { diagnosticSummary.Text += "\n无法保存报告，请检查文档目录。"; }
+            catch (UnauthorizedAccessException) { diagnosticSummary.Text += "\n无法保存报告，请检查文档目录权限。"; }
         }
 
         private void Forget() {
             StopWorker();
             ClearPairingClipboard();
             try {
-                File.Delete(Store);
+                File.Delete(pairingStore);
                 status.Text = "配对密钥已删除";
             } catch (IOException) { status.Text = "配对密钥删除失败"; }
             catch (UnauthorizedAccessException) { status.Text = "配对密钥删除失败"; }

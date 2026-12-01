@@ -1,0 +1,680 @@
+{
+  "serviceSha256": "98cfd4553e1d19c347a8f9ce16e6b6a4bfa03967d89447ae87e6a45ce2a37ae4",
+  "identity": {
+    "engine": "mag-client-spidermonkey-fixture",
+    "mode": "offline-fixture",
+    "protocol": 1,
+    "service": "ais-companion"
+  },
+  "runs": [
+    {
+      "run": 0,
+      "readyMs": 77.148,
+      "stopMs": 4.849,
+      "idle": {
+        "workingSetMiB": 26.355,
+        "privateUsageMiB": 64.262,
+        "cpuMs": 31.25
+      },
+      "afterRequests": {
+        "workingSetMiB": 36.934,
+        "privateUsageMiB": 75.352,
+        "cpuMs": 187.5
+      },
+      "requests": [
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 16.209,
+          "totalMs": 41.906,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 0.603,
+          "totalMs": 26.124,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 25.268,
+          "totalMs": 50.92,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 0.638,
+          "totalMs": 26.006,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 10.733,
+          "totalMs": 36.175,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 22.466,
+          "totalMs": 47.975,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 22.089,
+          "totalMs": 47.195,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 22.032,
+          "totalMs": 47.391,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 0.663,
+          "totalMs": 26.29,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 0.884,
+          "totalMs": 26.465,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 13.857,
+          "totalMs": 39.101,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 0.949,
+          "totalMs": 26.471,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 1.24,
+          "totalMs": 26.283,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 28.123,
+          "totalMs": 53.556,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 21.538,
+          "totalMs": 46.981,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 21.311,
+          "totalMs": 46.729,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 20.62,
+          "totalMs": 46.06,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 1.03,
+          "totalMs": 26.189,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 24.911,
+          "totalMs": 50.307,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 0.837,
+          "totalMs": 26.333,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 26.075,
+          "totalMs": 51.318,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 18.393,
+          "totalMs": 43.75,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 16.179,
+          "totalMs": 40.976,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 19.462,
+          "totalMs": 44.476,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 19.682,
+          "totalMs": 44.823,
+          "requestBytes": 1048663
+        }
+      ]
+    },
+    {
+      "run": 1,
+      "readyMs": 23.593,
+      "stopMs": 4.91,
+      "idle": {
+        "workingSetMiB": 26.637,
+        "privateUsageMiB": 64.008,
+        "cpuMs": 15.625
+      },
+      "afterRequests": {
+        "workingSetMiB": 36.098,
+        "privateUsageMiB": 73.203,
+        "cpuMs": 31.25
+      },
+      "requests": [
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 16.581,
+          "totalMs": 41.834,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 21.117,
+          "totalMs": 46.495,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 0.622,
+          "totalMs": 26.245,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 25.485,
+          "totalMs": 50.752,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 21.949,
+          "totalMs": 47.437,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 20.926,
+          "totalMs": 46.356,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 20.537,
+          "totalMs": 46.41,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 19.77,
+          "totalMs": 45.238,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 20.817,
+          "totalMs": 46.192,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 20.474,
+          "totalMs": 45.741,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 1.574,
+          "totalMs": 26.756,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 24.92,
+          "totalMs": 50.078,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 21.337,
+          "totalMs": 46.116,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 20.779,
+          "totalMs": 46.176,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 1.087,
+          "totalMs": 26.699,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 1.36,
+          "totalMs": 26.536,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 14.431,
+          "totalMs": 40.093,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 21.026,
+          "totalMs": 46.428,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 19.166,
+          "totalMs": 44.383,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 0.91,
+          "totalMs": 26.442,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 24.613,
+          "totalMs": 50.171,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 17.182,
+          "totalMs": 42.585,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 16.841,
+          "totalMs": 42.259,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 17.566,
+          "totalMs": 42.617,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 5.015,
+          "totalMs": 30.362,
+          "requestBytes": 1048663
+        }
+      ]
+    },
+    {
+      "run": 2,
+      "readyMs": 26.135,
+      "stopMs": 5.268,
+      "idle": {
+        "workingSetMiB": 26.52,
+        "privateUsageMiB": 64.418,
+        "cpuMs": 31.25
+      },
+      "afterRequests": {
+        "workingSetMiB": 38.105,
+        "privateUsageMiB": 75.59,
+        "cpuMs": 78.125
+      },
+      "requests": [
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 16.107,
+          "totalMs": 41.561,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 20.616,
+          "totalMs": 46.066,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 21.045,
+          "totalMs": 46.676,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 22.875,
+          "totalMs": 48.158,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 20.149,
+          "totalMs": 45.673,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 0.621,
+          "totalMs": 26.152,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 11.12,
+          "totalMs": 36.947,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 19.756,
+          "totalMs": 44.943,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 21.505,
+          "totalMs": 47.105,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 0.633,
+          "totalMs": 26.046,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 25.829,
+          "totalMs": 50.372,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 21.1,
+          "totalMs": 46.496,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 21.572,
+          "totalMs": 47.039,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 1.621,
+          "totalMs": 27.149,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 24.321,
+          "totalMs": 49.973,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 21.402,
+          "totalMs": 46.788,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 21.827,
+          "totalMs": 46.998,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 20.552,
+          "totalMs": 46.175,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 0.963,
+          "totalMs": 26.461,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 25.722,
+          "totalMs": 51.146,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 4.808,
+          "totalMs": 30.177,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 16.566,
+          "totalMs": 42.176,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 18.451,
+          "totalMs": 43.732,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 4.386,
+          "totalMs": 29.76,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 15.633,
+          "totalMs": 41.188,
+          "requestBytes": 1048663
+        }
+      ]
+    },
+    {
+      "run": 3,
+      "readyMs": 24.285,
+      "stopMs": 5.386,
+      "idle": {
+        "workingSetMiB": 26.676,
+        "privateUsageMiB": 64.117,
+        "cpuMs": 15.625
+      },
+      "afterRequests": {
+        "workingSetMiB": 40.227,
+        "privateUsageMiB": 77.836,
+        "cpuMs": 171.875
+      },
+      "requests": [
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 0.863,
+          "totalMs": 26.321,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 19.783,
+          "totalMs": 45.03,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 22.557,
+          "totalMs": 48.139,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 20.169,
+          "totalMs": 45.613,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 0.593,
+          "totalMs": 26.344,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 10.392,
+          "totalMs": 35.763,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 21.224,
+          "totalMs": 46.724,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 0.637,
+          "totalMs": 25.872,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 0.745,
+          "totalMs": 26.352,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 6144,
+          "firstDeltaMs": 14.039,
+          "totalMs": 39.366,
+          "requestBytes": 6231
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 20.922,
+          "totalMs": 46.03,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 21.907,
+          "totalMs": 47.389,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 19.091,
+          "totalMs": 44.341,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 1.089,
+          "totalMs": 26.355,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 11.467,
+          "totalMs": 37.216,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 0.816,
+          "totalMs": 26.373,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 39.299,
+          "totalMs": 64.513,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 20.815,
+          "totalMs": 46.133,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 21.786,
+          "totalMs": 47.322,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 131072,
+          "firstDeltaMs": 1.584,
+          "totalMs": 27.216,
+          "requestBytes": 131159
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 23.105,
+          "totalMs": 48.526,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 4.178,
+          "totalMs": 29.603,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 4.127,
+          "totalMs": 29.643,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 14.331,
+          "totalMs": 39.75,
+          "requestBytes": 1048663
+        },
+        {
+          "inputTextBytes": 1048576,
+          "firstDeltaMs": 15.862,
+          "totalMs": 41.134,
+          "requestBytes": 1048663
+        }
+      ]
+    }
+  ],
+  "medianReadyMs": 25.21
+}

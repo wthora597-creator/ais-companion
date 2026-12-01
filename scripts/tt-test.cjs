@@ -5,16 +5,22 @@ const { once } = require('node:events');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
+async function startWorker(key, endpoint) {
+    const service = process.env.AIS_PROBE_SERVICE || path.join(__dirname,'../dist/windows-0.2.0/ais-service.exe');
+    const worker = spawn(service, { stdio:['pipe','pipe','inherit'] });
+    const exited = once(worker,'exit');
+    worker.stdin.write(JSON.stringify({ pairingKey:key, listen:new URL(endpoint).host }) + '\n');
+    const [ready] = await once(worker.stdout, 'data');
+    assert.equal(ready.toString().trim(),'ready '+endpoint);
+    return async () => { worker.stdin.end(); await exited; };
+}
+
 async function test() {
     const key = randomBytes(32).toString('base64url');
     const endpoint = 'http://127.0.0.1:41893/v1';
-    const worker = spawn(path.join(__dirname,'../dist/windows/ais-service.exe'), { stdio:['pipe','pipe','inherit'] });
-    const exited = once(worker,'exit');
-    worker.stdin.write(JSON.stringify({ pairingKey:key, listen:'127.0.0.1:41893' }) + '\n');
+    let stopWorker = await startWorker(key, endpoint);
     let browser;
     try {
-        const [ready] = await once(worker.stdout, 'data');
-        assert.equal(ready.toString().trim(),'ready '+endpoint);
         browser = await chromium.connectOverCDP('http://127.0.0.1:19235');
         const page = browser.contexts()[0].pages()[0];
         await page.waitForFunction(() => globalThis.SillyTavern?.getContext);
@@ -29,12 +35,12 @@ async function test() {
             const custom = { chat_completion_source:'custom', custom_url:endpoint, secret_id:id };
             const status = async () => (await post('backends/chat-completions/status', custom)).json();
             const auth = await status();  // The native consent dialog remains in the normal path.
-            if (!auth.data?.some(model => model.id === 'ais-offline')) {
-                return { stage:'native-consent-or-model-list', status:auth };
+            if (!Array.isArray(auth.data) || !auth.data.some(model => model.id === 'ais-offline')) {
+                return { stage:'native-consent-or-model-list' };
             }
             const run = (prompt, signal) => post('backends/chat-completions/generate', {
                 ...custom, model:'ais-offline', stream:true, temperature:0.7, max_tokens:120,
-                messages:[{ role:'user', content:prompt }],
+                messages:typeof prompt === 'string' ? [{ role:'user', content:prompt }] : prompt,
             }, signal);
             const read = async (response) => {
                 const raw = await response.text();
@@ -45,7 +51,7 @@ async function test() {
                 }).join('');
                 return { status:response.status, done:raw.includes('[DONE]'), text };
             };
-            const normal = await read(await run('离线验证'));
+            const normal = await read(await run('离线验证🌏 café 日本語 العربية'));
             const stop = new AbortController();
             const response = await run('[ais-test:hold]',stop.signal);
             const reader = response.body.getReader();
@@ -55,19 +61,49 @@ async function test() {
             try { cancelled = (await reader.read()).done; }
             catch (error) { cancelled = error.name === 'AbortError'; }
             const recovered = await read(await run('恢复验证'));
+            const history = [
+                { role:'user', content:'第一轮🙂' },
+                { role:'assistant', content:normal.text },
+                { role:'user', content:'第二轮' },
+            ];
+            const continued = await read(await run(history));
+            const long = await read(await run([...history.slice(0, -1), { role:'user', content:'x'.repeat(1024 * 1024) }]));
             const quota = await read(await run('[ais-test:quota]'));
-            return { model:'ais-offline',normal,firstText:first.includes('本地'),cancelled,recovered,quota };
+            // Keep the synthetic secret ID in test memory only until the restart check completes.
+            return { model:'ais-offline',normal,firstText:first.includes('本地'),cancelled,recovered,continued,
+                longContextBytes:1024 * 1024,long,quota,secretId:id };
         }, {key,endpoint});
-        console.log(JSON.stringify(result));
-        assert.equal(result.model,'ais-offline');
+        assert.equal(result.model,'ais-offline',result.stage);
         assert.equal(result.normal.text,'本地响应🙂');
+        assert(result.normal.done);
         assert.equal(result.firstText,true);
         assert.equal(result.cancelled,true);
         assert.equal(result.recovered.text,'本地响应🙂');
+        assert.equal(result.continued.text,'本地响应🙂');
+        assert.equal(result.long.text,'本地响应🙂');
+        assert.match(result.quota.text,/429/);
+        const { secretId, ...evidence } = result;
+        const reconnect = () => page.evaluate(async ({ endpoint, secretId }) => {
+            const prefix = '/api/backends/chat-completions/status';
+            const reply = await fetch(prefix, { method:'POST', headers:globalThis.SillyTavern.getContext().getRequestHeaders(),
+                body:JSON.stringify({ chat_completion_source:'custom', custom_url:endpoint, secret_id:secretId }) });
+            const status = await reply.json();
+            return { http:reply.status, found:Array.isArray(status.data) && status.data.some(model => model.id === 'ais-offline') };
+        }, { endpoint, secretId });
+        await stopWorker();
+        stopWorker = null;
+        const unavailable = await reconnect();
+        assert(!unavailable.found);
+        stopWorker = await startWorker(key, endpoint);
+        const reconnected = await reconnect();
+        assert(reconnected.found);
+        const diagnost = await fetch(new URL(endpoint).origin + '/v1/diagnostics', { headers:{ Authorization:`Bearer ${key}` } });
+        const report = diagnost.ok ? await diagnost.json() : {};
+        console.log(JSON.stringify({ environment:'Windows WebView2',host:'TT 2.5.1 portable', ...evidence, unavailable,reconnected,
+            companionVersion:report.version,coreVersion:report.core_version,engine:report.engine }));
     } finally {
         await browser?.close();
-        worker.stdin.end();
-        await exited;
+        await stopWorker?.();
     }
 }
 test().catch(error => { console.error(error.message); process.exitCode = 1; });

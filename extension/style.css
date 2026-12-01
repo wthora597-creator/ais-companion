@@ -5,4 +5,15 @@
     border-radius: 0.4rem;
 }
 #ais-companion-settings summary { cursor: pointer; }
-#ais-companion-settings button { margin: 0.3rem; }
+#ais-companion-settings button {
+    margin: 0.3rem;
+    min-height: 2.75rem;
+    padding-inline: 0.55rem;
+    color: inherit;
+    background: transparent;
+    border: 1px solid currentColor;
+    border-radius: 0.35rem;
+    cursor: pointer;
+}
+#ais-companion-settings button:disabled { opacity: 0.6; }
+#ais-companion-settings code { display: block; overflow-wrap: anywhere; }

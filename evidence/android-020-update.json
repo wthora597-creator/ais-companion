@@ -1,0 +1,15 @@
+{
+  "abi": "x86_64",
+  "deviceClass": "Android emulator",
+  "oldVersionCode": 1,
+  "newVersionCode": 3,
+  "sameSignerUpgrade": true,
+  "pairingVaultPreserved": true,
+  "foreignSignerRejected": true,
+  "downgradeRejected": true,
+  "pairingVaultRemovedOnUninstall": true,
+  "accountVaultExpires": true,
+  "accountVaultRestoredAfterRestart": true,
+  "accountVaultClearedByLogout": true,
+  "accountVaultRemovedOnUninstall": true
+}

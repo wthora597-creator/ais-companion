@@ -1,27 +1,66 @@
+param(
+    [string]$ProgramsDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'),
+    [switch]$SkipShellIntegration
+)
 $ErrorActionPreference = 'Stop'
-$target = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs/AIS Companion Prototype'
+$parent = (New-Item -ItemType Directory -Force -Path $ProgramsDirectory).FullName
+$target = Join-Path $parent 'AIS Companion Prototype'
 $launcher = Join-Path $target 'AIS Companion.exe'
 $classKey = 'HKCU:\Software\Classes\ais-companion'
 $shortcutPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'AIS 本地伴侣.lnk'
 $payload = @('AIS Companion.exe', 'ais-service.exe', 'Uninstall.ps1', 'Update.ps1', 'LICENSE-upstream.txt')
-if (Test-Path -LiteralPath $target) { throw 'Remove the previous prototype before installing this build.' }
-if ((Test-Path -LiteralPath $classKey) -or (Test-Path -LiteralPath $shortcutPath)) {
-    throw 'The companion URL scheme or shortcut already exists.'
-}
 $hashes = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'payload.json') -Raw | ConvertFrom-Json
-foreach ($name in $payload) {
-    $source = Join-Path $PSScriptRoot $name
-    if ((Get-FileHash -LiteralPath $source).Hash -ne $hashes.$name) { throw "Payload mismatch for $name" }
+$stage = Join-Path $parent ('AIS Companion Stage ' + [Guid]::NewGuid().ToString('N'))
+$commit = [Threading.Mutex]::new($false, 'Local\AisCompanionUpdate')
+$ownsCommit = $createdInstall = $createdProtocol = $createdShortcut = $false
+try {
+    try { $ownsCommit = $commit.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $ownsCommit = $true }
+    if (!$ownsCommit) { throw 'Another companion installation operation is in progress.' }
+    if (Test-Path -LiteralPath $target) { throw 'Use the signed updater for an existing companion installation.' }
+    if (!$SkipShellIntegration -and ((Test-Path -LiteralPath $classKey) -or (Test-Path -LiteralPath $shortcutPath))) {
+        throw 'The companion URL scheme or shortcut already exists.'
+    }
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    foreach ($name in $payload) {
+        $file = Join-Path $stage $name
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $file
+        if ((Get-FileHash -LiteralPath $file).Hash -ne $hashes.$name) { throw "Payload mismatch for $name" }
+    }
+    Set-Content -LiteralPath (Join-Path $stage 'version.txt') -Value '0.2.0' -Encoding ascii
+    [IO.Directory]::Move($stage, $target)
+    $createdInstall = $true
+    if (!$SkipShellIntegration) {
+        New-Item -Path $classKey -Value 'URL:AIS Companion' | Out-Null
+        $createdProtocol = $true
+        New-ItemProperty -Path $classKey -Name 'URL Protocol' -Value '' | Out-Null
+        New-Item -Path "$classKey\shell\open\command" -Force -Value ('"' + $launcher + '"') | Out-Null
+        $shell = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut($shortcutPath)
+        $shortcut.TargetPath = $launcher
+        $shortcut.WorkingDirectory = $target
+        $createdShortcut = $true
+        $shortcut.Save()
+    }
+} catch {
+    if ($createdShortcut -and (Test-Path -LiteralPath $shortcutPath)) { Remove-Item -LiteralPath $shortcutPath }
+    if ($createdProtocol) {
+        foreach ($suffix in @('\shell\open\command','\shell\open','\shell','')) {
+            $key = "$classKey$suffix"
+            if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key }
+        }
+    }
+    if ($createdInstall) { [IO.Directory]::Move($target, $stage) }
+    throw
+} finally {
+    if (Test-Path -LiteralPath $stage) {
+        foreach ($name in $payload + 'version.txt') {
+            $file = Join-Path $stage $name
+            if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file }
+        }
+        if (!(Get-ChildItem -LiteralPath $stage -Force)) { Remove-Item -LiteralPath $stage }
+    }
+    if ($ownsCommit) { $commit.ReleaseMutex() }
+    $commit.Dispose()
 }
-New-Item -ItemType Directory -Path $target | Out-Null
-foreach ($name in $payload) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $target }
-Set-Content -LiteralPath (Join-Path $target 'version.txt') -Value '0.1.0' -Encoding ascii
-New-Item -Path $classKey -Force -Value 'URL:AIS Companion' | Out-Null
-New-ItemProperty -Path $classKey -Name 'URL Protocol' -Value '' -Force | Out-Null
-New-Item -Path "$classKey\shell\open\command" -Force -Value ('"' + $launcher + '"') | Out-Null
-$shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut($shortcutPath)
-$shortcut.TargetPath = $launcher
-$shortcut.WorkingDirectory = $target
-$shortcut.Save()
 Write-Output $launcher
