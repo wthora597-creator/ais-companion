@@ -1,0 +1,3 @@
+INSTRUMENTATION_RESULT: fixtureSession=model discovery, persisted restore, stream revocation and offline recovery passed
+INSTRUMENTATION_CODE: -1
+0.2.0 to 0.3.0 same-signer update preserved the pairing vault.

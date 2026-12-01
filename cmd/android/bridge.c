@@ -11,16 +11,21 @@
 #endif
 
 JNIEXPORT jint JNICALL
-Java_app_ais_local_companion_CompanionService_startNative(JNIEnv *env, jclass cls, jstring key) {
+Java_app_ais_local_companion_CompanionService_startNative(JNIEnv *env, jclass cls, jstring key, jlong expiresAtMillis) {
     AIS_TRACE("JNI start entry");
     if (key == NULL) return 1;
     const char *value = (*env)->GetStringUTFChars(env, key, NULL);
     if (value == NULL) return 1;
     AIS_TRACE("before Go start");
-    jint status = aisStart((char *)value);
+    jint status = aisStart((char *)value, (long long)expiresAtMillis);
     AIS_TRACE("after Go start");
     (*env)->ReleaseStringUTFChars(env, key, value);
     return status;
+}
+
+JNIEXPORT void JNICALL
+Java_app_ais_local_companion_CompanionService_setFixtureSessionNative(JNIEnv *env, jclass cls, jlong expiresAtMillis) {
+    aisSetFixtureSession((long long)expiresAtMillis);
 }
 
 JNIEXPORT void JNICALL

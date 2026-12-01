@@ -27,7 +27,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $file
         if ((Get-FileHash -LiteralPath $file).Hash -ne $hashes.$name) { throw "Payload mismatch for $name" }
     }
-    Set-Content -LiteralPath (Join-Path $stage 'version.txt') -Value '0.2.0' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $stage 'version.txt') -Value '0.3.0' -Encoding ascii
     [IO.Directory]::Move($stage, $target)
     $createdInstall = $true
     if (!$SkipShellIntegration) {

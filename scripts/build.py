@@ -13,7 +13,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".work"
 DIST = ROOT / "dist"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 MAG = "3a85bded75697e23025a9ac7875b27005d7732e2"
 SPIDERMONKEY = "v158.0.1-aistudio2api.2"
 WEBP = "v1.6.0-aistudio2api.1"
@@ -244,8 +244,8 @@ def main():
     parser.add_argument("--mag-library", type=Path, help="Shared library output from build-android-mag.sh")
     parser.add_argument("--mag-abi", choices=("arm64-v8a","x86_64"), default="arm64-v8a")
     parser.add_argument("--mag-cxx-runtime", type=Path, help="Matching r30 NDK libc++_shared.so")
-    parser.add_argument("--version-code", type=int, default=3)
-    parser.add_argument("--version-name", default="0.2.0-offline")
+    parser.add_argument("--version-code", type=int, default=4)
+    parser.add_argument("--version-name", default=f"{VERSION}-auth-preview")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True)
     DIST.mkdir(exist_ok=True)

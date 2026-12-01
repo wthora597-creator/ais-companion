@@ -22,22 +22,23 @@ func StartErrorCode(err error) string {
 // Diagnostic is an allowlist. Request content, credentials, and underlying
 // error strings must never be added to this snapshot.
 type Diagnostic struct {
-	Service      string            `json:"service"`
-	Version      string            `json:"version"`
-	CoreVersion  string            `json:"core_version"`
-	ABI          string            `json:"abi"`
-	Engine       string            `json:"engine"`
-	Mode         string            `json:"mode"`
-	State        string            `json:"state"`
-	SpiderMonkey string            `json:"spidermonkey"`
-	RequestPath  string            `json:"request_path"`
-	Successful   uint64            `json:"successful"`
-	Failed       uint64            `json:"failed"`
-	Cancelled    uint64            `json:"cancelled"`
-	Active       bool              `json:"active"`
-	LastError    string            `json:"last_error"`
-	Cleanup      string            `json:"cleanup"`
-	Memory       map[string]uint64 `json:"memory,omitempty"`
+	Service              string            `json:"service"`
+	Version              string            `json:"version"`
+	CoreVersion          string            `json:"core_version"`
+	ABI                  string            `json:"abi"`
+	Engine               string            `json:"engine"`
+	Mode                 string            `json:"mode"`
+	State                string            `json:"state"`
+	SpiderMonkey         string            `json:"spidermonkey"`
+	RequestPath          string            `json:"request_path"`
+	Successful           uint64            `json:"successful"`
+	Failed               uint64            `json:"failed"`
+	Cancelled            uint64            `json:"cancelled"`
+	Active               bool              `json:"active"`
+	LastError            string            `json:"last_error"`
+	Cleanup              string            `json:"cleanup"`
+	FixtureSessionActive bool              `json:"fixture_session_active"`
+	Memory               map[string]uint64 `json:"memory,omitempty"`
 }
 
 // IdleDiagnostics identifies this build even if the engine has not started.
@@ -66,6 +67,7 @@ func (s *Service) Diagnostics() Diagnostic {
 	s.diagMu.Lock()
 	snapshot := s.diag
 	s.diagMu.Unlock()
+	snapshot.FixtureSessionActive = s.fixtureSessionContext() != nil
 	samples := []metrics.Sample{
 		{Name: "/memory/classes/heap/objects:bytes"},
 		{Name: "/memory/classes/heap/free:bytes"},

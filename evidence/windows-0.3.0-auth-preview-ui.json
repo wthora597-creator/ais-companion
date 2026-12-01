@@ -1,0 +1,35 @@
+{
+  "uiMs": 196.4213,
+  "clickToHealthMs": 547.3775,
+  "stoppedWindow": {
+    "workingSetMiB": 33.09,
+    "privateMiB": 23.16
+  },
+  "initializedFixture": {
+    "workingSetMiB": 69.03,
+    "privateMiB": 91.59,
+    "treeCpuSeconds": 0.2969
+  },
+  "idleAfter10Seconds": {
+    "workingSetMiB": 69.03,
+    "privateMiB": 91.59,
+    "treeCpuSeconds": 0.2969
+  },
+  "after1MiBRequest": {
+    "workingSetMiB": 75.32,
+    "privateMiB": 98.47,
+    "treeCpuSeconds": 0.2969
+  },
+  "usedDpapi": true,
+  "pairingPersistedAcrossServiceRestart": true,
+  "removePairing": true,
+  "createTestAccount": true,
+  "restoreTestAccount": true,
+  "expiredTestAccount": true,
+  "signOut": true,
+  "eraseTestAccount": true,
+  "accountModelDiscoveredAndRevokedWhileRunning": true,
+  "diagnosticEndpoint": true,
+  "redactedDiagnosticExport": true,
+  "profile": "isolated Windows test UI built from Companion.cs"
+}

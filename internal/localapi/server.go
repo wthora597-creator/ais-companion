@@ -30,6 +30,7 @@ type Service struct {
 	listener net.Listener
 	server   *http.Server
 	engine   core.Generator
+	lifetime context.Context
 	cancel   context.CancelFunc
 	done     chan struct{}
 	stop     func()
@@ -37,11 +38,20 @@ type Service struct {
 	active   chan struct{}
 	diagMu   sync.Mutex
 	diag     Diagnostic
+	session  fixtureSession
 }
 
 func Start(address, token string) (*Service, error) { return start(address, token, core.New) }
 
+func StartWithFixtureSession(address, token string, expiresAtMillis int64) (*Service, error) {
+	return startWithFixtureSession(address, token, core.New, expiresAtMillis)
+}
+
 func start(address, token string, factory func() (core.Generator, error)) (*Service, error) {
+	return startWithFixtureSession(address, token, factory, 0)
+}
+
+func startWithFixtureSession(address, token string, factory func() (core.Generator, error), expiresAtMillis int64) (*Service, error) {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil || host != "127.0.0.1" || !core.ValidToken(token) {
 		return nil, ErrInvalidSettings
@@ -65,7 +75,7 @@ func start(address, token string, factory func() (core.Generator, error)) (*Serv
 		diag.SpiderMonkey = "initialized"
 	}
 	s := &Service{
-		listener: listener, engine: engine, cancel: cancel, done: make(chan struct{}),
+		listener: listener, engine: engine, lifetime: ctx, cancel: cancel, done: make(chan struct{}),
 		key: sha256.Sum256([]byte(token)), active: make(chan struct{}, 1), diag: diag,
 	}
 	s.server = &http.Server{
@@ -74,6 +84,7 @@ func start(address, token string, factory func() (core.Generator, error)) (*Serv
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	s.stop = sync.OnceFunc(s.stopAndDrain)
+	s.SetFixtureSession(expiresAtMillis)
 	go func() { defer close(s.done); _ = s.server.Serve(listener) }()
 	return s, nil
 }
@@ -131,9 +142,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/diagnostics":
 		writeJSON(w, http.StatusOK, s.Diagnostics())
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
-		writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": []map[string]string{
+		models := []map[string]string{
 			{"id": core.Model, "object": "model", "owned_by": "local-fixture"},
-		}})
+		}
+		if s.fixtureSessionContext() != nil {
+			models = append(models, map[string]string{"id": core.SessionFixtureModel, "object": "model", "owned_by": "local-fixture"})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": models})
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions":
 		s.chat(w, r)
 	default:
@@ -207,7 +222,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validInput(input) {
 		code = "invalid_input"
-		writeError(w, http.StatusBadRequest, code, "Choose ais-offline and send text messages.")
+		writeError(w, http.StatusBadRequest, code, "Choose a companion model and send text messages.")
 		return
 	}
 
@@ -224,11 +239,22 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	if ctx.Err() != nil {
 		return
 	}
+	var session context.Context
+	if input.Model == core.SessionFixtureModel {
+		session = s.fixtureSessionContext()
+		if session == nil {
+			code = "fixture_session_required"
+			writeError(w, http.StatusForbidden, code, "Start a valid local test session in the companion app.")
+			return
+		}
+		stopOnSessionEnd := context.AfterFunc(session, cancel)
+		defer stopOnSessionEnd()
+	}
 
 	id := fmt.Sprintf("chatcmpl-%x", time.Now().UnixNano())
 	base := func(object string, choice map[string]any) map[string]any {
 		return map[string]any{
-			"id": id, "object": object, "created": time.Now().Unix(), "model": core.Model,
+			"id": id, "object": object, "created": time.Now().Unix(), "model": input.Model,
 			"choices": []any{choice},
 		}
 	}
@@ -248,6 +274,9 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	s.diagMu.Unlock()
 	finish, err := s.engine.Generate(ctx, input.Messages, func(text string) error {
+		if session != nil && session.Err() != nil {
+			return session.Err()
+		}
 		if !input.Stream {
 			combined.WriteString(text)
 			return nil
@@ -262,6 +291,19 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		writeFailed = err != nil
 		return err
 	})
+	if r.Context().Err() != nil {
+		return
+	}
+	if session != nil && session.Err() != nil {
+		code = "fixture_session_ended"
+		const message = "The local test session ended. Start it again in the companion app."
+		if started {
+			_ = sendEvent(w, errorBody(code, message))
+		} else {
+			writeError(w, http.StatusForbidden, code, message)
+		}
+		return
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		code = "request_timeout"
 		if started {
@@ -311,7 +353,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 }
 
 func validInput(input request) bool {
-	if input.Model != core.Model || len(input.Messages) == 0 || len(input.Messages) > 1024 {
+	if (input.Model != core.Model && input.Model != core.SessionFixtureModel) || len(input.Messages) == 0 || len(input.Messages) > 1024 {
 		return false
 	}
 	hasUser := false

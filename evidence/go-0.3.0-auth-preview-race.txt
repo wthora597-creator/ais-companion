@@ -1,0 +1,21 @@
+?   	github.com/Mag1cFall/AIStudio2API/companion/cmd/service	[no test files]
+?   	github.com/Mag1cFall/AIStudio2API/companion/internal/core	[no test files]
+?   	github.com/Mag1cFall/AIStudio2API/companion/internal/fixture	[no test files]
+=== RUN   TestLoopbackAndStream
+--- PASS: TestLoopbackAndStream (0.06s)
+=== RUN   TestDiagnosticsRedactionAndCounters
+--- PASS: TestDiagnosticsRedactionAndCounters (0.03s)
+=== RUN   TestFixtureSessionLifecycle
+--- PASS: TestFixtureSessionLifecycle (0.16s)
+=== RUN   TestCancelAndStopDrain
+--- PASS: TestCancelAndStopDrain (0.01s)
+=== RUN   TestErrorTerminal
+--- PASS: TestErrorTerminal (0.00s)
+PASS
+ok  	github.com/Mag1cFall/AIStudio2API/companion/internal/localapi	5.880s
+=== RUN   TestReceive
+--- PASS: TestReceive (0.02s)
+=== RUN   TestCancelWhileSourceIsWaiting
+--- PASS: TestCancelWhileSourceIsWaiting (0.00s)
+PASS
+ok  	github.com/Mag1cFall/AIStudio2API/companion/internal/receive	3.234s

@@ -146,6 +146,70 @@ func TestDiagnosticsRedactionAndCounters(t *testing.T) {
 	}
 }
 
+func TestFixtureSessionLifecycle(t *testing.T) {
+	key := pairingKey(t)
+	s, err := Start("127.0.0.1:0", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	base := s.BaseURL()
+	read := func(method, path, payload string) (int, string) {
+		t.Helper()
+		res := send(t, method, base+path, key, "", "", payload)
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, string(body)
+	}
+	assertDiscovery := func(want bool) {
+		t.Helper()
+		status, models := read(http.MethodGet, "/models", "")
+		if status != 200 || !strings.Contains(models, core.Model) || strings.Contains(models, core.SessionFixtureModel) != want {
+			t.Fatalf("unexpected discovery: %d %s", status, models)
+		}
+	}
+	payload := strings.Replace(stream, core.Model, core.SessionFixtureModel, 1)
+	assertDiscovery(false)
+	if status, _ := read(http.MethodPost, "/session", `{"fixtureSessionExpiry":123}`); status != 404 {
+		t.Fatalf("HTTP caller could access a session control route: %d", status)
+	}
+	if status, body := read(http.MethodPost, "/chat/completions", payload); status != 403 || !strings.Contains(body, "fixture_session_required") {
+		t.Fatalf("expected a test-session error: %d %s", status, body)
+	}
+	s.SetFixtureSession(time.Now().Add(time.Hour).UnixMilli())
+	assertDiscovery(true)
+	if status, body := read(http.MethodPost, "/chat/completions", payload); status != 200 ||
+		!strings.Contains(body, core.SessionFixtureModel) || !strings.Contains(body, "[DONE]") {
+		t.Fatalf("expected the session model to stream: %d %s", status, body)
+	}
+	held := send(t, http.MethodPost, base+"/chat/completions", key, "", "", strings.Replace(payload, "测试", "[ais-test:hold]", 1))
+	streamed := bufio.NewReader(held.Body)
+	if line, err := streamed.ReadString('\n'); err != nil || !strings.Contains(line, "本地") {
+		t.Fatalf("expected first token: %q %v", line, err)
+	}
+	s.SetFixtureSession(0)
+	remaining, err := io.ReadAll(streamed)
+	_ = held.Body.Close()
+	if err != nil || !bytes.Contains(remaining, []byte("fixture_session_ended")) || bytes.Contains(remaining, []byte("[DONE]")) {
+		t.Fatalf("revoked stream did not end cleanly: %q %v", remaining, err)
+	}
+	assertDiscovery(false)
+	if status, body := read(http.MethodPost, "/chat/completions", stream); status != 200 || !strings.Contains(body, "[DONE]") {
+		t.Fatalf("offline model was affected by account logout: %d %s", status, body)
+	}
+	s.SetFixtureSession(time.Now().Add(100 * time.Millisecond).UnixMilli())
+	for deadline := time.Now().Add(2 * time.Second); s.Diagnostics().FixtureSessionActive; {
+		if time.Now().After(deadline) {
+			t.Fatal("test session remained active after expiry")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	assertDiscovery(false)
+}
+
 type heldEngine struct{ exit, close chan struct{} }
 
 func (e *heldEngine) Name() string { return "held-engine" }

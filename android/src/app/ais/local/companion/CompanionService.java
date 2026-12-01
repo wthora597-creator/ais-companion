@@ -39,7 +39,8 @@ public final class CompanionService extends Service {
     private static CompanionService owner;
     private volatile boolean destroyed;
 
-    private static native int startNative(String key);
+    private static native int startNative(String key, long expiresAtMillis);
+    private static native void setFixtureSessionNative(long expiresAtMillis);
     private static native void stopNative();
     private static native byte[] diagnosticsNative();
 
@@ -74,6 +75,7 @@ public final class CompanionService extends Service {
             } catch (Exception e) {
                 session = new AccountVault.Session(AccountVault.State.UNAVAILABLE, 0);
             }
+            if (loaded) setFixtureSessionNative(session.expiresAt);
             AccountVault.Session result = session;
             MAIN.post(() -> callback.accept(result));
         });
@@ -193,7 +195,8 @@ public final class CompanionService extends Service {
             update("failed", "无法读取配对密钥，请删除配对密钥后重试。");
             return false;
         }
-        if (startNative(key) != 0) {
+        AccountVault.Session session = AccountVault.inspect(this, System.currentTimeMillis());
+        if (startNative(key, session.expiresAt) != 0) {
             try { lastStartError = readNativeReport().optString("last_error", "core_initialization_failed"); }
             catch (JSONException e) { lastStartError = "core_initialization_failed"; }
             update("failed", "port_unavailable".equals(lastStartError)

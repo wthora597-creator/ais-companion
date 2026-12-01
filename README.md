@@ -1,6 +1,8 @@
 # AIS 本地伴侣
 
-[0.2.0 验收记录](docs/0.2.0.md) · [0.1.0 原型工件](https://github.com/wthora597-creator/ais-companion/releases/tag/v0.1.0-prototype) · [研究归档](research/研究结果索引.md) · [第三方许可及对应源码](THIRD_PARTY_NOTICES.md)
+[0.3.0 账户联调](docs/0.3.0.md) · [0.2.0 验收记录](docs/0.2.0.md) · [0.1.0 原型工件](https://github.com/wthora597-creator/ais-companion/releases/tag/v0.1.0-prototype) · [研究归档](research/研究结果索引.md) · [第三方许可及对应源码](THIRD_PARTY_NOTICES.md)
+
+0.3.0 正在推进账户接入。账户联调包可验证受本地测试会话保护的 `ais-session-fixture`，并继续提供 `ais-offline`。当前真实 Cookie 路线等待获准的接口和授权说明。
 
 0.2.0 是四端离线候选版。Windows x64 和 Android ARM64 完整包使用 Mag1cFall/AIStudio2API v0.3.16 和 SpiderMonkey。`ais-offline` 启动时验证 SpiderMonkey，文本请求走 Mag Client 的编解码链并由进程内合成服务响应。0.2.0 已在一台实体 ARM64 Android 13 设备跑通连续离线请求、长历史、取消重试和核心启停。更多证据、候选版验收和待测项见 [0.2.0 验收记录](docs/0.2.0.md)。
 

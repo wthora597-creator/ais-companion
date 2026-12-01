@@ -20,7 +20,7 @@ $source = Join-Path $trial 'UiTestMain.cs'
 New-Item -ItemType Directory -Path $trial | Out-Null
 $package = if ($PackageDirectory) { (Resolve-Path -LiteralPath $PackageDirectory).Path } else {
     $unpacked = Join-Path $trial 'package'
-    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-0.2.0.zip') -DestinationPath $unpacked
+    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-0.3.0.zip') -DestinationPath $unpacked
     $unpacked
 }
 Copy-Item -LiteralPath (Join-Path $package 'ais-service.exe') -Destination $trial
@@ -93,14 +93,15 @@ function Snapshot {
                 treeCpuSeconds = [Math]::Round(($process.TotalProcessorTime.TotalSeconds + $worker.TotalProcessorTime.TotalSeconds), 4) }
 }
 $stage = 'initial UI'
+$activeAccountText = '本地测试会话有效。启动服务后在酒馆刷新模型，选择 ais-session-fixture。'
 try {
     $uiMs = Open-UI
     $null = Wait-Probe { Test-Text '尚未创建本地测试会话。无需录入真实账户。' }
     Invoke-Button '创建测试会话'
-    $null = Wait-Probe { (Test-Path -LiteralPath $account) -and (Test-Text '本地测试会话有效。离线服务可独立使用。') }
+    $null = Wait-Probe { (Test-Path -LiteralPath $account) -and (Test-Text $activeAccountText) }
     Close-UI
     $null = Open-UI
-    $null = Wait-Probe { Test-Text '本地测试会话有效。离线服务可独立使用。' }
+    $null = Wait-Probe { Test-Text $activeAccountText }
     $process.Refresh()
     $stoppedWindow = [ordered]@{ workingSetMiB=[Math]::Round($process.WorkingSet64 / 1MB,2); privateMiB=[Math]::Round($process.PrivateMemorySize64 / 1MB,2) }
     $stage = 'start and query service'
@@ -119,7 +120,7 @@ try {
     $key = [Convert]::ToBase64String($raw).TrimEnd('=').Replace('+', '-').Replace('/', '_')
     [Array]::Clear($raw, 0, $raw.Length)
     $model = Invoke-RestMethod "$endpoint/v1/models" -Headers @{Authorization="Bearer $key"}
-    if ($model.data[0].id -ne 'ais-offline') { throw 'Wrong model' }
+    if ($model.data[0].id -ne 'ais-offline' -or $model.data.id -notcontains 'ais-session-fixture') { throw 'Wrong model list for the restored test session' }
     $body = @{ model='ais-offline'; stream=$false; messages=@(@{role='user'; content=('x'*1MB)}) } | ConvertTo-Json -Depth 4 -Compress
     $reply = Invoke-RestMethod "$endpoint/v1/chat/completions" -Method Post -ContentType 'application/json' -Body $body -Headers @{Authorization="Bearer $key"}
     if ($reply.choices[0].message.content -ne '本地响应🙂') { throw 'Wrong fixture completion' }
@@ -132,9 +133,18 @@ try {
     $report = Get-ChildItem -LiteralPath $trial -Filter 'ais-diagnostics-*.json' -File
     $savedText = Get-Content -LiteralPath $report.FullName -Raw
     $savedReport = $savedText | ConvertFrom-Json
-    if ($savedText.Contains($key) -or $savedText.Contains('本地响应') -or $savedReport.successful -ne 1 -or
+    if ($savedText.Contains($key) -or $savedText.Contains('本地响应') -or $savedReport.successful -ne 1 -or !$savedReport.fixture_session_active -or
         $savedReport.request_path -ne $diagnostic.request_path) { throw 'Bad exported diagnostic report.' }
     $afterLong = Snapshot
+    $stage = 'revoke an active worker test session'
+    $sessionBody = @{ model='ais-session-fixture'; stream=$false; messages=@(@{role='user'; content='验证本地会话'}) } | ConvertTo-Json -Depth 4 -Compress
+    $reply = Invoke-RestMethod "$endpoint/v1/chat/completions" -Method Post -ContentType 'application/json' -Body $sessionBody -Headers @{Authorization="Bearer $key"}
+    if ($reply.model -ne 'ais-session-fixture' -or $reply.choices[0].message.content -ne '本地响应🙂') { throw 'Wrong test-session completion' }
+    Invoke-Button '退出测试账户'
+    $null = Wait-Probe { (Test-Text '本地测试账户已退出。') -and (Test-Path -LiteralPath $account) }
+    $null = Wait-Probe { (Invoke-RestMethod "$endpoint/v1/models" -TimeoutSec 1 -Headers @{Authorization="Bearer $key"}).data.id -notcontains 'ais-session-fixture' }
+    $denied = Invoke-RestMethod "$endpoint/v1/chat/completions" -Method Post -ContentType 'application/json' -Body $sessionBody -Headers @{Authorization="Bearer $key"} -SkipHttpErrorCheck -StatusCodeVariable deniedStatus
+    if ($deniedStatus -ne 403 -or $denied.error.code -ne 'fixture_session_required' -or $worker.HasExited) { throw 'Signing out did not revoke only the account model' }
     $stage = 'restart and revoke pairing'
     Invoke-Button '停止服务'
     $null = Wait-Probe { $worker.HasExited }
@@ -143,8 +153,6 @@ try {
     Invoke-Button '删除密钥并停止'
     $null = Wait-Probe { !(Test-Path -LiteralPath $data) }
     $stage = 'logout, verify expiry and erase the test account'
-    Invoke-Button '退出测试账户'
-    $null = Wait-Probe { (Test-Text '本地测试账户已退出。') -and (Test-Path -LiteralPath $account) }
     Close-UI
     $null = Start-Process -FilePath $launcher -ArgumentList '--seed-expired' -Wait
     $null = Open-UI
@@ -155,6 +163,7 @@ try {
         initializedFixture=$idleStart; idleAfter10Seconds=$idleEnd; after1MiBRequest=$afterLong
         usedDpapi=$true; pairingPersistedAcrossServiceRestart=$true; removePairing=$true
         createTestAccount=$true; restoreTestAccount=$true; expiredTestAccount=$true; signOut=$true; eraseTestAccount=$true
+        accountModelDiscoveredAndRevokedWhileRunning=$true
         diagnosticEndpoint=$true; redactedDiagnosticExport=$true; profile='isolated Windows test UI built from Companion.cs' }
 } catch {
     throw "Windows UI regression failed at $stage. $($_.Exception.Message)"

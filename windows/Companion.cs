@@ -12,7 +12,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("AIS 本地伴侣")]
-[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyVersion("0.3.0.0")]
 
 namespace AisCompanion {
     internal static class Program {
@@ -37,8 +37,8 @@ namespace AisCompanion {
 
         internal OfflineAccount(string path) { file = path; }
 
-        internal string State(DateTime utcNow, out int untilExpiryMs) {
-            untilExpiryMs = 0;
+        internal string State(DateTime utcNow, out long expiresAtMillis) {
+            expiresAtMillis = 0;
             if (!File.Exists(file)) return "cleared";
             byte[] raw = ProtectedData.Unprotect(File.ReadAllBytes(file), Purpose, DataProtectionScope.CurrentUser);
             try {
@@ -51,7 +51,8 @@ namespace AisCompanion {
                     Write(new byte[] { 2 });
                     return "expired";
                 }
-                untilExpiryMs = (int)Math.Min(24 * 60 * 60 * 1000, (expires - utcNow.Ticks) / TimeSpan.TicksPerMillisecond + 1);
+                if (expires - utcNow.Ticks > TimeSpan.FromHours(24).Ticks) return "invalid";
+                expiresAtMillis = new DateTimeOffset(expires, TimeSpan.Zero).ToUnixTimeMilliseconds();
                 return "valid";
             } finally { Array.Clear(raw, 0, raw.Length); }
         }
@@ -90,11 +91,12 @@ namespace AisCompanion {
     }
 
     internal sealed class CompanionForm : Form {
+        private const string Version = "0.3.0";
         private const string Endpoint = "http://127.0.0.1:41891/v1";
         private const string DiagnosticsPrefix = "diagnostics ";
         private static readonly string[] DiagnosticFields = {
             "service", "version", "core_version", "abi", "engine", "mode", "state", "spidermonkey",
-            "request_path", "successful", "failed", "cancelled", "active", "last_error", "cleanup", "memory"
+            "request_path", "successful", "failed", "cancelled", "active", "last_error", "cleanup", "fixture_session_active", "memory"
         };
         private static readonly string[] MemoryFields = {
             "go_heap_objects_bytes", "go_heap_free_bytes", "go_heap_unused_bytes", "go_heap_released_bytes",
@@ -114,6 +116,7 @@ namespace AisCompanion {
         private string serviceState = "stopped";
         private string serviceError = "";
         private bool exportPending;
+        private long fixtureSessionExpiry;
 
         private sealed class WorkerSession {
             internal readonly Process Process;
@@ -141,7 +144,7 @@ namespace AisCompanion {
             layout.Controls.Add(new Label {
                 Text = "AIS 本地伴侣", AutoSize = true, Font = new Font(Font.FontFamily, 22)
             });
-            layout.Controls.Add(new Label { Text = "0.2.0 · 离线测试版", AutoSize = true });
+            layout.Controls.Add(new Label { Text = Version + " · 账户联调版", AutoSize = true });
             accountStatus = new Label { AutoSize = true, MaximumSize = new Size(515, 0), Margin = new Padding(3, 14, 3, 4) };
             layout.Controls.Add(accountStatus);
             var accountControls = new FlowLayoutPanel { AutoSize = true, Width = 515, WrapContents = true };
@@ -203,6 +206,7 @@ namespace AisCompanion {
         private void ChangeAccount(Action change) {
             try { change(); }
             catch (Exception) {
+                SetFixtureSession(0);
                 accountStatus.Text = "无法修改本地测试账户，请检查账户数据目录后重试。";
                 return;
             }
@@ -212,16 +216,19 @@ namespace AisCompanion {
         private void RefreshAccount() {
             accountExpiry.Stop();
             string state;
-            int untilExpiryMs;
-            try { state = account.State(DateTime.UtcNow, out untilExpiryMs); }
+            long expiresAtMillis;
+            DateTime utcNow = DateTime.UtcNow;
+            try { state = account.State(utcNow, out expiresAtMillis); }
             catch (Exception) {
+                SetFixtureSession(0);
                 accountStatus.Text = "无法验证本地测试会话，请清除账户数据后重试。";
                 return;
             }
+            SetFixtureSession(expiresAtMillis);
             switch (state) {
             case "valid":
-                accountStatus.Text = "本地测试会话有效。离线服务可独立使用。";
-                accountExpiry.Interval = untilExpiryMs;
+                accountStatus.Text = "本地测试会话有效。启动服务后在酒馆刷新模型，选择 ais-session-fixture。";
+                accountExpiry.Interval = (int)Math.Max(1, expiresAtMillis - new DateTimeOffset(utcNow).ToUnixTimeMilliseconds());
                 accountExpiry.Start();
                 break;
             case "expired":
@@ -236,6 +243,21 @@ namespace AisCompanion {
             default:
                 accountStatus.Text = "尚未创建本地测试会话。无需录入真实账户。";
                 break;
+            }
+        }
+
+        private void SetFixtureSession(long expiry) {
+            fixtureSessionExpiry = expiry;
+            if (worker == null || serviceState != "running") return;
+            try {
+                worker.Process.StandardInput.WriteLine("fixture_session " + expiry.ToString(CultureInfo.InvariantCulture));
+                worker.Process.StandardInput.Flush();
+            } catch (IOException) {
+                StopWorker();
+                status.Text = "账户状态同步失败，已停止服务。";
+            } catch (InvalidOperationException) {
+                StopWorker();
+                status.Text = "账户状态同步失败，已停止服务。";
             }
         }
 
@@ -277,6 +299,7 @@ namespace AisCompanion {
         private void StartWorker() {
             if (worker != null) return;
             try {
+                RefreshAccount();
                 string key = PairingKey();
                 string executable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ais-service.exe");
                 var process = new Process {
@@ -293,7 +316,8 @@ namespace AisCompanion {
                         OnWorker(session, delegate {
                             serviceState = "running";
                             status.Text = "离线服务运行中";
-                            ReadDiagnostics(false);
+                            SetFixtureSession(fixtureSessionExpiry);
+                            if (worker == session) ReadDiagnostics(false);
                         });
                     } else if (args.Data.StartsWith(DiagnosticsPrefix, StringComparison.Ordinal)) {
                         session.LatestDiagnostic = args.Data.Substring(DiagnosticsPrefix.Length);
@@ -324,7 +348,9 @@ namespace AisCompanion {
                 process.Start();
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
-                process.StandardInput.WriteLine("{\"pairingKey\":\"" + key + "\"}");
+                process.StandardInput.WriteLine(new JavaScriptSerializer().Serialize(new {
+                    pairingKey = key, fixtureSessionExpiry = fixtureSessionExpiry
+                }));
                 process.StandardInput.Flush();
             } catch (Exception) {
                 StopWorker();
@@ -437,7 +463,7 @@ namespace AisCompanion {
             }
             if (!values.ContainsKey("abi")) values["abi"] = Environment.Is64BitProcess ? "amd64" : "386";
             values["service"] = "ais-companion";
-            values["version"] = "0.2.0";
+            values["version"] = Version;
             values["mode"] = "offline-fixture";
             values["state"] = serviceState;
             if (serviceError != "") values["last_error"] = serviceError;

@@ -66,7 +66,7 @@ public final class MainActivity extends Activity {
         });
         setContentView(scroll);
         addText(content, "AIS 本地伴侣", 28);
-        addText(content, "0.2.0 离线候选 · " + PROBE, 16);
+        addText(content, "0.3.0 账户联调版 · " + PROBE, 16);
         addText(content, "测试账户", 20);
         accountView = addText(content, "正在读取测试账户状态…", 16);
         addText(content, "测试会话保存在此设备。离线服务可独立运行。", 15);
@@ -180,7 +180,8 @@ public final class MainActivity extends Activity {
             clearAccountButton.setEnabled(session.state != AccountVault.State.SIGNED_OUT);
             switch (session.state) {
                 case ACTIVE:
-                    accountView.setText("已登录本地测试账户，有效至 " + DateFormat.getDateTimeInstance().format(new Date(session.expiresAt)));
+                    accountView.setText("测试会话有效至 " + DateFormat.getDateTimeInstance().format(new Date(session.expiresAt))
+                        + "。在酒馆刷新模型，选择 ais-session-fixture。");
                     handler.postDelayed(checkExpiry, Math.max(1, session.expiresAt - System.currentTimeMillis()));
                     break;
                 case EXPIRED:
@@ -231,6 +232,7 @@ public final class MainActivity extends Activity {
             "\n核心版本：" + report.optString("core_version") +
             "\nSpiderMonkey：" + report.optString("spidermonkey") +
             "\n运行模式：离线夹具" +
+            "\n核心测试会话：" + (report.optBoolean("fixture_session_active") ? "有效" : "未启用") +
             "\n服务状态：" + CompanionService.status +
             "\n生成路径：" + path +
             "\n成功 " + report.optLong("successful") + " · 失败 " + report.optLong("failed") +

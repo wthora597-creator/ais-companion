@@ -58,6 +58,12 @@ public final class OfflineProbe extends Instrumentation {
                 finish(Activity.RESULT_OK, result);
                 return;
             }
+            if ("fixture-session".equals(mode)) {
+                testFixtureSession();
+                result.putString("fixtureSession", "model discovery, persisted restore, stream revocation and offline recovery passed");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (mode.startsWith("performance")) {
                 testPerformance();
                 result.putString("performance", "complete");
@@ -288,6 +294,59 @@ public final class OfflineProbe extends Instrumentation {
             check(AccountVault.inspect(app, now).state == AccountVault.State.SIGNED_OUT, "account vault retained after clear");
         }
         result.putString("accountState", AccountVault.inspect(app, now).state.name());
+    }
+
+    private void testFixtureSession() throws Exception {
+        check(AccountVault.inspect(app, System.currentTimeMillis()).state == AccountVault.State.SIGNED_OUT,
+            "fixture-session test requires a signed-out test account");
+        startActivitySync(new Intent(app, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        command(CompanionService.START);
+        try {
+            check(waitForHealth(true).contains(expectedEngine), "wrong engine");
+            String key = PairingVault.getOrCreate(app);
+            String model = "ais-session-fixture";
+            check(!read("/v1/models", key, null).contains(model), "session model visible before sign-in");
+            check(changeAccount(CompanionService.AccountAction.SIGN_IN) == AccountVault.State.ACTIVE, "fixture sign-in failed");
+            check(read("/v1/models", key, null).contains(model), "session model missing after sign-in");
+            command(CompanionService.STOP);
+            waitForHealth(false);
+            command(CompanionService.START);
+            waitForHealth(true);
+            check(read("/v1/models", key, null).contains(model), "session model missing after restart");
+            byte[] body = new JSONObject().put("model", model).put("stream", true)
+                .put("messages", messages("[ais-test:hold]")).toString().getBytes(StandardCharsets.UTF_8);
+            try (Socket socket = connect("/v1/chat/completions", key, body);
+                 BufferedReader stream = reader(socket)) {
+                String line;
+                do { line = stream.readLine(); } while (line != null && !line.contains("本地"));
+                check(line != null, "no first chunk for test session");
+                check(changeAccount(CompanionService.AccountAction.CLEAR) == AccountVault.State.SIGNED_OUT, "fixture clear failed");
+                boolean ended = false;
+                while ((line = stream.readLine()) != null) {
+                    check(!line.contains("[DONE]"), "ended test session emitted [DONE]");
+                    ended |= line.contains("fixture_session_ended");
+                }
+                check(ended, "no explicit test session end error");
+            }
+            check(!read("/v1/models", key, null).contains(model), "session model visible after logout");
+            check(read("/v1/chat/completions", key, "离线恢复").contains("[DONE]"), "logout broke the offline model");
+        } finally {
+            changeAccount(CompanionService.AccountAction.CLEAR);
+            command(CompanionService.STOP);
+            waitForHealth(false);
+        }
+    }
+
+    private AccountVault.State changeAccount(CompanionService.AccountAction action) throws Exception {
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<AccountVault.State> state = new AtomicReference<>();
+        CompanionService.account(app, action, session -> {
+            state.set(session.state);
+            done.countDown();
+        });
+        check(done.await(5, TimeUnit.SECONDS), "fixture account operation timed out");
+        return state.get();
     }
 
     private JSONObject remoteDiagnostics(String key) throws Exception {

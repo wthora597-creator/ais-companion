@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/core"
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/localapi"
@@ -13,8 +15,9 @@ import (
 
 func main() {
 	var settings struct {
-		PairingKey string `json:"pairingKey"`
-		Listen     string `json:"listen"`
+		PairingKey           string `json:"pairingKey"`
+		Listen               string `json:"listen"`
+		FixtureSessionExpiry int64  `json:"fixtureSessionExpiry"`
 	}
 	owner := bufio.NewReader(os.Stdin)
 	line, err := owner.ReadSlice('\n')
@@ -25,7 +28,7 @@ func main() {
 	if settings.Listen == "" {
 		settings.Listen = core.Address
 	}
-	server, err := localapi.Start(settings.Listen, settings.PairingKey)
+	server, err := localapi.StartWithFixtureSession(settings.Listen, settings.PairingKey, settings.FixtureSessionExpiry)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "start_error", localapi.StartErrorCode(err))
 		os.Exit(1)
@@ -42,8 +45,15 @@ func main() {
 		defer close(ownerClosed)
 		commands := bufio.NewScanner(owner)
 		for commands.Scan() {
-			if commands.Text() == "diagnostics" {
+			command := commands.Text()
+			if command == "diagnostics" {
 				emitDiagnostic()
+			} else if value, ok := strings.CutPrefix(command, "fixture_session "); ok {
+				expiry, err := strconv.ParseInt(value, 10, 64)
+				if err != nil {
+					expiry = 0
+				}
+				server.SetFixtureSession(expiry)
 			}
 		}
 	}()
