@@ -1,0 +1,13 @@
+{
+  "deviceClass": "physical Android",
+  "abi": "arm64-v8a",
+  "androidSdk": 33,
+  "kernelPageSize": 4096,
+  "devApkSha256": "e7a1ea8b57c963a7e14dd6d3d975f993df4fdec3fdd5a7d468c56735b94e595e",
+  "packageFreshInstalled": true,
+  "uiStartWithNotificationPermission": true,
+  "nativeServiceHealthyWhileAnotherAppForeground": true,
+  "pssSampleKiB": 38107,
+  "rssSampleKiB": 136048,
+  "workloadProbeAttachedForThisSample": false
+}
