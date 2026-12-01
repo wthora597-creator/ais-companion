@@ -9,5 +9,11 @@
   "nativeServiceHealthyWhileAnotherAppForeground": true,
   "pssSampleKiB": 38107,
   "rssSampleKiB": 136048,
-  "workloadProbeAttachedForThisSample": false
+  "workloadProbeAttachedForThisSample": false,
+  "followupAgeSinceUserStart": "10m22s448ms",
+  "followupPssKiB": 37339,
+  "followupHealth": true,
+  "deviceScreenOffObserved": false,
+  "localHealthAfter12SecondsScreenOff": null,
+  "shortPowerButtonWakefulness": "Dozing"
 }
