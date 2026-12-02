@@ -1,6 +1,6 @@
 {
   "display_name": "AIS 本地伴侣",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "author": "AIS Companion",
   "loading_order": 100,
   "js": "index.js",
