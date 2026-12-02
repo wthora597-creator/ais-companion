@@ -12,7 +12,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("AIS 本地伴侣")]
-[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyVersion("0.5.1.0")]
 
 namespace AisCompanion {
     internal static class Program {
@@ -91,13 +91,13 @@ namespace AisCompanion {
     }
 
     internal sealed partial class CompanionForm : Form {
-        private const string Version = "0.5.0";
+        private const string Version = "0.5.1";
         private const string Endpoint = "http://127.0.0.1:41891/v1";
         private const string DiagnosticsPrefix = "diagnostics ";
         private static readonly string[] DiagnosticFields = {
             "service", "version", "core_version", "abi", "engine", "mode", "state", "spidermonkey",
             "request_path", "successful", "failed", "cancelled", "active", "last_error", "cleanup",
-            "fixture_session_active", "account_state", "online_models", "memory"
+            "fixture_session_active", "account_state", "account_device_bound", "online_models", "memory"
         };
         private static readonly string[] MemoryFields = {
             "go_heap_objects_bytes", "go_heap_free_bytes", "go_heap_unused_bytes", "go_heap_released_bytes",
@@ -507,8 +507,10 @@ namespace AisCompanion {
 
         private void ShowDiagnostics() {
             var values = Report();
+            string boundLabel = DiagnosticValue(values, "account_device_bound", "False").Equals("True", StringComparison.OrdinalIgnoreCase)
+                ? " · 设备绑定" : "";
             diagnosticSummary.Text = String.Format(CultureInfo.InvariantCulture,
-                "ABI {0} · 核心 {1}\n运行模式 {2} · 服务 {3} · 账户 {4}（在线模型 {5}）\nSpiderMonkey {6}\n请求链 {7}\n成功 {8} · 失败 {9} · 已取消 {10} · 进行中 {11}\n最近错误 {12} · 资源回收 {13}",
+                "ABI {0} · 核心 {1}\n运行模式 {2} · 服务 {3} · 账户 {4}（在线模型 {5}{14}）\nSpiderMonkey {6}\n请求链 {7}\n成功 {8} · 失败 {9} · 已取消 {10} · 进行中 {11}\n最近错误 {12} · 资源回收 {13}",
                 DiagnosticValue(values, "abi", "未知"), DiagnosticValue(values, "core_version", "待启动"),
                 DiagnosticValue(values, "mode", "未知"), DiagnosticValue(values, "state", "未知"),
                 DiagnosticValue(values, "account_state", managedAccountState ?? "empty"),
@@ -516,7 +518,8 @@ namespace AisCompanion {
                 DiagnosticValue(values, "spidermonkey", "待启动"), DiagnosticValue(values, "request_path", "待启动"),
                 DiagnosticValue(values, "successful", "—"), DiagnosticValue(values, "failed", "—"),
                 DiagnosticValue(values, "cancelled", "—"), DiagnosticValue(values, "active", "—"),
-                DiagnosticValue(values, "last_error", "无"), DiagnosticValue(values, "cleanup", "待启动"));
+                DiagnosticValue(values, "last_error", "无"), DiagnosticValue(values, "cleanup", "待启动"),
+                boundLabel);
         }
 
         private void SaveReport() {

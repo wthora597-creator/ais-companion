@@ -28,15 +28,29 @@ const onlineAccountID = "companion-online-account"
 var ConnectOnlineHook func(context.Context, []byte, RuntimeConfig) (AccountState, AccountRuntime)
 
 func CheckAccount(input []byte) AccountState {
-	state, _ := parseAccount(input)
+	state, _, _ := parseAccount(input)
 	return state
+}
+
+// CheckAccountDetail validates input and reports whether it carries a
+// device-bound Google session cookie (__Secure-1PSIDRTS).
+func CheckAccountDetail(input []byte) (AccountState, bool) {
+	state, _, deviceBound := parseAccount(input)
+	return state, deviceBound
+}
+
+// IsDeviceBoundAccount reports whether valid Google session input contains a
+// device-bound session cookie (__Secure-1PSIDRTS).
+func IsDeviceBoundAccount(input []byte) bool {
+	state, _, deviceBound := parseAccount(input)
+	return state == AccountStored && deviceBound
 }
 
 // PrepareAccount validates input synchronously. Mock sessions become active
 // immediately; valid Google sessions return AccountVerifying so the caller can
 // launch ConnectOnlineAccount asynchronously without blocking UI threads.
 func PrepareAccount(input []byte) (AccountState, AccountRuntime) {
-	state, storage := parseAccount(input)
+	state, storage, _ := parseAccount(input)
 	switch state {
 	case AccountMockReady:
 		return state, openMockRuntime(storage)
@@ -75,7 +89,7 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 	if hook := ConnectOnlineHook; hook != nil {
 		return hook(ctx, input, cfg)
 	}
-	state, parsed := parseAccount(input)
+	state, parsed, deviceBound := parseAccount(input)
 	if state != AccountStored {
 		return state, nil
 	}
@@ -176,6 +190,7 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 		storagePath:   storagePath,
 		accountDir:    accountDir,
 		models:        models,
+		deviceBound:   deviceBound,
 	}
 	return AccountOnlineReady, rt
 }
@@ -222,48 +237,48 @@ func classifyVerifyError(parentCtx context.Context, err error) AccountState {
 	return AccountNetworkError
 }
 
-func parseAccount(input []byte) (AccountState, aistudio.StorageState) {
+func parseAccount(input []byte) (AccountState, aistudio.StorageState, bool) {
 	var state aistudio.StorageState
 	if len(input) == 0 || len(input) > MaxAccountBytes {
-		return AccountInvalid, state
+		return AccountInvalid, state, false
 	}
 	text := bytes.TrimSpace(bytes.TrimPrefix(input, []byte("\xef\xbb\xbf")))
 	if len(text) == 0 {
-		return AccountInvalid, state
+		return AccountInvalid, state, false
 	}
+	deviceBound := false
 	if text[0] == '{' {
 		if json.Unmarshal(text, &state) != nil {
-			return AccountInvalid, aistudio.StorageState{}
+			return AccountInvalid, aistudio.StorageState{}, false
 		}
-		if _, exists, _ := state.AuthExtension(); exists || state.HasBoundCookie() {
-			return AccountUnsupported, aistudio.StorageState{}
+		if _, exists, _ := state.AuthExtension(); exists {
+			return AccountUnsupported, aistudio.StorageState{}, false
 		}
+		deviceBound = state.HasBoundCookie()
 		if mockStorage(state) {
 			if state.Cookies[0].Value == "expired" {
-				return AccountExpired, aistudio.StorageState{}
+				return AccountExpired, aistudio.StorageState{}, false
 			}
-			return AccountMockReady, state
+			return AccountMockReady, state, false
 		}
 		for _, cookie := range state.Cookies {
 			if !googleDomain(cookie.Domain) {
-				return AccountInvalid, aistudio.StorageState{}
+				return AccountInvalid, aistudio.StorageState{}, false
 			}
 		}
 	}
 	parsed, err := aistudio.ParseCookieText(string(text))
-	if parsed.HasBoundCookie() {
-		return AccountUnsupported, aistudio.StorageState{}
-	}
 	if err != nil || len(parsed.Cookies) == 0 {
-		return AccountInvalid, aistudio.StorageState{}
+		return AccountInvalid, aistudio.StorageState{}, false
 	}
+	deviceBound = deviceBound || parsed.HasBoundCookie()
 	for _, origin := range parsed.Origins {
 		u, err := url.Parse(origin.Origin)
 		if err != nil || u.Scheme != "https" || u.User != nil || !googleDomain(u.Hostname()) {
-			return AccountInvalid, aistudio.StorageState{}
+			return AccountInvalid, aistudio.StorageState{}, false
 		}
 	}
-	return AccountStored, parsed
+	return AccountStored, parsed, deviceBound
 }
 
 func googleDomain(domain string) bool {
@@ -383,10 +398,12 @@ type onlineAccountRuntime struct {
 	storagePath   string
 	accountDir    string
 	models        []ModelInfo
+	deviceBound   bool
 	closeOnce     sync.Once
 }
 
-func (r *onlineAccountRuntime) Online() bool { return true }
+func (r *onlineAccountRuntime) Online() bool      { return true }
+func (r *onlineAccountRuntime) DeviceBound() bool { return r.deviceBound }
 
 func (r *onlineAccountRuntime) Models() []ModelInfo {
 	r.mu.RLock()
@@ -464,7 +481,8 @@ type mockAccountRuntime struct {
 	client  *aistudio.Client
 }
 
-func (s *mockAccountRuntime) Online() bool { return false }
+func (s *mockAccountRuntime) Online() bool      { return false }
+func (s *mockAccountRuntime) DeviceBound() bool { return false }
 
 func (s *mockAccountRuntime) Models() []ModelInfo {
 	return []ModelInfo{{ID: s.account.Models[0].ID, OwnedBy: "local-mock"}}

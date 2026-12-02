@@ -225,13 +225,14 @@ func (s *Service) health(w http.ResponseWriter, r *http.Request) {
 		onlineModels = acct.ModelCount
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"service":       "ais-companion",
-		"version":       core.Version,
-		"mode":          mode,
-		"protocol":      1,
-		"engine":        s.engine.Name(),
-		"account_state": string(acct.State),
-		"online_models": onlineModels,
+		"service":              "ais-companion",
+		"version":              core.Version,
+		"mode":                 mode,
+		"protocol":             1,
+		"engine":               s.engine.Name(),
+		"account_state":        string(acct.State),
+		"account_device_bound": acct.DeviceBound,
+		"online_models":        onlineModels,
 	})
 }
 
@@ -595,9 +596,11 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	if err != nil || finish == "" {
 		status := http.StatusBadGateway
 		msg := "The upstream generation failed. Retry the request."
+		clientCode := "generation_failed"
 		code = "generation_failed"
 		switch {
 		case errors.Is(err, core.ErrQuota):
+			clientCode = "quota"
 			code = "quota"
 			status = http.StatusTooManyRequests
 			if isOnline {
@@ -606,24 +609,32 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 				msg = "The configured fixture returned a quota error."
 			}
 		case errors.Is(err, core.ErrContextOverflow):
+			clientCode = "context_length_exceeded"
 			code = "context_length_exceeded"
 			status = http.StatusBadRequest
 			msg = "输入上下文超过所选模型的长度限制，请缩短历史记录后重试。"
 		case errors.Is(err, core.ErrModelNotFound):
+			clientCode = "model_not_found"
 			code = "model_not_found"
 			status = http.StatusNotFound
 			msg = "当前账户目录中不存在所选模型，请在酒馆刷新模型列表。"
 		case errors.Is(err, core.ErrNetwork):
+			clientCode = "network_error"
 			code = "network_error"
 			status = http.StatusBadGateway
 			msg = "连接 Google AI Studio 网络异常，请检查网络或代理设置后重试。"
-		case started:
-			msg = "The stream ended early due to an upstream error. Retry the request."
+		default:
+			if detail := core.UpstreamDiagnosticCode(err); detail != "" {
+				code = "generation_failed:" + detail
+			}
+			if started {
+				msg = "The stream ended early due to an upstream error. Retry the request."
+			}
 		}
 		if started {
-			_ = sendEvent(w, errorBody(code, msg))
+			_ = sendEvent(w, errorBody(clientCode, msg))
 		} else {
-			writeError(w, status, code, msg)
+			writeError(w, status, clientCode, msg)
 		}
 		return
 	}

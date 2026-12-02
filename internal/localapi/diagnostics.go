@@ -39,6 +39,7 @@ type Diagnostic struct {
 	Cleanup              string            `json:"cleanup"`
 	FixtureSessionActive bool              `json:"fixture_session_active"`
 	AccountState         string            `json:"account_state"`
+	AccountDeviceBound   bool              `json:"account_device_bound"`
 	OnlineModels         int               `json:"online_models"`
 	Memory               map[string]uint64 `json:"memory,omitempty"`
 }
@@ -72,6 +73,7 @@ func (s *Service) Diagnostics() Diagnostic {
 	snapshot.FixtureSessionActive = s.fixtureSessionContext() != nil
 	acct := s.AccountInfo()
 	snapshot.AccountState = string(acct.State)
+	snapshot.AccountDeviceBound = acct.DeviceBound
 	if acct.Online {
 		snapshot.OnlineModels = acct.ModelCount
 		snapshot.Mode = "online"

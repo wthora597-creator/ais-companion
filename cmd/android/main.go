@@ -109,7 +109,12 @@ func aisManagedAccount(action C.int, raw unsafe.Pointer, length C.int) *C.char {
 	}
 	result := string(core.AccountEmpty)
 	if action == 0 {
-		result = string(core.CheckAccount(data))
+		state, deviceBound := core.CheckAccountDetail(data)
+		if state == core.AccountStored && deviceBound {
+			result = fmt.Sprintf("%s bound", state)
+		} else {
+			result = string(state)
+		}
 	} else {
 		owner.Lock()
 		service := owner.service
@@ -122,11 +127,15 @@ func aisManagedAccount(action C.int, raw unsafe.Pointer, length C.int) *C.char {
 				result = string(service.ClearAccount())
 			case 3:
 				info := service.AccountInfo()
-				if info.Online && info.ModelCount > 0 {
-					result = fmt.Sprintf("%s %d", info.State, info.ModelCount)
-				} else {
-					result = string(info.State)
+				boundFlag := 0
+				if info.DeviceBound {
+					boundFlag = 1
 				}
+				models := 0
+				if info.Online && info.ModelCount > 0 {
+					models = info.ModelCount
+				}
+				result = fmt.Sprintf("%s %d %d", info.State, models, boundFlag)
 			case 4:
 				result = string(service.RefreshAccount())
 			}

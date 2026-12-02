@@ -41,6 +41,7 @@ public final class CompanionService extends Service {
     private static CompanionService owner;
     private static String managedStatus = "empty";
     private static volatile int managedModels = 0;
+    private static volatile boolean managedDeviceBound = false;
     private volatile boolean destroyed;
 
     private static native int startNative(String key, long expiresAtMillis, String cacheDir, String proxy);
@@ -54,6 +55,7 @@ public final class CompanionService extends Service {
     static void unlisten(Runnable listener) { LISTENERS.remove(listener); }
 
     static int managedModelCount() { return managedModels; }
+    static boolean isManagedDeviceBound() { return managedDeviceBound; }
 
     static void update(String nextState, String message) {
         state = nextState;
@@ -104,16 +106,22 @@ public final class CompanionService extends Service {
     private static String parseStatusReply(String raw) {
         if (raw == null || raw.isEmpty()) {
             managedModels = 0;
+            managedDeviceBound = false;
             return "empty";
         }
-        int sep = raw.indexOf(' ');
-        if (sep < 0) {
-            if (!"online_ready".equals(raw)) managedModels = 0;
-            return raw;
+        String[] parts = raw.trim().split("\\s+");
+        String st = parts[0];
+        if (parts.length >= 2) {
+            try { managedModels = Integer.parseInt(parts[1]); }
+            catch (NumberFormatException ignored) { managedModels = 0; }
+        } else if (!"online_ready".equals(st)) {
+            managedModels = 0;
         }
-        String st = raw.substring(0, sep);
-        try { managedModels = Integer.parseInt(raw.substring(sep + 1).trim()); }
-        catch (NumberFormatException ignored) { managedModels = 0; }
+        if (parts.length >= 3) {
+            managedDeviceBound = "1".equals(parts[2]) || "bound".equals(parts[2]);
+        } else if ("empty".equals(st) || "mock_ready".equals(st)) {
+            managedDeviceBound = false;
+        }
         return st;
     }
 
@@ -122,13 +130,21 @@ public final class CompanionService extends Service {
         WORKER.execute(() -> {
             byte[] bytes = null;
             String result;
+            boolean deviceBound = false;
             try {
                 bytes = input.read(app);
                 loadCore();
-                result = managedAccountNative(ACCOUNT_CHECK, bytes);
+                String checkRaw = managedAccountNative(ACCOUNT_CHECK, bytes);
+                if (checkRaw != null && checkRaw.endsWith(" bound")) {
+                    deviceBound = true;
+                    result = checkRaw.substring(0, checkRaw.length() - " bound".length());
+                } else {
+                    result = checkRaw == null ? "invalid" : checkRaw;
+                }
                 if ("stored_offline".equals(result) || "mock_ready".equals(result)) {
                     ManagedAccountVault.save(app, bytes);
                     managedModels = 0;
+                    managedDeviceBound = deviceBound;
                     if (owner == null) {
                         managedStatus = result;
                     } else {
@@ -137,11 +153,15 @@ public final class CompanionService extends Service {
                         if (!ok) {
                             managedAccountNative(ACCOUNT_CLEAR, null);
                             managedStatus = "unavailable";
+                            managedDeviceBound = false;
                             result = "unavailable";
                         } else {
                             managedStatus = applied;
                             result = applied;
                         }
+                    }
+                    if (deviceBound && ("stored_offline".equals(result) || "verifying".equals(result))) {
+                        result = result + ":bound";
                     }
                 }
             } catch (Exception | LinkageError e) {
@@ -179,6 +199,7 @@ public final class CompanionService extends Service {
         WORKER.execute(() -> {
             if (owner != null) managedAccountNative(ACCOUNT_CLEAR, null);
             managedModels = 0;
+            managedDeviceBound = false;
             try {
                 ManagedAccountVault.clear(app);
                 deleteRecursive(runtimeCacheDir(app));
@@ -213,16 +234,20 @@ public final class CompanionService extends Service {
         if (!ManagedAccountVault.exists(app)) {
             managedStatus = "empty";
             managedModels = 0;
+            managedDeviceBound = false;
             return;
         }
         byte[] bytes = null;
         try {
             bytes = ManagedAccountVault.load(app);
             managedModels = 0;
+            String checkRaw = managedAccountNative(ACCOUNT_CHECK, bytes);
+            managedDeviceBound = checkRaw != null && checkRaw.endsWith(" bound");
             managedStatus = managedAccountNative(ACCOUNT_LOAD, bytes);
         } catch (Exception | LinkageError e) {
             managedStatus = "unavailable";
             managedModels = 0;
+            managedDeviceBound = false;
         } finally {
             if (bytes != null) Arrays.fill(bytes, (byte) 0);
         }
@@ -275,6 +300,7 @@ public final class CompanionService extends Service {
                     result.put("active", false);
                     result.put("cleanup", "not_started");
                     result.put("account_state", ManagedAccountVault.exists(app) ? "saved" : "empty");
+                    result.put("account_device_bound", managedDeviceBound);
                     result.put("online_models", 0);
                 }
                 result.put("android_sdk", Build.VERSION.SDK_INT);

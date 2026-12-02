@@ -42,6 +42,7 @@ type ModelInfo struct {
 // platform owns encrypted persistence. HTTP clients only see model IDs and fixed errors.
 type AccountRuntime interface {
 	Online() bool
+	DeviceBound() bool
 	Models() []ModelInfo
 	Generate(context.Context, string, []Message, GenerateOptions, func(StreamChunk) error) (string, error)
 	Refresh(context.Context) (AccountState, error)

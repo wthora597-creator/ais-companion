@@ -68,6 +68,7 @@ namespace AisCompanion {
         private Button clearManagedAccount;
         private string managedAccountState;
         private int managedModelCount;
+        private bool managedDeviceBound;
         private System.Windows.Forms.Timer managedAccountPoll;
 
         private void AddManagedAccountControls(Control layout, string directory) {
@@ -98,60 +99,72 @@ namespace AisCompanion {
             if (parts.Length == 0) return;
             string nextState = parts[0];
             int count = managedModelCount;
+            bool bound = managedDeviceBound;
             if (parts.Length > 1) {
                 int parsed;
                 if (Int32.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)) count = parsed;
             } else if (nextState != "online_ready") {
                 count = 0;
             }
+            if (parts.Length > 2) {
+                bound = parts[2] == "1" || parts[2] == "bound";
+            } else if (nextState == "empty" || nextState == "mock_ready") {
+                bound = false;
+            }
             if (nextState == "empty" && managedAccount.Exists && serviceState != "running") {
-                SetManagedAccountStatus("saved", 0);
+                SetManagedAccountStatus("saved", 0, bound);
                 return;
             }
-            if (nextState != managedAccountState || count != managedModelCount) {
-                SetManagedAccountStatus(nextState, count);
+            if (nextState != managedAccountState || count != managedModelCount || bound != managedDeviceBound) {
+                SetManagedAccountStatus(nextState, count, bound);
                 if (serviceState == "running" && (nextState == "online_ready" || nextState == "expired" || nextState == "restricted")) {
                     ReadDiagnostics(false);
                 }
             }
         }
 
-        private void SetManagedAccountStatus(string state, int modelCount = 0) {
+        private void SetManagedAccountStatus(string state, int modelCount = 0, bool? deviceBound = null) {
             managedAccountState = state;
             managedModelCount = modelCount;
+            if (deviceBound.HasValue) managedDeviceBound = deviceBound.Value;
+            else if (state == "empty" || state == "mock_ready") managedDeviceBound = false;
             clearManagedAccount.Enabled = managedAccount.Exists || state == "clear_failed";
             refreshManagedAccount.Enabled = serviceState == "running" && managedAccount.Exists &&
                 state != "verifying" && state != "mock_ready";
             managedAccountPoll.Enabled = serviceState == "running" &&
                 (state == "mock_ready" || state == "verifying" || state == "online_ready");
+            string boundSuffix = managedDeviceBound
+                ? "\n提示：当前为设备绑定会话（含 __Secure-1PSIDRTS），约 2 小时后可能失效，失效后重新导入即可。"
+                : "";
             switch (state) {
                 case "empty":
                     managedAccountStatus.Text = "尚未导入账户。请导入本人 Google AI Studio 的 Cookie 或会话文件。";
                     break;
                 case "saved":
-                    managedAccountStatus.Text = "账户材料已加密保存，启动服务后读取。";
+                    managedAccountStatus.Text = "账户材料已加密保存，启动服务后读取。" + boundSuffix;
                     break;
                 case "stored_offline":
-                    managedAccountStatus.Text = "会话格式已检查并加密保存。启动服务后将自动在线验证并获取真实模型。";
+                    managedAccountStatus.Text = "会话格式已检查并加密保存。启动服务后将自动在线验证并获取真实模型。" + boundSuffix;
                     break;
                 case "verifying":
-                    managedAccountStatus.Text = "正在在线验证 Google 账户并获取真实模型列表…";
+                    managedAccountStatus.Text = "正在在线验证 Google 账户并获取真实模型列表…" + boundSuffix;
                     break;
                 case "online_ready":
                     managedAccountStatus.Text = String.Format(CultureInfo.InvariantCulture,
-                        "账户已在线就绪（已获取 {0} 个真实模型）。请在酒馆刷新模型并选择真实模型聊天。", modelCount);
+                        "账户已在线就绪（已获取 {0} 个真实模型）。请在酒馆刷新模型并选择真实模型聊天。", modelCount) + boundSuffix;
                     break;
                 case "mock_ready":
                     managedAccountStatus.Text = "虚拟会话已就绪。刷新酒馆模型，选择 ais-account-mock。";
                     break;
                 case "expired":
-                    managedAccountStatus.Text = "账户登录状态已失效或已过期。请重新导入最新的 Cookie 或会话文件。";
+                    managedAccountStatus.Text = "账户登录状态已失效或已过期。请重新导入最新的 Cookie 或会话文件。"
+                        + (managedDeviceBound ? "\n（设备绑定会话通常约 2 小时后到期，属正常现象。）" : "");
                     break;
                 case "restricted":
                     managedAccountStatus.Text = "当前 Google 账户被 AI Studio 限制访问，请检查账户状态或更换账户。";
                     break;
                 case "network_error":
-                    managedAccountStatus.Text = "在线验证失败（网络或代理异常）。请检查网络或系统代理后点击「验证 / 刷新模型」。";
+                    managedAccountStatus.Text = "在线验证失败（网络或代理异常）。请检查网络或系统代理后点击「验证 / 刷新模型」。" + boundSuffix;
                     break;
                 case "clear_failed":
                     managedAccountStatus.Text = "生成会话已撤销。未能删除本机记录，请重试清除。";
@@ -212,9 +225,11 @@ namespace AisCompanion {
             try {
                 if (managedAccount.Exists && MessageBox.Show(this, "替换本机现有的账户记录？", "本机账户",
                     MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-                string result = CheckManagedAccount(bytes);
+                string checkRaw = CheckManagedAccount(bytes) ?? "invalid";
+                bool deviceBound = checkRaw.EndsWith(" bound", StringComparison.Ordinal);
+                string result = deviceBound ? checkRaw.Substring(0, checkRaw.Length - " bound".Length) : checkRaw;
                 if (result != "stored_offline" && result != "mock_ready") {
-                    ShowManagedError(result == "unsupported" ? "当前构建不支持此会话类型（如设备绑定会话或外部续签扩展）。"
+                    ShowManagedError(result == "unsupported" ? "当前构建不支持此会话类型（如外部浏览器自动续签扩展）。"
                         : result == "expired" ? "此虚拟会话已失效。"
                         : "无法识别会话格式，或者缺少所需的 Google 登录 Cookie（如 __Secure-1PSID / SAPISID）。");
                     return;
@@ -225,12 +240,15 @@ namespace AisCompanion {
                     bool ok = applied == result || (result == "stored_offline" && applied == "verifying");
                     if (!ok) {
                         StopWorker();
-                        SetManagedAccountStatus("unsynced", 0);
+                        SetManagedAccountStatus("unsynced", 0, false);
                         return;
                     }
-                    SetManagedAccountStatus(applied, 0);
+                    SetManagedAccountStatus(applied, 0, deviceBound);
                 } else {
-                    SetManagedAccountStatus("saved", 0);
+                    SetManagedAccountStatus("saved", 0, deviceBound);
+                }
+                if (deviceBound) {
+                    ShowManagedError("检测到此 Cookie 含设备绑定字段（__Secure-1PSIDRTS），已放行并继续验证。\n\n该会话绑定原浏览器设备，通常约 2 小时后可能失效，失效后重新导出导入即可；如需更长有效期，建议改用 Firefox 或无痕窗口重新登录 Google AI Studio 后导出。");
                 }
             } catch (Exception) {
                 ShowManagedError("无法检查或保存本机账户。");
@@ -303,9 +321,11 @@ namespace AisCompanion {
             byte[] bytes = null;
             try {
                 bytes = managedAccount.Load();
-                SetManagedAccountStatus(SendManagedCommand("account_load", bytes), 0);
+                string checkRaw = CheckManagedAccount(bytes) ?? "";
+                bool bound = checkRaw.EndsWith(" bound", StringComparison.Ordinal);
+                SetManagedAccountStatus(SendManagedCommand("account_load", bytes), 0, bound);
             } catch (Exception) {
-                SetManagedAccountStatus("unavailable", 0);
+                SetManagedAccountStatus("unavailable", 0, false);
             } finally {
                 if (bytes != null) Array.Clear(bytes, 0, bytes.Length);
             }

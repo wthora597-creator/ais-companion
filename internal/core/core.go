@@ -9,7 +9,7 @@ import (
 const Model = "ais-offline"
 const SessionFixtureModel = "ais-session-fixture"
 const Address = "127.0.0.1:41891"
-const Version = "0.5.0"
+const Version = "0.5.1"
 
 var (
 	ErrQuota           = errors.New("upstream quota exceeded")
@@ -18,6 +18,30 @@ var (
 	ErrModelNotFound   = errors.New("model not available in catalog")
 	ErrUpstream        = errors.New("upstream generation error")
 )
+
+// UpstreamError wraps ErrUpstream with a strictly sanitized diagnostic code
+// (such as "upstream_rpc_3" or "upstream_http_500"), never raw error text.
+type UpstreamError struct {
+	Code string
+}
+
+func (e *UpstreamError) Error() string {
+	if e == nil || e.Code == "" {
+		return ErrUpstream.Error()
+	}
+	return ErrUpstream.Error() + ": " + e.Code
+}
+
+func (e *UpstreamError) Unwrap() error { return ErrUpstream }
+
+// UpstreamDiagnosticCode returns the sanitized detail code if err wraps UpstreamError.
+func UpstreamDiagnosticCode(err error) string {
+	var ue *UpstreamError
+	if errors.As(err, &ue) {
+		return ue.Code
+	}
+	return ""
+}
 
 type Message struct {
 	Role    string `json:"role"`

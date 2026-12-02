@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
+import android.os.SystemClock;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.View;
@@ -50,6 +51,8 @@ public final class MainActivity extends Activity {
     private boolean managedBusy;
     private boolean resumed;
     private static int copyVersion;
+    private static long pairingCopiedAt;
+    private static boolean pendingClipboardClear;
     private String pendingReport;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable showStatus = this::updateServiceStatus;
@@ -78,7 +81,7 @@ public final class MainActivity extends Activity {
         });
         setContentView(scroll);
         addText(content, "AIS 本地伴侣", 28);
-        addText(content, "0.5.0 完整在线版 · " + PROBE, 16);
+        addText(content, "0.5.1 完整在线版 · " + PROBE, 16);
         addText(content, "本机账户", 20);
         managedView = addText(content, "正在读取账户状态…", 16);
         importAccountFile = addButton(content, "导入会话文件", this::pickAccountFile);
@@ -140,6 +143,12 @@ public final class MainActivity extends Activity {
         CompanionService.listen(showStatus);
         updateServiceStatus();
         account(CompanionService.AccountAction.READ);
+        flushPendingClipboardClear();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) flushPendingClipboardClear();
     }
 
     @Override protected void onPause() {
@@ -229,11 +238,19 @@ public final class MainActivity extends Activity {
         CompanionService.importManagedAccount(this, input, result -> {
             setManagedBusy(false);
             if (resumed) {
-                switch (result) {
+                boolean deviceBoundNotice = result != null && result.endsWith(":bound");
+                String state = deviceBoundNotice ? result.substring(0, result.length() - ":bound".length()) : result;
+                switch (state) {
                     case "invalid": toast("无法识别会话格式、缺少所需 Google Cookie，或文件超过 256 KiB。"); break;
-                    case "unsupported": toast("当前构建不支持此会话类型（如设备绑定会话）。"); break;
+                    case "unsupported": toast("当前构建不支持此会话类型（如外部浏览器自动续签扩展）。"); break;
                     case "expired": toast("此虚拟会话已失效。"); break;
                     case "unavailable": toast("无法读取、保存或恢复本机账户。"); break;
+                }
+                if (deviceBoundNotice && !isFinishing()) {
+                    new AlertDialog.Builder(this).setTitle("已导入设备绑定会话")
+                        .setMessage("检测到此 Cookie 含设备绑定字段（__Secure-1PSIDRTS），已放行并继续验证。\n\n该会话绑定原浏览器设备，通常约 2 小时后可能失效，失效后重新导出导入即可；如需更长有效期，建议改用 Firefox 或无痕窗口重新登录 Google AI Studio 后导出。")
+                        .setPositiveButton("知道了", null)
+                        .show();
                 }
                 refreshManagedAccount();
             }
@@ -284,23 +301,27 @@ public final class MainActivity extends Activity {
         boolean running = "running".equals(CompanionService.state);
         clearManaged.setEnabled(!"empty".equals(result));
         refreshManaged.setEnabled(running && !"empty".equals(result) && !"verifying".equals(result) && !"mock_ready".equals(result));
+        boolean deviceBound = CompanionService.isManagedDeviceBound();
+        String boundSuffix = deviceBound
+            ? "\n提示：当前为设备绑定会话（含 __Secure-1PSIDRTS），约 2 小时后可能失效，失效后重新导入即可。"
+            : "";
         switch (result) {
             case "empty":
                 managedView.setText("尚未导入账户。请导入本人 Google AI Studio 的 Cookie 或会话文件。");
                 break;
             case "saved":
-                managedView.setText("账户材料已加密保存，启动服务后自动在线验证并获取真实模型。");
+                managedView.setText("账户材料已加密保存，启动服务后自动在线验证并获取真实模型。" + boundSuffix);
                 break;
             case "stored_offline":
-                managedView.setText("会话格式已检查并加密保存。启动服务后将自动在线验证。");
+                managedView.setText("会话格式已检查并加密保存。启动服务后将自动在线验证。" + boundSuffix);
                 break;
             case "verifying":
-                managedView.setText("正在在线验证 Google 账户并获取真实模型列表…");
+                managedView.setText("正在在线验证 Google 账户并获取真实模型列表…" + boundSuffix);
                 handler.postDelayed(checkManaged, 1200);
                 break;
             case "online_ready":
                 managedView.setText("账户已在线就绪（已获取 " + CompanionService.managedModelCount()
-                    + " 个真实模型）。请在酒馆刷新模型并选择真实模型聊天。");
+                    + " 个真实模型）。请在酒馆刷新模型并选择真实模型聊天。" + boundSuffix);
                 handler.postDelayed(checkManaged, 2000);
                 break;
             case "mock_ready":
@@ -308,13 +329,14 @@ public final class MainActivity extends Activity {
                 handler.postDelayed(checkManaged, 1500);
                 break;
             case "expired":
-                managedView.setText("账户登录状态已失效或已过期。请重新导入最新的 Cookie 或会话文件。");
+                managedView.setText("账户登录状态已失效或已过期。请重新导入最新的 Cookie 或会话文件。"
+                    + (deviceBound ? "\n（设备绑定会话通常约 2 小时后到期，属正常现象。）" : ""));
                 break;
             case "restricted":
                 managedView.setText("当前 Google 账户被 AI Studio 限制访问，请检查账户状态或更换账户。");
                 break;
             case "network_error":
-                managedView.setText("在线验证失败（网络或代理异常）。请检查网络后点击「验证 / 刷新模型」。");
+                managedView.setText("在线验证失败（网络或代理异常）。请检查网络后点击「验证 / 刷新模型」。" + boundSuffix);
                 break;
             case "clear_failed":
                 managedView.setText("生成会话已撤销。未能删除本机记录，请重试清除。");
@@ -390,7 +412,8 @@ public final class MainActivity extends Activity {
             "\nSpiderMonkey：" + report.optString("spidermonkey") +
             "\n运行模式：" + mode +
             "\n本机账户：" + report.optString("account_state", "empty") +
-            "（在线模型 " + report.optInt("online_models", 0) + "）" +
+            "（在线模型 " + report.optInt("online_models", 0) +
+            (report.optBoolean("account_device_bound", false) ? " · 设备绑定" : "") + "）" +
             "\n核心测试会话：" + (report.optBoolean("fixture_session_active") ? "有效" : "未启用") +
             "\n服务状态：" + CompanionService.status +
             "\n生成路径：" + path +
@@ -417,12 +440,29 @@ public final class MainActivity extends Activity {
             flags.putInt("aisCopyVersion", ++copyVersion);
             clip.getDescription().setExtras(flags);
             int version = copyVersion;
-            handler.postDelayed(() -> { if (version == copyVersion) clearPairingClipboard(version); }, 60000);
+            pairingCopiedAt = SystemClock.elapsedRealtime();
+            pendingClipboardClear = false;
+            handler.postDelayed(() -> {
+                if (version != copyVersion) return;
+                if (resumed && hasWindowFocus()) {
+                    clearPairingClipboard(version);
+                } else {
+                    pendingClipboardClear = true;
+                }
+            }, 60000);
         }
         getSystemService(ClipboardManager.class).setPrimaryClip(clip);
     }
 
+    private void flushPendingClipboardClear() {
+        if (!pendingClipboardClear || !resumed || !hasWindowFocus()) return;
+        if (SystemClock.elapsedRealtime() - pairingCopiedAt < 60000) return;
+        pendingClipboardClear = false;
+        clearPairingClipboard(copyVersion);
+    }
+
     private void clearPairingClipboard() {
+        pendingClipboardClear = false;
         clearPairingClipboard(0);
     }
 

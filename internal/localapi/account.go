@@ -8,15 +8,17 @@ import (
 )
 
 type AccountSnapshot struct {
-	State      core.AccountState
-	ModelCount int
-	Online     bool
+	State       core.AccountState
+	ModelCount  int
+	Online      bool
+	DeviceBound bool
 }
 
 type managedAccount struct {
 	update       sync.Mutex
 	mu           sync.Mutex
 	state        core.AccountState
+	deviceBound  bool
 	bound        *accountBinding
 	verifyGen    uint64
 	verifyCancel context.CancelFunc
@@ -120,6 +122,7 @@ func (s *Service) startOnlineVerificationLocked(data []byte) core.AccountState {
 		return core.AccountEmpty
 	}
 	payload := append([]byte(nil), data...)
+	deviceBound := core.IsDeviceBoundAccount(payload)
 	ctx, cancel := context.WithCancel(s.lifetime)
 	done := make(chan struct{})
 	a.mu.Lock()
@@ -128,6 +131,7 @@ func (s *Service) startOnlineVerificationLocked(data []byte) core.AccountState {
 	a.verifyCancel = cancel
 	a.verifyDone = done
 	a.state = core.AccountVerifying
+	a.deviceBound = deviceBound
 	clear(a.retryInput)
 	a.retryInput = nil
 	a.mu.Unlock()
@@ -259,6 +263,7 @@ func (s *Service) stopAccountLocked() {
 	previous := a.bound
 	a.bound = nil
 	a.state = core.AccountEmpty
+	a.deviceBound = false
 	clear(a.retryInput)
 	a.retryInput = nil
 	if verifyCancel != nil {
@@ -315,10 +320,11 @@ func (s *Service) AccountInfo() AccountSnapshot {
 	if state == "" {
 		state = core.AccountEmpty
 	}
-	snap := AccountSnapshot{State: state}
+	snap := AccountSnapshot{State: state, DeviceBound: s.account.deviceBound}
 	if bound := s.account.bound; bound != nil && bound.ctx.Err() == nil {
 		snap.ModelCount = len(bound.snapshotModels())
 		snap.Online = bound.runtime.Online()
+		snap.DeviceBound = snap.DeviceBound || bound.runtime.DeviceBound()
 	}
 	return snap
 }

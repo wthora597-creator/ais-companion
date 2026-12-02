@@ -5,6 +5,7 @@ package aistudio
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -197,4 +198,26 @@ func CompanionIsNetworkError(err error) bool {
 		return true
 	}
 	return false
+}
+
+// CompanionUpstreamErrorCode returns a strictly sanitized, allowlisted diagnostic
+// token (numeric RPC/HTTP status only) for upstream failures, never raw messages.
+func CompanionUpstreamErrorCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) {
+		if rpcErr.Code > 0 {
+			return fmt.Sprintf("upstream_rpc_%d", rpcErr.Code)
+		}
+		if status := rpcErr.HTTPStatus(); status > 0 {
+			return fmt.Sprintf("upstream_http_%d", status)
+		}
+		return "upstream_rpc"
+	}
+	if errors.Is(err, ErrInvalidArgument) {
+		return "upstream_invalid_argument"
+	}
+	return ""
 }

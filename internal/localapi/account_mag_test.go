@@ -22,6 +22,7 @@ const fakeGoogleCookies = "SAPISID=ais-canary-01; __Secure-1PAPISID=ais-canary-0
 type stubOnlineRuntime struct {
 	mu           sync.Mutex
 	models       []core.ModelInfo
+	deviceBound  bool
 	lastMessages []core.Message
 	lastOpts     core.GenerateOptions
 	closed       atomic.Bool
@@ -30,7 +31,8 @@ type stubOnlineRuntime struct {
 	refreshCount atomic.Int32
 }
 
-func (r *stubOnlineRuntime) Online() bool { return true }
+func (r *stubOnlineRuntime) Online() bool      { return true }
+func (r *stubOnlineRuntime) DeviceBound() bool { return r.deviceBound }
 
 func (r *stubOnlineRuntime) Models() []core.ModelInfo {
 	r.mu.Lock()
@@ -59,6 +61,8 @@ func (r *stubOnlineRuntime) Generate(
 		return "", core.ErrAccountExpired
 	case "[online:restricted]":
 		return "", core.ErrAccountRestricted
+	case "[online:rpc3]":
+		return "", &core.UpstreamError{Code: "upstream_rpc_3"}
 	case "[online:hold]":
 		if err := emit(core.StreamChunk{Reasoning: "thinking..."}); err != nil {
 			return "", err
@@ -151,11 +155,14 @@ func TestMagManagedAccountLifecycle(t *testing.T) {
 		return strings.Contains(read("GET", "/models", key, "", 200), core.AccountModel)
 	}
 	mockRequest := strings.Replace(stream, core.Model, core.AccountModel, 1)
-	if got := core.CheckAccount([]byte(fakeGoogleCookies)); got != core.AccountStored {
-		t.Fatalf("expected valid Google cookie check to return stored_offline, got %s", got)
+	if got, bound := core.CheckAccountDetail([]byte(fakeGoogleCookies)); got != core.AccountStored || bound {
+		t.Fatalf("expected normal Google cookie check to return stored_offline non-bound, got %s bound=%v", got, bound)
 	}
-	if got := core.CheckAccount([]byte(fakeGoogleCookies + "; __Secure-1PSIDRTS=ais-canary-bound")); got != core.AccountUnsupported {
-		t.Fatalf("unexpected device-bound status: %s", got)
+	if got, bound := core.CheckAccountDetail([]byte(fakeGoogleCookies + "; __Secure-1PSIDRTS=ais-canary-bound")); got != core.AccountStored || !bound {
+		t.Fatalf("expected device-bound Google cookie to be accepted with warning flag, got %s bound=%v", got, bound)
+	}
+	if got := core.CheckAccount([]byte(`{"cookies":[{"name":"SAPISID","value":"ais-canary-01","domain":".google.com","path":"/","expires":-1}],"origins":[],"aistudio2api":{"chrome_oauth":"present"}}`)); got != core.AccountUnsupported {
+		t.Fatalf("expected auth extension payload to remain unsupported, got %s", got)
 	}
 	read("GET", "/diagnostics", key, "", 200)
 	read("POST", "/account_load", key, mockSession, 404)
@@ -354,4 +361,66 @@ func TestOnlineAccountVerificationStreamingAndErrors(t *testing.T) {
 		t.Fatal("expired online runtime was not closed")
 	}
 	read("POST", "/chat/completions", stream, 200)
+}
+
+func TestOnlineDeviceBoundAndUpstreamDiagnostics(t *testing.T) {
+	key := pairingKey(t)
+	s, err := start("127.0.0.1:0", key, func() (core.Generator, error) { return core.New() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+
+	stub := &stubOnlineRuntime{
+		models:      []core.ModelInfo{{ID: "gemini-3.8-flash", OwnedBy: "google"}},
+		deviceBound: true,
+	}
+	prevHook := core.ConnectOnlineHook
+	core.ConnectOnlineHook = func(_ context.Context, input []byte, _ core.RuntimeConfig) (core.AccountState, core.AccountRuntime) {
+		if !core.IsDeviceBoundAccount(input) {
+			t.Errorf("expected device-bound input inside ConnectOnlineHook")
+		}
+		return core.AccountOnlineReady, stub
+	}
+	defer func() { core.ConnectOnlineHook = prevHook }()
+
+	boundCookie := fakeGoogleCookies + "; __Secure-1PSIDRTS=ais-canary-bound"
+	if got := s.SetAccount([]byte(boundCookie)); got != core.AccountVerifying {
+		t.Fatalf("expected verifying for device-bound cookie, got %s", got)
+	}
+	waitAccountState(t, s, core.AccountOnlineReady)
+
+	info := s.AccountInfo()
+	if !info.DeviceBound || !info.Online || info.ModelCount != 1 {
+		t.Fatalf("unexpected AccountInfo for device-bound session: %#v", info)
+	}
+
+	// /health exposes account_device_bound=true without leaking cookie content.
+	hRes := send(t, "GET", strings.TrimSuffix(s.BaseURL(), "/v1")+"/health", "", "", "", "")
+	hBytes, _ := io.ReadAll(hRes.Body)
+	hRes.Body.Close()
+	if hRes.StatusCode != 200 || !strings.Contains(string(hBytes), `"account_device_bound":true`) {
+		t.Fatalf("unexpected /health payload: %d %s", hRes.StatusCode, string(hBytes))
+	}
+
+	// UpstreamError returns stable generation_failed to client and sanitized detail to diagnostics.
+	cRes := send(t, "POST", s.BaseURL()+"/chat/completions", key, "", "",
+		`{"model":"gemini-3.8-flash","stream":true,"messages":[{"role":"user","content":"[online:rpc3]"}]}`)
+	cBytes, _ := io.ReadAll(cRes.Body)
+	cRes.Body.Close()
+	if cRes.StatusCode != 502 || !strings.Contains(string(cBytes), `"code":"generation_failed"`) {
+		t.Fatalf("unexpected upstream error response: %d %s", cRes.StatusCode, string(cBytes))
+	}
+	diag := s.Diagnostics()
+	if !diag.AccountDeviceBound || diag.LastError != "generation_failed:upstream_rpc_3" {
+		t.Fatalf("unexpected diagnostics: device_bound=%v last_error=%q", diag.AccountDeviceBound, diag.LastError)
+	}
+
+	// Clear resets device-bound flag.
+	if got := s.ClearAccount(); got != core.AccountEmpty {
+		t.Fatalf("expected empty after clear, got %s", got)
+	}
+	if s.AccountInfo().DeviceBound {
+		t.Fatal("device-bound flag should clear after ClearAccount")
+	}
 }

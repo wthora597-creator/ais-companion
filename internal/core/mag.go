@@ -164,6 +164,9 @@ func mapUpstreamError(err error) error {
 	if aistudio.CompanionIsNetworkError(err) {
 		return ErrNetwork
 	}
+	if detail := aistudio.CompanionUpstreamErrorCode(err); detail != "" {
+		return &UpstreamError{Code: detail}
+	}
 	return ErrUpstream
 }
 

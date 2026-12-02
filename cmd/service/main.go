@@ -29,7 +29,12 @@ func main() {
 		if err != nil {
 			fmt.Println(core.AccountInvalid)
 		} else {
-			fmt.Println(core.CheckAccount(payload))
+			state, deviceBound := core.CheckAccountDetail(payload)
+			if state == core.AccountStored && deviceBound {
+				fmt.Printf("%s bound\n", state)
+			} else {
+				fmt.Println(state)
+			}
 		}
 		return
 	}
@@ -55,6 +60,12 @@ func main() {
 		defer stdoutMu.Unlock()
 		fmt.Printf(format+"\n", args...)
 	}
+	boolFlag := func(v bool) int {
+		if v {
+			return 1
+		}
+		return 0
+	}
 	server, err := localapi.StartWithOptions(settings.Listen, settings.PairingKey, localapi.Options{
 		FixtureSessionExpiry: settings.FixtureSessionExpiry,
 		Runtime: core.RuntimeConfig{
@@ -62,7 +73,7 @@ func main() {
 			Proxy:    settings.Proxy,
 		},
 		OnAccountChange: func(snap localapi.AccountSnapshot) {
-			emitLine("account_status %s %d", snap.State, snap.ModelCount)
+			emitLine("account_status %s %d %d", snap.State, snap.ModelCount, boolFlag(snap.DeviceBound))
 		},
 	})
 	if err != nil {
@@ -101,7 +112,7 @@ func main() {
 				emitLine("account_result %s", server.ClearAccount())
 			case bytes.Equal(line, []byte("account_status")):
 				snap := server.AccountInfo()
-				emitLine("account_status %s %d", snap.State, snap.ModelCount)
+				emitLine("account_status %s %d %d", snap.State, snap.ModelCount, boolFlag(snap.DeviceBound))
 			case bytes.Equal(line, []byte("diagnostics")):
 				emitDiagnostic()
 			default:
