@@ -2,7 +2,7 @@
 
 [0.1.0 原型工件](https://github.com/wthora597-creator/ais-companion/releases/tag/v0.1.0-prototype) · [研究归档](research/研究结果索引.md) · [第三方许可及对应源码](THIRD_PARTY_NOTICES.md)
 
-0.5.0 接通 Mag1cFall/AIStudio2API v0.3.16 的完整 SpiderMonkey WAA 在线链路，支持本机导入本人 Google AI Studio Cookie/会话文件、在线验证账户、拉取真实模型目录并在 SillyTavern / TauriTavern 中进行流式多轮对话。详见 [0.5.0 完整在线版说明与验收步骤](docs/0.5.0.md)。
+0.5.0 接通 Mag1cFall/AIStudio2API v0.3.16 的完整 SpiderMonkey WAA 在线链路，支持本机导入本人 Google AI Studio Cookie/会话文件、在线验证账户、拉取真实模型目录并在 SillyTavern / TauriTavern 中进行流式多轮对话。[下载 0.5.0 公开测试版](https://github.com/wthora597-creator/ais-companion/releases/tag/v0.5.0) · [完整验收步骤](docs/0.5.0.md)
 
 0.4.0 增加本机账户导入、加密保存及 Mag 账户运行时的模拟传输验证。Windows x64 与 Android ARM64 开发包、校验、适用范围和真机步骤见 [0.4.0 本地账户集成验证](docs/0.4.0.md)。
 
@@ -23,8 +23,9 @@
 
 ## 运行
 
-- Windows x64。解压 `ais-companion-windows-x64-0.2.0.zip`，运行 `AIS Companion.exe`，或执行 `Install.ps1` 安装到当前用户并创建开始菜单入口。`Uninstall.ps1` 可关闭已安装的伴侣并清理程序与本地账户数据，默认一并删除配对密钥。ZIP 是未签名的开发安装包。
-- Android ARM64。安装 `ais-companion-android-arm64-mag-v3-debug.apk`，打开应用并点击「启动服务」。通知包含停止入口。Android x86_64 模拟器可使用 `ais-companion-android-x86_64-mag-v3-debug.apk`。两个 APK 均为本地开发签名。
+- Windows x64。解压 `ais-companion-windows-x64-0.5.0.zip`，运行 `AIS Companion.exe`，或执行 `Install.ps1` 安装到当前用户并创建开始菜单入口。`Uninstall.ps1` 可关闭已安装的伴侣并清理程序与本地账户数据，默认一并删除配对密钥。ZIP 是未签名的开发安装包。
+- Android ARM64。安装 `ais-companion-android-arm64-mag-v6-debug.apk`，打开应用并点击「启动服务」。通知包含停止入口。APK 使用调试签名。
+- SillyTavern。进入「扩展」→「安装扩展」，填写仓库地址 `https://github.com/wthora597-creator/ais-companion` 和分支 `st-extension-v0.5.0`。下载页也提供插件 ZIP。
 - 两端使用相同的本地端点 `http://127.0.0.1:41891/v1`，模型 `ais-offline`。在伴侣应用复制配对密钥到同设备宿主的 Custom API Key 字段。详见 [宿主配置](docs/hosts.md)。
 - 「离线测试账户」使用应用生成的虚拟会话，24 小时后到期，可退出和清除。离线生成可独立于测试账户运行。使用应用内「诊断」查看核心、请求与回收状态。Windows 一键保存到「文档 / AIS Companion」，Android 通过系统文件选择器保存。
 - 普通提示词收到「本地响应🙂」。输入 `[ais-test:hold]` 可测试首片后取消，`[ais-test:quota]` 返回 429，`[ais-test:truncate]` 在首片后结束并发送一个错误终态。
