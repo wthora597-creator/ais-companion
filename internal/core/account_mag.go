@@ -79,7 +79,7 @@ func openMockRuntime(storage aistudio.StorageState) AccountRuntime {
 	wire := transport{accountID: mockAccountID, mockAuth: true}
 	client := aistudio.NewClient(aistudio.ClientOptions{Transport: wire, Protected: wire})
 	client.CompanionSetOfflineModel(account.ID, AccountModel)
-	return &mockAccountRuntime{account: account, pool: pool, client: client}
+	return &mockAccountRuntime{account: account, pool: pool, client: client, thoughtSigs: NewThoughtSignatureStore()}
 }
 
 // ConnectOnlineAccount verifies real Google credentials against AI Studio using
@@ -191,6 +191,7 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 		accountDir:    accountDir,
 		models:        models,
 		deviceBound:   deviceBound,
+		thoughtSigs:   NewThoughtSignatureStore(),
 	}
 	return AccountOnlineReady, rt
 }
@@ -219,7 +220,11 @@ func applyLiveCatalog(
 	account.Models = chatModels
 	list := make([]ModelInfo, 0, len(chatModels))
 	for _, m := range chatModels {
-		list = append(list, ModelInfo{ID: m.ID, OwnedBy: "google"})
+		list = append(list, ModelInfo{
+			ID:            m.ID,
+			OwnedBy:       "google",
+			SupportsTools: aistudio.CompanionModelSupportsTools(m),
+		})
 	}
 	return list, nil
 }
@@ -399,6 +404,7 @@ type onlineAccountRuntime struct {
 	accountDir    string
 	models        []ModelInfo
 	deviceBound   bool
+	thoughtSigs   *ThoughtSignatureStore
 	closeOnce     sync.Once
 }
 
@@ -411,30 +417,50 @@ func (r *onlineAccountRuntime) Models() []ModelInfo {
 	return append([]ModelInfo(nil), r.models...)
 }
 
+func (r *onlineAccountRuntime) modelSupportsTools(modelID string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, m := range r.models {
+		if m.ID == modelID {
+			return m.SupportsTools
+		}
+	}
+	return true
+}
+
 func (r *onlineAccountRuntime) Generate(
 	ctx context.Context,
 	model string,
 	messages []Message,
 	opts GenerateOptions,
 	emit func(StreamChunk) error,
-) (string, error) {
+) (GenerateResult, error) {
+	if len(opts.Tools) > 0 && opts.ToolChoice.Mode != "none" && !r.modelSupportsTools(model) {
+		return GenerateResult{}, &UpstreamError{
+			Cause:   ErrUnsupportedFeature,
+			Code:    "model_tools_unsupported",
+			Message: "所选模型在 Google AI Studio 中不支持函数工具调用（function_declarations），请切换支持工具调用的模型。",
+		}
+	}
 	lease, err := r.pool.AcquireAccount(ctx, r.account.ID)
 	if err != nil {
-		return "", mapUpstreamError(err)
+		return GenerateResult{}, mapUpstreamError(err)
 	}
 	defer func() { _ = lease.Release() }()
 	leaseCtx := aistudio.ContextWithAccountLease(ctx, lease)
-	finish, err := generateMag(leaseCtx, r.client, lease.Account().ID, model, messages, opts, true, emit)
+	res, err := generateMag(leaseCtx, r.client, lease.Account().ID, model, messages, opts, true, r.thoughtSigs, emit)
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
 		!errors.Is(err, ErrAccountExpired) && !errors.Is(err, ErrAccountRestricted) &&
-		!errors.Is(err, ErrQuota) && !errors.Is(err, ErrContextOverflow) {
+		!errors.Is(err, ErrQuota) && !errors.Is(err, ErrContextOverflow) &&
+		!errors.Is(err, ErrInvalidInput) && !errors.Is(err, ErrUnsupportedFeature) &&
+		!errors.Is(err, ErrContentBlocked) {
 		if worker, werr := r.provider.current(); werr == nil && worker.State().Phase == aistudio.WorkerFailed {
 			reloadCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			_ = worker.Reload(reloadCtx)
 			cancel()
 		}
 	}
-	return finish, err
+	return res, err
 }
 
 func (r *onlineAccountRuntime) Refresh(ctx context.Context) (AccountState, error) {
@@ -465,6 +491,9 @@ func (r *onlineAccountRuntime) Close() {
 		if r.httpTransport != nil {
 			r.httpTransport.CloseIdleConnections()
 		}
+		if r.thoughtSigs != nil {
+			r.thoughtSigs.Clear()
+		}
 		aistudio.CompanionUnregisterMemoryStorage(r.storagePath)
 		if r.account != nil {
 			r.account.StorageState = aistudio.StorageState{}
@@ -476,16 +505,17 @@ func (r *onlineAccountRuntime) Close() {
 }
 
 type mockAccountRuntime struct {
-	account *aistudio.Account
-	pool    *aistudio.AccountPool
-	client  *aistudio.Client
+	account     *aistudio.Account
+	pool        *aistudio.AccountPool
+	client      *aistudio.Client
+	thoughtSigs *ThoughtSignatureStore
 }
 
 func (s *mockAccountRuntime) Online() bool      { return false }
 func (s *mockAccountRuntime) DeviceBound() bool { return false }
 
 func (s *mockAccountRuntime) Models() []ModelInfo {
-	return []ModelInfo{{ID: s.account.Models[0].ID, OwnedBy: "local-mock"}}
+	return []ModelInfo{{ID: s.account.Models[0].ID, OwnedBy: "local-mock", SupportsTools: true}}
 }
 
 func (s *mockAccountRuntime) Generate(
@@ -494,13 +524,13 @@ func (s *mockAccountRuntime) Generate(
 	messages []Message,
 	opts GenerateOptions,
 	emit func(StreamChunk) error,
-) (string, error) {
+) (GenerateResult, error) {
 	lease, err := s.pool.AcquireAccount(ctx, s.account.ID)
 	if err != nil {
-		return "", err
+		return GenerateResult{}, err
 	}
 	defer func() { _ = lease.Release() }()
-	return generateMag(ctx, s.client, lease.Account().ID, model, messages, opts, false, emit)
+	return generateMag(ctx, s.client, lease.Account().ID, model, messages, opts, false, s.thoughtSigs, emit)
 }
 
 func (s *mockAccountRuntime) Refresh(_ context.Context) (AccountState, error) {
@@ -508,6 +538,9 @@ func (s *mockAccountRuntime) Refresh(_ context.Context) (AccountState, error) {
 }
 
 func (s *mockAccountRuntime) Close() {
+	if s.thoughtSigs != nil {
+		s.thoughtSigs.Clear()
+	}
 	if s.account != nil {
 		s.account.StorageState = aistudio.StorageState{}
 	}

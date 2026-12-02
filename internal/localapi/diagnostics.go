@@ -36,6 +36,8 @@ type Diagnostic struct {
 	Cancelled            uint64            `json:"cancelled"`
 	Active               bool              `json:"active"`
 	LastError            string            `json:"last_error"`
+	LastUsageSource      string            `json:"last_usage_source,omitempty"`
+	LastSchemaMode       string            `json:"last_schema_mode,omitempty"`
 	Cleanup              string            `json:"cleanup"`
 	FixtureSessionActive bool              `json:"fixture_session_active"`
 	AccountState         string            `json:"account_state"`

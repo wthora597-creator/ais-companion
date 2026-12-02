@@ -4,6 +4,9 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +14,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/fixture"
 	"github.com/Mag1cFall/AIStudio2API/internal/aistudio"
@@ -37,8 +39,13 @@ func (t transport) DoProtected(ctx context.Context, input aistudio.GenerateReque
 	if input.AccountID != t.accountID || wire.Method != "GenerateContent" || !wire.Streaming {
 		return nil, errors.New("unexpected fixture generation")
 	}
-	last := input.Contents[len(input.Contents)-1]
-	prompt := last.Parts[len(last.Parts)-1].Text
+	prompt := ""
+	if len(input.Contents) > 0 {
+		last := input.Contents[len(input.Contents)-1]
+		if len(last.Parts) > 0 {
+			prompt = last.Parts[len(last.Parts)-1].Text
+		}
+	}
 	if t.mockAuth && strings.TrimSpace(prompt) == "[ais-test:auth-expired]" {
 		return &aistudio.RPCResponse{
 			StatusCode: http.StatusUnauthorized,
@@ -81,67 +88,22 @@ func (e *magFixture) Name() string { return EngineName }
 func (e *magFixture) Close()       { e.closeVM() }
 
 func (e *magFixture) Generate(ctx context.Context, messages []Message, emit func(string) error) (string, error) {
-	return generateMag(ctx, e.client, account, Model, messages, GenerateOptions{}, false, func(chunk StreamChunk) error {
+	res, err := generateMag(ctx, e.client, account, Model, messages, GenerateOptions{}, false, nil, func(chunk StreamChunk) error {
 		if chunk.Text == "" {
 			return nil
 		}
 		return emit(chunk.Text)
 	})
-}
-
-func buildGenerateRequest(accountID, model string, messages []Message, opts GenerateOptions, online bool) aistudio.GenerateRequest {
-	input := aistudio.GenerateRequest{
-		ID:        fmt.Sprintf("ais-%x", time.Now().UnixNano()),
-		Model:     model,
-		AccountID: accountID,
-		Contents:  make([]aistudio.Content, 0, len(messages)),
-		Config: aistudio.GenerationConfig{
-			Temperature:     opts.Temperature,
-			TopP:            opts.TopP,
-			TopK:            opts.TopK,
-			MaxOutputTokens: opts.MaxTokens,
-			StopSequences:   opts.Stop,
-			ReasoningEffort: opts.ReasoningEffort,
-		},
-	}
-	for _, message := range messages {
-		text := message.Content
-		if message.Name != "" && text != "" {
-			text = message.Name + ": " + text
-		}
-		if message.Role == "system" || message.Role == "developer" {
-			if len(input.Contents) == 0 || !online {
-				if text != "" {
-					input.System = append(input.System, text)
-				}
-			} else if text != "" {
-				// Mid-conversation system/developer notes (e.g. SillyTavern Author's Note)
-				// are attached as user context so upstream preserves their position.
-				input.Contents = append(input.Contents, aistudio.Content{
-					Role:  aistudio.RoleUser,
-					Parts: []aistudio.Part{{Text: text}},
-				})
-			}
-			continue
-		}
-		role := aistudio.RoleUser
-		if message.Role == "assistant" {
-			role = aistudio.RoleAssistant
-		}
-		input.Contents = append(input.Contents, aistudio.Content{
-			Role:  role,
-			Parts: []aistudio.Part{{Text: text}},
-		})
-	}
-	if online {
-		input = aistudio.CompanionPrepareOnlineRequest(input)
-	}
-	return input
+	return res.FinishReason, err
 }
 
 func mapUpstreamError(err error) error {
 	if err == nil {
 		return nil
+	}
+	var ue *UpstreamError
+	if errors.As(err, &ue) {
+		return err
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
@@ -161,6 +123,34 @@ func mapUpstreamError(err error) error {
 	if errors.Is(err, aistudio.ErrModelNotFound) {
 		return ErrModelNotFound
 	}
+	if aistudio.CompanionIsInvalidArgument(err) {
+		return &UpstreamError{
+			Cause:   ErrInvalidInput,
+			Code:    "upstream_invalid_argument",
+			Message: "The request parameters, tools, or schema are invalid for the selected model.",
+		}
+	}
+	if reason, _, ok := aistudio.CompanionContentBlockReason(err); ok {
+		return &UpstreamError{
+			Cause:   ErrContentBlocked,
+			Code:    "upstream_blocked_" + reason,
+			Message: "The request or output was blocked by the provider content policy.",
+		}
+	}
+	if aistudio.CompanionIsStreamInterrupted(err) {
+		return &UpstreamError{
+			Cause:   ErrStreamInterrupted,
+			Code:    "upstream_stream_interrupted",
+			Message: "The upstream stream ended before completion.",
+		}
+	}
+	if reason, ok := aistudio.CompanionAbnormalFinishReason(err); ok {
+		return &UpstreamError{
+			Cause:   ErrAbnormalFinish,
+			Code:    "upstream_abnormal_" + reason,
+			Message: "The upstream model ended abnormally without producing a valid completion.",
+		}
+	}
 	if aistudio.CompanionIsNetworkError(err) {
 		return ErrNetwork
 	}
@@ -170,19 +160,77 @@ func mapUpstreamError(err error) error {
 	return ErrUpstream
 }
 
-func normalizeFinishReason(reason string) string {
-	switch strings.ToLower(strings.TrimSpace(reason)) {
+func normalizeFinishReason(reason string, toolCallCount int, legacyFunctions bool) (string, string) {
+	lower := strings.ToLower(strings.TrimSpace(reason))
+	switch lower {
 	case "":
-		return ""
+		return "", ""
 	case "max_tokens", "continuation", "length":
-		return "length"
-	case "safety", "recitation", "blocklist", "prohibited_content", "spii", "content_filter":
-		return "content_filter"
-	default:
-		if strings.HasPrefix(strings.ToLower(reason), "provider_") {
-			return "content_filter"
+		return "length", ""
+	case "safety", "recitation", "blocklist", "prohibited_content", "spii",
+		"content_filter", "image_safety", "image_prohibited_content", "image_recitation":
+		return "content_filter", ""
+	case "stop", "stop_sequence":
+		if toolCallCount > 0 {
+			if legacyFunctions {
+				return "function_call", ""
+			}
+			return "tool_calls", ""
 		}
-		return "stop"
+		return "stop", ""
+	default:
+		if strings.HasPrefix(lower, "provider_") {
+			return "content_filter", lower
+		}
+		if toolCallCount > 0 {
+			if legacyFunctions {
+				return "function_call", ""
+			}
+			return "tool_calls", ""
+		}
+		return "stop", ""
+	}
+}
+
+func newCallIDPrefix() string {
+	var raw [6]byte
+	_, _ = rand.Read(raw[:])
+	return "call_" + hex.EncodeToString(raw[:])
+}
+
+func marshalToolArgs(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return "{}"
+	}
+	return trimmed
+}
+
+func convertUsage(u *aistudio.Usage, authoritative bool) *Usage {
+	if u == nil {
+		return nil
+	}
+	prompt := u.InputTokens + u.ToolTokens
+	completion := u.OutputTokens + u.ReasoningTokens
+	total := u.TotalTokens
+	if total == 0 && (prompt > 0 || completion > 0) {
+		total = prompt + completion
+	}
+	// Do not fabricate usage when upstream reported all-zero synthetic placeholders.
+	if prompt == 0 && completion == 0 && total == 0 {
+		return &Usage{Source: UsageSourceUnavailable}
+	}
+	src := UsageSourceEstimated
+	if authoritative {
+		src = UsageSourceUpstream
+	}
+	return &Usage{
+		PromptTokens:     prompt,
+		CompletionTokens: completion,
+		TotalTokens:      total,
+		ReasoningTokens:  u.ReasoningTokens,
+		CachedTokens:     u.CachedTokens,
+		Source:           src,
 	}
 }
 
@@ -193,53 +241,131 @@ func generateMag(
 	messages []Message,
 	opts GenerateOptions,
 	online bool,
+	sigs *ThoughtSignatureStore,
 	emit func(StreamChunk) error,
-) (string, error) {
+) (GenerateResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	input := buildGenerateRequest(accountID, model, messages, opts, online)
+
+	input, schemaMode, err := buildGenerateRequest(accountID, model, messages, opts, online, sigs)
+	if err != nil {
+		return GenerateResult{}, err
+	}
+
 	events, err := client.Generate(ctx, input)
 	if err != nil {
-		return "", mapUpstreamError(err)
+		return GenerateResult{}, mapUpstreamError(err)
 	}
-	var finish string
-	var streamErr error
+
+	callPrefix := newCallIDPrefix()
+	var (
+		rawFinish        string
+		streamErr        error
+		emittedAny       bool
+		toolCalls        []ToolCall
+		sawUpstreamUsage bool
+		latestUsage      *aistudio.Usage
+	)
+
 	for event := range events {
 		if streamErr != nil {
 			continue
 		} // Drain the upstream producer before releasing the engine.
+		if event.FrameUsage != nil {
+			sawUpstreamUsage = true
+			u := *event.FrameUsage
+			latestUsage = &u
+		}
 		switch event.Kind {
 		case aistudio.EventError:
 			if event.Err != nil {
+				// If upstream content-filtered AFTER output was already emitted,
+				// preserve partial output and terminate cleanly with finish_reason="content_filter"
+				// rather than faking "stop" or erasing emitted content.
+				if _, inputBlocked, blocked := aistudio.CompanionContentBlockReason(event.Err); blocked && !inputBlocked && emittedAny {
+					rawFinish = "content_filter"
+					continue
+				}
 				streamErr = mapUpstreamError(event.Err)
 			} else {
 				streamErr = ErrUpstream
 			}
 		case aistudio.EventText:
 			if event.Text != "" {
+				emittedAny = true
 				streamErr = emit(StreamChunk{Text: event.Text})
 			}
 		case aistudio.EventReasoning:
 			if event.Text != "" {
+				emittedAny = true
 				streamErr = emit(StreamChunk{Reasoning: event.Text})
 			}
+		case aistudio.EventToolCall:
+			if event.FunctionCall != nil {
+				call := *event.FunctionCall
+				id := strings.TrimSpace(call.ID)
+				if id == "" {
+					id = fmt.Sprintf("%s_%d", callPrefix, len(toolCalls))
+				}
+				sig := call.ThoughtSignature
+				if sig == "" {
+					sig = event.ThoughtSignature
+				}
+				tc := ToolCall{
+					ID:               id,
+					Type:             "function",
+					Name:             call.Name,
+					Arguments:        marshalToolArgs(call.Arguments),
+					ThoughtSignature: sig,
+				}
+				toolCalls = append(toolCalls, tc)
+				emittedAny = true
+				tcCopy := tc
+				streamErr = emit(StreamChunk{ToolCall: &tcCopy})
+			}
+		case aistudio.EventUsage:
+			if event.Usage != nil {
+				u := *event.Usage
+				latestUsage = &u
+			}
 		case aistudio.EventFinish:
-			finish = normalizeFinishReason(event.FinishReason)
+			rawFinish = event.FinishReason
 		}
 		if streamErr != nil {
 			cancel()
 		}
 	}
+
+	if sigs != nil && len(toolCalls) > 0 {
+		sigs.Remember(toolCalls)
+	}
+
 	if streamErr != nil {
-		return "", streamErr
+		return GenerateResult{}, streamErr
 	}
-	if finish == "" {
+	if rawFinish == "" {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return GenerateResult{}, ctx.Err()
 		}
-		return "", ErrUpstream
+		return GenerateResult{}, &UpstreamError{
+			Cause:   ErrStreamInterrupted,
+			Code:    "upstream_stream_interrupted",
+			Message: "The upstream stream ended without a completion finish frame.",
+		}
 	}
-	return finish, nil
+
+	finish, providerReason := normalizeFinishReason(rawFinish, len(toolCalls), opts.LegacyFunctions)
+	var usage *Usage
+	if online {
+		usage = convertUsage(latestUsage, sawUpstreamUsage)
+	}
+	return GenerateResult{
+		FinishReason:         finish,
+		ProviderFinishReason: providerReason,
+		Usage:                usage,
+		ToolCallCount:        len(toolCalls),
+		SchemaMode:           schemaMode,
+	}, nil
 }
 
 func startVM() (func(), error) {

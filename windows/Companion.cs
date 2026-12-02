@@ -12,7 +12,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("AIS 本地伴侣")]
-[assembly: AssemblyVersion("0.5.1.0")]
+[assembly: AssemblyVersion("0.5.2.0")]
 
 namespace AisCompanion {
     internal static class Program {
@@ -91,7 +91,7 @@ namespace AisCompanion {
     }
 
     internal sealed partial class CompanionForm : Form {
-        private const string Version = "0.5.1";
+        private const string Version = "0.5.2";
         private const string Endpoint = "http://127.0.0.1:41891/v1";
         private const string DiagnosticsPrefix = "diagnostics ";
         private static readonly string[] DiagnosticFields = {

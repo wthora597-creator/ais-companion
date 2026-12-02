@@ -81,7 +81,7 @@ public final class MainActivity extends Activity {
         });
         setContentView(scroll);
         addText(content, "AIS 本地伴侣", 28);
-        addText(content, "0.5.1 完整在线版 · " + PROBE, 16);
+        addText(content, "0.5.2 完整在线版 · " + PROBE, 16);
         addText(content, "本机账户", 20);
         managedView = addText(content, "正在读取账户状态…", 16);
         importAccountFile = addButton(content, "导入会话文件", this::pickAccountFile);

@@ -24,9 +24,20 @@ async function startWorker(key) {
             cookies: [{ name: 'ais_mock_session', value: 'valid', domain: 'ais-companion.invalid', path: '/', expires: -1 }],
             origins: [],
         });
-        const response = once(worker.stdout, 'data');
+        let buf = '';
+        const waited = new Promise((resolve, reject) => {
+            const onData = chunk => {
+                buf += chunk.toString();
+                if (buf.split(/\r?\n/).some(line => line.trim() === 'account_result mock_ready')) {
+                    worker.stdout.off('data', onData);
+                    resolve();
+                }
+            };
+            worker.stdout.on('data', onData);
+            worker.once('exit', code => reject(new Error('worker exited early: ' + code)));
+        });
         worker.stdin.write('account_load ' + Buffer.from(sample).toString('base64') + '\n');
-        assert.equal((await response)[0].toString().trim(), 'account_result mock_ready');
+        await waited;
     }
     return async () => { worker.stdin.end(); await exited; };
 }
@@ -65,7 +76,7 @@ async function test() {
         const configure = panel.getByRole('button', { name:'配置本地连接' });
         const state = panel.getByRole('status');
         await act(detect);
-        await state.filter({ hasText:/离线伴侣已运行/ }).waitFor();
+        await state.filter({ hasText:/伴侣已运行|伴侣已在线就绪/ }).waitFor();
 
         // Set an unrelated URL through ST's own input handler and ensure the extension preserves it.
         const url = page.locator('#custom_api_url_text');
@@ -137,7 +148,7 @@ async function test() {
         await state.filter({ hasText:/不可达/ }).waitFor();
         stopWorker = await startWorker(key);
         await act(detect);
-        await state.filter({ hasText:/离线伴侣已运行/ }).waitFor();
+        await state.filter({ hasText:/伴侣已运行|伴侣已在线就绪/ }).waitFor();
         const reconnected = await page.evaluate(async () => {
             const { sendOpenAIRequest } = await import('/scripts/openai.js');
             const stream = await sendOpenAIRequest('normal', [{ role:'user',content:'重启复连' }]);
@@ -159,12 +170,47 @@ async function test() {
             });
             assert(authenticationFailure, 'ST did not return an explicit authentication failure');
         }
+        const extVersion = JSON.parse(fs.readFileSync(path.join(root, 'extension/manifest.json'), 'utf8')).version;
+        const stToolParse = await page.evaluate(async () => {
+            const { ToolManager } = await import('/scripts/tool-calling.js');
+            const origSupported = ToolManager.isToolCallingSupported;
+            ToolManager.isToolCallingSupported = () => true;
+            try {
+                const acc = [];
+                const frames = [
+                    { choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'call_st_0', type: 'function', function: { name: 'render_tavern_scene', arguments: '' }, extra_content: { google: { thought_signature: 'sig_st_0' } } }] }, finish_reason: null }] },
+                    { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '{"scene":"雨夜酒馆","narrative":"' } }] }, finish_reason: null }] },
+                    { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '她说：\\"你好！\\"\\n壁炉微光。"}' } }] }, finish_reason: null }] },
+                    { choices: [{ index: 0, delta: { tool_calls: [{ index: 1, id: 'call_st_1', type: 'function', function: { name: 'roll_dice', arguments: '' } }] }, finish_reason: null }] },
+                    { choices: [{ index: 0, delta: { tool_calls: [{ index: 1, function: { arguments: '{"sides":20}' } }] }, finish_reason: null }] },
+                ];
+                for (const frame of frames) ToolManager.parseToolCalls(acc, frame);
+                return {
+                    count: acc[0]?.length || 0,
+                    firstId: acc[0]?.[0]?.id,
+                    firstName: acc[0]?.[0]?.function?.name,
+                    firstScene: JSON.parse(acc[0]?.[0]?.function?.arguments || '{}').scene,
+                    firstSig: acc[0]?.[0]?.extra_content?.google?.thought_signature,
+                    secondId: acc[0]?.[1]?.id,
+                    secondSides: JSON.parse(acc[0]?.[1]?.function?.arguments || '{}').sides,
+                };
+            } finally {
+                ToolManager.isToolCallingSupported = origSupported;
+            }
+        });
+        assert.equal(stToolParse.count, 2);
+        assert.equal(stToolParse.firstId, 'call_st_0');
+        assert.equal(stToolParse.firstName, 'render_tavern_scene');
+        assert.equal(stToolParse.firstScene, '雨夜酒馆');
+        assert.equal(stToolParse.firstSig, 'sig_st_0');
+        assert.equal(stToolParse.secondId, 'call_st_1');
+        assert.equal(stToolParse.secondSides, 20);
         const fixtureSecretStoredInPlainJSON = fs.readFileSync(path.join(profile,'default-user/secrets.json'),'utf8').includes(key);
         const diagnostics = await fetch(companion + '/v1/diagnostics', { headers:{ Authorization:`Bearer ${key}` } });
         const report = diagnostics.ok ? await diagnostics.json() : {};
         console.log(JSON.stringify({ environment:mobile ? 'Windows Chromium mobile viewport and touch' : 'Windows Chromium',
-            extension:'0.2.0', host:'ST 1.19.1', model, preservedOtherEndpoint:true, authenticationFailure,
-            configuredThroughUI:true, ...result, unavailableDetected:true, reconnected, fixtureSecretStoredInPlainJSON,
+            extension:extVersion, host:'ST 1.19.1', model, preservedOtherEndpoint:true, authenticationFailure,
+            configuredThroughUI:true, ...result, stToolParse, unavailableDetected:true, reconnected, fixtureSecretStoredInPlainJSON,
             companionVersion:report.version, coreVersion:report.core_version, engine:report.engine }));
     } finally {
         await browser?.close();

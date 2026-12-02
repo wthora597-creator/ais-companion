@@ -19,9 +19,20 @@ async function startWorker(key, endpoint) {
             cookies: [{ name: 'ais_mock_session', value: 'valid', domain: 'ais-companion.invalid', path: '/', expires: -1 }],
             origins: [],
         });
-        const response = once(worker.stdout, 'data');
+        let buf = '';
+        const waited = new Promise((resolve, reject) => {
+            const onData = chunk => {
+                buf += chunk.toString();
+                if (buf.split(/\r?\n/).some(line => line.trim() === 'account_result mock_ready')) {
+                    worker.stdout.off('data', onData);
+                    resolve();
+                }
+            };
+            worker.stdout.on('data', onData);
+            worker.once('exit', code => reject(new Error('worker exited early: ' + code)));
+        });
         worker.stdin.write('account_load ' + Buffer.from(sample).toString('base64') + '\n');
-        assert.equal((await response)[0].toString().trim(), 'account_result mock_ready');
+        await waited;
     }
     return async () => { worker.stdin.end(); await exited; };
 }

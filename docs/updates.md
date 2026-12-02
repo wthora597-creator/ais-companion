@@ -12,6 +12,6 @@
 
 ## Android
 
-APK 依赖 Android 系统的签名更新规则。0.2.0 使用与 0.1.0 同一开发证书和 `versionCode=3`。隔离模拟器覆盖同签名升级、拒绝不同签名和降级、Keystore 保留和卸载清除。开发签名只供测试，正式发行使用受信的发行渠道和发行密钥。 [Android 应用签名](https://developer.android.com/studio/publish/app-signing) · [0.2.0 原始结果](../evidence/android-020-update.json)
+APK 依赖 Android 系统的签名更新规则。0.5.2 使用与 0.2.0–0.5.1 同一开发证书和 `versionCode=8`，已在实体 ARM64 Android 13 真机（Sony XQ-BQ52）验证从 0.5.1（`versionCode=7`）直接覆盖升级后 Keystore 配对密钥指纹与已保存的加密账户库完好保留。隔离模拟器覆盖同签名升级、拒绝不同签名和降级、Keystore 保留和卸载清除。开发签名只供测试，正式发行使用受信的发行渠道和发行密钥。 [Android 应用签名](https://developer.android.com/studio/publish/app-signing) · [0.2.0 原始结果](../evidence/android-020-update.json) · [0.5.2 验收与兼容性报告](0.5.2.md)
 
 `dist/ais-companion-android-arm64-v2-debug.apk` 是更新验证包，无需单独安装体验常规功能。复验用 `pwsh -File scripts/android-update-test.ps1`，仅对指定的隔离模拟器运行。该测试会卸载伴侣测试包并删除其中的测试数据。

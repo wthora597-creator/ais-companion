@@ -32,6 +32,13 @@
 2. 填入 `http://127.0.0.1:41891/v1` 和配对密钥，点击「连接」。原生授权弹窗出现时，核对 `127.0.0.1:41891` 后确认。
 3. 选择 `ais-offline`，启用流式输出，然后在原生聊天或临时聊天中发送一条测试消息。可在 TT 的端点授权设置撤销许可。 [TT v2.5.1 端点权限](https://github.com/Darkatse/TauriTavern/blob/v2.5.1/docs/CurrentState/UserEndpointAccess.md)
 
+## v0.5.2 酒馆预设与协议兼容说明
+
+- **工具调用预设**：支持标准 `tools` / `tool_choice`（`auto` / `none` / `required` / 指定工具 / `allowed_tools`）/ `parallel_tool_calls` 与旧式 `functions` / `function_call`，流式与非流式均可返回完整 `tool_calls` 与 `finish_reason: "tool_calls"`。
+- **SillyTavern 工具调用设置**：建议在 ST 的 Chat Completion 设置中开启 Function Calling，并将 Prompt Post-Processing 设为 `None` 或带工具保留的模式（`Semi-strict (with tools)` / `Strict (with tools)`），避免历史 `tool_calls` 与 `role: tool` 消息被前端剥离。
+- **思考签名与多轮历史**：伴侣自动兼容 ST 回传的 `signature`、Google 扩展 `extra_content.google.thought_signature`，并在进程内自动恢复被客户端省略的思考签名与上游 `turnToken`。
+- **结构化输出与 Token 统计**：支持 `response_format`（`text` / `json_object` / `json_schema`）与 `stream_options.include_usage`。当前版本仅支持文本与工具协议，发送图片/音频等多模态内容块会返回明确的 HTTP 400 `unsupported_content_type`。
+
 ## 故障与信任边界
 
 - 模型列表为空或连接被拒绝时，确认伴侣正在运行，地址含 `/v1`，宿主后端与伴侣位于同一设备。TT 上还可检查原生端点授权。

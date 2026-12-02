@@ -2,11 +2,22 @@
 package aistudio
 
 func (c *Client) CompanionSetOfflineModel(account, id string) {
-	model := Model{ID: id}
+	c.CompanionSetTestModel(account, id, map[string]bool{
+		"chat_model":            true,
+		"function_declarations": true,
+	})
+}
+
+func (c *Client) CompanionSetTestModel(account, id string, capabilities map[string]bool) {
+	model := Model{
+		ID:           id,
+		Methods:      []string{"generateContent"},
+		Capabilities: capabilities,
+	}
 	c.setModelCatalog(account, modelCatalog{
 		models: []Model{model},
 		entries: map[string]modelEntry{id: {
-			model: model, defaults: GenerationDefaults{MaxOutputTokens: 100},
+			model: model, defaults: GenerationDefaults{MaxOutputTokens: 4096},
 		}},
 	})
 }

@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$ProgramsDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'),
     [switch]$SkipShellIntegration
 )
@@ -27,7 +27,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $file
         if ((Get-FileHash -LiteralPath $file).Hash -ne $hashes.$name) { throw "Payload mismatch for $name" }
     }
-    Set-Content -LiteralPath (Join-Path $stage 'version.txt') -Value '0.5.1' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $stage 'version.txt') -Value '0.5.2' -Encoding ascii
     [IO.Directory]::Move($stage, $target)
     $createdInstall = $true
     if (!$SkipShellIntegration) {

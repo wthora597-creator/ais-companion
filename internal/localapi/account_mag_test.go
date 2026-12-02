@@ -46,7 +46,7 @@ func (r *stubOnlineRuntime) Generate(
 	messages []core.Message,
 	opts core.GenerateOptions,
 	emit func(core.StreamChunk) error,
-) (string, error) {
+) (core.GenerateResult, error) {
 	r.mu.Lock()
 	r.lastMessages = append([]core.Message(nil), messages...)
 	r.lastOpts = opts
@@ -54,21 +54,21 @@ func (r *stubOnlineRuntime) Generate(
 	last := messages[len(messages)-1].Content
 	switch strings.TrimSpace(last) {
 	case "[online:quota]":
-		return "", core.ErrQuota
+		return core.GenerateResult{}, core.ErrQuota
 	case "[online:network]":
-		return "", core.ErrNetwork
+		return core.GenerateResult{}, core.ErrNetwork
 	case "[online:expired]":
-		return "", core.ErrAccountExpired
+		return core.GenerateResult{}, core.ErrAccountExpired
 	case "[online:restricted]":
-		return "", core.ErrAccountRestricted
+		return core.GenerateResult{}, core.ErrAccountRestricted
 	case "[online:rpc3]":
-		return "", &core.UpstreamError{Code: "upstream_rpc_3"}
+		return core.GenerateResult{}, &core.UpstreamError{Code: "upstream_rpc_3"}
 	case "[online:hold]":
 		if err := emit(core.StreamChunk{Reasoning: "thinking..."}); err != nil {
-			return "", err
+			return core.GenerateResult{}, err
 		}
 		if err := emit(core.StreamChunk{Text: "首片"}); err != nil {
-			return "", err
+			return core.GenerateResult{}, err
 		}
 		if r.holdCh != nil {
 			select {
@@ -83,18 +83,18 @@ func (r *stubOnlineRuntime) Generate(
 			default:
 			}
 		}
-		return "", ctx.Err()
+		return core.GenerateResult{}, ctx.Err()
 	default:
 		if err := emit(core.StreamChunk{Reasoning: "先思考一下"}); err != nil {
-			return "", err
+			return core.GenerateResult{}, err
 		}
 		if err := emit(core.StreamChunk{Text: "在线回复："}); err != nil {
-			return "", err
+			return core.GenerateResult{}, err
 		}
 		if err := emit(core.StreamChunk{Text: last}); err != nil {
-			return "", err
+			return core.GenerateResult{}, err
 		}
-		return "stop", nil
+		return core.GenerateResult{FinishReason: "stop"}, nil
 	}
 }
 

@@ -9,30 +9,50 @@ import (
 const Model = "ais-offline"
 const SessionFixtureModel = "ais-session-fixture"
 const Address = "127.0.0.1:41891"
-const Version = "0.5.1"
+const Version = "0.5.2"
 
 var (
-	ErrQuota           = errors.New("upstream quota exceeded")
-	ErrNetwork         = errors.New("upstream network error")
-	ErrContextOverflow = errors.New("input exceeds model context limit")
-	ErrModelNotFound   = errors.New("model not available in catalog")
-	ErrUpstream        = errors.New("upstream generation error")
+	ErrQuota              = errors.New("upstream quota exceeded")
+	ErrNetwork            = errors.New("upstream network error")
+	ErrContextOverflow    = errors.New("input exceeds model context limit")
+	ErrModelNotFound      = errors.New("model not available in catalog")
+	ErrUpstream           = errors.New("upstream generation error")
+	ErrInvalidInput       = errors.New("invalid protocol input")
+	ErrUnsupportedFeature = errors.New("unsupported protocol feature")
+	ErrContentBlocked     = errors.New("content blocked by upstream policy")
+	ErrStreamInterrupted  = errors.New("upstream stream interrupted")
+	ErrAbnormalFinish     = errors.New("upstream abnormal generation finish")
 )
 
-// UpstreamError wraps ErrUpstream with a strictly sanitized diagnostic code
-// (such as "upstream_rpc_3" or "upstream_http_500"), never raw error text.
+// UpstreamError wraps ErrUpstream (or a more specific sentinel) with a strictly
+// sanitized diagnostic code (such as "upstream_rpc_3" or "upstream_http_500"),
+// never raw upstream error text.
 type UpstreamError struct {
-	Code string
+	Code    string
+	Message string
+	Cause   error
 }
 
 func (e *UpstreamError) Error() string {
-	if e == nil || e.Code == "" {
+	if e == nil {
 		return ErrUpstream.Error()
 	}
-	return ErrUpstream.Error() + ": " + e.Code
+	base := ErrUpstream
+	if e.Cause != nil {
+		base = e.Cause
+	}
+	if e.Code == "" {
+		return base.Error()
+	}
+	return base.Error() + ": " + e.Code
 }
 
-func (e *UpstreamError) Unwrap() error { return ErrUpstream }
+func (e *UpstreamError) Unwrap() error {
+	if e != nil && e.Cause != nil {
+		return e.Cause
+	}
+	return ErrUpstream
+}
 
 // UpstreamDiagnosticCode returns the sanitized detail code if err wraps UpstreamError.
 func UpstreamDiagnosticCode(err error) string {
@@ -43,24 +63,14 @@ func UpstreamDiagnosticCode(err error) string {
 	return ""
 }
 
-type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-	Name    string `json:"name,omitempty"`
-}
-
-type GenerateOptions struct {
-	Temperature     *float64
-	TopP            *float64
-	TopK            *int
-	MaxTokens       *int64
-	Stop            []string
-	ReasoningEffort string
-}
-
-type StreamChunk struct {
-	Text      string
-	Reasoning string
+// ProtocolErrorMessage returns a safe, user-facing explanation carried by an
+// UpstreamError when explicitly set by companion validation logic.
+func ProtocolErrorMessage(err error) string {
+	var ue *UpstreamError
+	if errors.As(err, &ue) {
+		return ue.Message
+	}
+	return ""
 }
 
 type Generator interface {

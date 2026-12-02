@@ -1,7 +1,6 @@
 package localapi
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -21,7 +20,7 @@ import (
 )
 
 const (
-	maxBody            = 4 << 20
+	maxBody            = 8 << 20
 	offlineTimeout     = 30 * time.Second
 	onlineIdleTimeout  = 180 * time.Second
 	onlineTotalTimeout = 15 * time.Minute
@@ -236,106 +235,6 @@ func (s *Service) health(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type rawMessage struct {
-	Role    string          `json:"role"`
-	Content json.RawMessage `json:"content"`
-	Name    string          `json:"name"`
-}
-
-type chatRequest struct {
-	Model               string          `json:"model"`
-	Messages            []rawMessage    `json:"messages"`
-	Stream              bool            `json:"stream"`
-	Temperature         *float64        `json:"temperature"`
-	TopP                *float64        `json:"top_p"`
-	TopK                *int            `json:"top_k"`
-	MaxTokens           *int64          `json:"max_tokens"`
-	MaxCompletionTokens *int64          `json:"max_completion_tokens"`
-	Stop                json.RawMessage `json:"stop"`
-	ReasoningEffort     string          `json:"reasoning_effort"`
-}
-
-func parseMessages(raw []rawMessage) ([]core.Message, bool) {
-	if len(raw) == 0 || len(raw) > 1024 {
-		return nil, false
-	}
-	messages := make([]core.Message, 0, len(raw))
-	hasTurn := false
-	for _, m := range raw {
-		switch m.Role {
-		case "user", "assistant":
-			hasTurn = true
-		case "system", "developer":
-		default:
-			return nil, false
-		}
-		text, ok := extractMessageText(m.Content)
-		if !ok {
-			return nil, false
-		}
-		messages = append(messages, core.Message{Role: m.Role, Content: text, Name: m.Name})
-	}
-	return messages, hasTurn
-}
-
-func extractMessageText(raw json.RawMessage) (string, bool) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return "", true
-	}
-	if trimmed[0] == '"' {
-		var text string
-		if json.Unmarshal(trimmed, &text) != nil {
-			return "", false
-		}
-		return text, true
-	}
-	if trimmed[0] == '[' {
-		var parts []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if json.Unmarshal(trimmed, &parts) != nil {
-			return "", false
-		}
-		var sb strings.Builder
-		for _, part := range parts {
-			if part.Type == "" || part.Type == "text" || part.Type == "input_text" || part.Type == "output_text" {
-				sb.WriteString(part.Text)
-			}
-		}
-		return sb.String(), true
-	}
-	return "", false
-}
-
-func parseStopSequences(raw json.RawMessage) []string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
-	}
-	if trimmed[0] == '"' {
-		var single string
-		if json.Unmarshal(trimmed, &single) == nil && single != "" {
-			return []string{single}
-		}
-		return nil
-	}
-	if trimmed[0] == '[' {
-		var list []string
-		if json.Unmarshal(trimmed, &list) == nil {
-			out := make([]string, 0, len(list))
-			for _, item := range list {
-				if item != "" {
-					out = append(out, item)
-				}
-			}
-			return out
-		}
-	}
-	return nil
-}
-
 func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	code := "cancelled"
 	acquired := false
@@ -363,7 +262,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
 			code = "body_too_large"
-			writeError(w, http.StatusRequestEntityTooLarge, code, "The request exceeds 4 MiB.")
+			writeError(w, http.StatusRequestEntityTooLarge, code, "The request exceeds 8 MiB.")
 			return
 		}
 		if r.Context().Err() != nil {
@@ -373,22 +272,11 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, code, "Provide a JSON Chat Completions request.")
 		return
 	}
-	messages, ok := parseMessages(input.Messages)
-	if input.Model == "" || len(input.Model) > 256 || !ok {
-		code = "invalid_input"
-		writeError(w, http.StatusBadRequest, code, "Choose a companion model and send text messages.")
+	messages, opts, verr := parseChatRequest(input)
+	if verr != nil {
+		code = verr.code
+		writeError(w, http.StatusBadRequest, verr.code, verr.message)
 		return
-	}
-	opts := core.GenerateOptions{
-		Temperature:     input.Temperature,
-		TopP:            input.TopP,
-		TopK:            input.TopK,
-		MaxTokens:       input.MaxTokens,
-		Stop:            parseStopSequences(input.Stop),
-		ReasoningEffort: strings.TrimSpace(input.ReasoningEffort),
-	}
-	if input.MaxCompletionTokens != nil {
-		opts.MaxTokens = input.MaxCompletionTokens
 	}
 
 	select {
@@ -406,10 +294,11 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	var session context.Context
 	isOnline := false
 	requestPath := s.engine.Name()
-	generate := func(ctx context.Context, msgs []core.Message, emit func(core.StreamChunk) error) (string, error) {
-		return s.engine.Generate(ctx, msgs, func(text string) error {
+	generate := func(ctx context.Context, msgs []core.Message, emit func(core.StreamChunk) error) (core.GenerateResult, error) {
+		finish, genErr := s.engine.Generate(ctx, msgs, func(text string) error {
 			return emit(core.StreamChunk{Text: text})
 		})
+		return core.GenerateResult{FinishReason: finish}, genErr
 	}
 	if input.Model == core.SessionFixtureModel {
 		session = s.fixtureSessionContext()
@@ -456,7 +345,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		if isOnline {
 			requestPath = core.OnlineEngineName
 		}
-		generate = func(ctx context.Context, msgs []core.Message, emit func(core.StreamChunk) error) (string, error) {
+		generate = func(ctx context.Context, msgs []core.Message, emit func(core.StreamChunk) error) (core.GenerateResult, error) {
 			return bound.runtime.Generate(ctx, input.Model, msgs, opts, emit)
 		}
 	}
@@ -486,20 +375,11 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := fmt.Sprintf("chatcmpl-%x", time.Now().UnixNano())
-	base := func(object string, choice map[string]any) map[string]any {
-		return map[string]any{
-			"id": id, "object": object, "created": time.Now().Unix(), "model": input.Model,
-			"choices": []any{choice},
-		}
-	}
-	streaming := func(delta map[string]string, finish any) error {
-		return sendEvent(w, base("chat.completion.chunk", map[string]any{
-			"index": 0, "delta": delta, "finish_reason": finish,
-		}))
-	}
+	created := time.Now().Unix()
+	sw := newSSEStreamWriter(w, id, input.Model, opts.IncludeUsage, opts.LegacyFunctions)
 	var combined strings.Builder
 	var combinedReasoning strings.Builder
-	started := false
+	var collectedTools []core.ToolCall
 	writeFailed := false
 	s.diagMu.Lock()
 	s.diag.Active = true
@@ -509,35 +389,25 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	s.diagMu.Unlock()
 
-	finish, err := generate(ctx, messages, func(chunk core.StreamChunk) error {
+	res, err := generate(ctx, messages, func(chunk core.StreamChunk) error {
 		if idleTimer != nil {
 			idleTimer.Reset(onlineIdleTimeout)
 		}
 		if session != nil && session.Err() != nil {
 			return session.Err()
 		}
-		if chunk.Text == "" && chunk.Reasoning == "" {
+		if chunk.Text == "" && chunk.Reasoning == "" && chunk.ToolCall == nil {
 			return nil
 		}
 		if !input.Stream {
 			combined.WriteString(chunk.Text)
 			combinedReasoning.WriteString(chunk.Reasoning)
+			if chunk.ToolCall != nil {
+				collectedTools = append(collectedTools, *chunk.ToolCall)
+			}
 			return nil
 		}
-		delta := map[string]string{}
-		if chunk.Text != "" {
-			delta["content"] = chunk.Text
-		}
-		if chunk.Reasoning != "" {
-			delta["reasoning_content"] = chunk.Reasoning
-		}
-		if !started {
-			started = true
-			delta["role"] = "assistant"
-			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-			w.Header().Set("X-Accel-Buffering", "no")
-		}
-		writeErr := streaming(delta, nil)
+		writeErr := sw.emitChunk(chunk)
 		writeFailed = writeErr != nil
 		return writeErr
 	})
@@ -570,7 +440,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if endedMessage != "" {
-		if started {
+		if sw.started {
 			_ = sendEvent(w, errorBody(code, endedMessage))
 		} else {
 			writeError(w, endedStatus, code, endedMessage)
@@ -579,7 +449,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	if timedOut.Load() || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		code = "request_timeout"
-		if started {
+		if sw.started {
 			_ = sendEvent(w, errorBody(code, "The request timed out. Retry the request."))
 		} else {
 			writeError(w, http.StatusGatewayTimeout, code, "The request timed out. Retry the request.")
@@ -593,7 +463,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		code = "client_write_failed"
 		return
 	}
-	if err != nil || finish == "" {
+	if err != nil || res.FinishReason == "" {
 		status := http.StatusBadGateway
 		msg := "The upstream generation failed. Retry the request."
 		clientCode := "generation_failed"
@@ -618,6 +488,51 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 			code = "model_not_found"
 			status = http.StatusNotFound
 			msg = "当前账户目录中不存在所选模型，请在酒馆刷新模型列表。"
+		case errors.Is(err, core.ErrInvalidInput):
+			clientCode = "invalid_input"
+			code = "invalid_input"
+			if detail := core.UpstreamDiagnosticCode(err); detail != "" {
+				code = "invalid_input:" + detail
+			}
+			status = http.StatusBadRequest
+			if custom := core.ProtocolErrorMessage(err); custom != "" {
+				msg = custom
+			} else {
+				msg = "请求参数、工具定义或结构化输出 Schema 无效。"
+			}
+		case errors.Is(err, core.ErrUnsupportedFeature):
+			clientCode = "unsupported_feature"
+			code = "unsupported_feature"
+			if detail := core.UpstreamDiagnosticCode(err); detail != "" {
+				code = "unsupported_feature:" + detail
+			}
+			status = http.StatusBadRequest
+			if custom := core.ProtocolErrorMessage(err); custom != "" {
+				msg = custom
+			} else {
+				msg = "所选模型或当前版本不支持请求中的扩展功能。"
+			}
+		case errors.Is(err, core.ErrContentBlocked):
+			clientCode = "content_filter"
+			code = "content_filter"
+			if detail := core.UpstreamDiagnosticCode(err); detail != "" {
+				code = "content_filter:" + detail
+			}
+			status = http.StatusBadRequest
+			msg = "上游内容安全策略拦截了本次请求或生成结果。"
+		case errors.Is(err, core.ErrStreamInterrupted):
+			clientCode = "upstream_stream_interrupted"
+			code = "generation_failed:upstream_stream_interrupted"
+			status = http.StatusBadGateway
+			msg = "上游响应流在完成前异常中断，请重试。"
+		case errors.Is(err, core.ErrAbnormalFinish):
+			clientCode = "generation_failed"
+			code = "generation_failed"
+			if detail := core.UpstreamDiagnosticCode(err); detail != "" {
+				code = "generation_failed:" + detail
+			}
+			status = http.StatusBadGateway
+			msg = "上游模型异常结束（例如工具调用或响应格式异常），请重试。"
 		case errors.Is(err, core.ErrNetwork):
 			clientCode = "network_error"
 			code = "network_error"
@@ -627,34 +542,49 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 			if detail := core.UpstreamDiagnosticCode(err); detail != "" {
 				code = "generation_failed:" + detail
 			}
-			if started {
+			if sw.started {
 				msg = "The stream ended early due to an upstream error. Retry the request."
 			}
 		}
-		if started {
+		if sw.started {
 			_ = sendEvent(w, errorBody(clientCode, msg))
 		} else {
 			writeError(w, status, clientCode, msg)
 		}
 		return
 	}
+
+	s.diagMu.Lock()
+	if res.Usage != nil && res.Usage.Source != core.UsageSourceUnavailable {
+		s.diag.LastUsageSource = string(res.Usage.Source)
+	} else if isOnline {
+		s.diag.LastUsageSource = "unavailable"
+	}
+	if res.SchemaMode != core.SchemaModeNone {
+		s.diag.LastSchemaMode = string(res.SchemaMode)
+	}
+	s.diagMu.Unlock()
+
 	if input.Stream {
-		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		if streaming(map[string]string{}, finish) == nil && flushFrame(w, []byte("[DONE]")) == nil {
+		if sw.finish(res) == nil {
 			code = ""
 		} else if ctx.Err() == nil {
 			code = "client_write_failed"
 		}
 		return
 	}
-	msgObj := map[string]string{"role": "assistant", "content": combined.String()}
-	if combinedReasoning.Len() > 0 {
-		msgObj["reasoning_content"] = combinedReasoning.String()
-	}
-	err = writeJSON(w, http.StatusOK, base("chat.completion", map[string]any{
-		"index": 0, "finish_reason": finish,
-		"message": msgObj,
-	}))
+
+	resp := buildNonStreamResponse(
+		id,
+		created,
+		input.Model,
+		combined.String(),
+		combinedReasoning.String(),
+		collectedTools,
+		opts.LegacyFunctions,
+		res,
+	)
+	err = writeJSON(w, http.StatusOK, resp)
 	if err == nil {
 		code = ""
 	} else if ctx.Err() == nil {

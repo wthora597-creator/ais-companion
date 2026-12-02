@@ -4,6 +4,7 @@ package aistudio
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -83,8 +84,9 @@ func companionWriteMemoryStorage(path string, state StorageState) bool {
 	return true
 }
 
-// CompanionPrepareOnlineRequest applies upstream turn normalization and enables
-// multi-turn thought-signature / turn-token restoration for online chat requests.
+// CompanionPrepareOnlineRequest applies upstream turn normalization, resolves
+// local JSON Schema $defs/$ref for structured output, and enables multi-turn
+// thought-signature / turn-token restoration for online chat requests.
 func CompanionPrepareOnlineRequest(request GenerateRequest) GenerateRequest {
 	modelID := strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
 	request.System, request.Contents = normalizeTurns(
@@ -93,8 +95,63 @@ func CompanionPrepareOnlineRequest(request GenerateRequest) GenerateRequest {
 		shouldRewriteAssistantTail(modelID, false),
 		"",
 	)
+	if len(request.Config.ResponseJSONSchema) > 0 {
+		ordered := schemaWithPropertyOrdering(request.Config.ResponseJSONSchema)
+		request.Config.ResponseJSONSchema = inlineSchemaRefs(ordered)
+	}
 	request.restoreModelTurns = true
 	return request
+}
+
+// CompanionResponseSchemaMode inspects how Playground will enforce config's
+// structured output schema: "native" (Playground native responseSchema),
+// "guided" (application/json + schema prompt fallback for unsupported keywords),
+// "json_object", or "" (plain text). Returns an error if the schema is invalid.
+func CompanionResponseSchemaMode(config GenerationConfig) (string, error) {
+	schema := config.responseSchema()
+	if len(schema) == 0 {
+		if config.ResponseMIMEType == "application/json" {
+			return "json_object", nil
+		}
+		return "", nil
+	}
+	ordered := schemaWithPropertyOrdering(schema)
+	inlined := inlineSchemaRefs(ordered)
+	encoded, err := encodeResponseSchema(inlined)
+	if err != nil {
+		return "", err
+	}
+	wire := playgroundSchema(encoded, true, true)
+	cfgCopy := config
+	cfgCopy.ResponseJSONSchema = inlined
+	if responseSchemaBeyondPlayground(cfgCopy, wire) {
+		return "guided", nil
+	}
+	if _, directErr := geminiSchema(inlined); directErr != nil || schemaHasEmptyEnum(inlined) {
+		return "guided", nil
+	}
+	return "native", nil
+}
+
+// CompanionValidateFunctionSchema checks whether a function's parameters JSON
+// Schema can be encoded for Playground.
+func CompanionValidateFunctionSchema(raw json.RawMessage) error {
+	_, err := normalizeFunctionParameters(raw)
+	return err
+}
+
+// CompanionModelSupportsTools reports whether a catalog model declares support
+// for function_declarations. Models with nil capabilities (e.g. offline/mock)
+// default to true.
+func CompanionModelSupportsTools(model Model) bool {
+	if model.Capabilities == nil {
+		return true
+	}
+	supported, exists := model.Capabilities["function_declarations"]
+	if !exists {
+		return true
+	}
+	return supported
 }
 
 // CompanionFilterChatModels selects text/chat generation models from a live
@@ -181,6 +238,45 @@ func CompanionIsContextOverflow(err error) bool {
 	return errors.As(err, &rpcErr) && rpcErr.ContextOverflow()
 }
 
+// CompanionIsInvalidArgument reports whether err indicates invalid request arguments
+// rejected prior to or during request encoding.
+func CompanionIsInvalidArgument(err error) bool {
+	return errors.Is(err, ErrInvalidArgument)
+}
+
+// CompanionContentBlockReason reports whether err is a prompt/content policy block
+// along with its sanitized reason token and whether it was an input-level block.
+func CompanionContentBlockReason(err error) (reason string, inputBlocked bool, ok bool) {
+	if err == nil {
+		return "", false, false
+	}
+	var feedback *PromptFeedbackError
+	if errors.As(err, &feedback) {
+		return sanitizeReasonToken(feedback.Reason), true, true
+	}
+	var policy *ContentPolicyError
+	if errors.As(err, &policy) {
+		return sanitizeReasonToken(policy.Reason), false, true
+	}
+	return "", false, false
+}
+
+// CompanionIsStreamInterrupted reports whether the upstream stream ended before a finish frame.
+func CompanionIsStreamInterrupted(err error) bool {
+	var interrupted *StreamInterruptedError
+	return errors.As(err, &interrupted)
+}
+
+// CompanionAbnormalFinishReason reports whether upstream terminated with an
+// abnormal finish reason (e.g. malformed_function_call, unexpected_tool_call).
+func CompanionAbnormalFinishReason(err error) (string, bool) {
+	var abnormal *AbnormalFinishError
+	if errors.As(err, &abnormal) {
+		return sanitizeReasonToken(abnormal.Reason), true
+	}
+	return "", false
+}
+
 // CompanionIsNetworkError reports whether err indicates a transport or connectivity failure.
 func CompanionIsNetworkError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) {
@@ -200,8 +296,26 @@ func CompanionIsNetworkError(err error) bool {
 	return false
 }
 
+func sanitizeReasonToken(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return "unknown"
+	}
+	var b strings.Builder
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "unknown"
+	}
+	return b.String()
+}
+
 // CompanionUpstreamErrorCode returns a strictly sanitized, allowlisted diagnostic
-// token (numeric RPC/HTTP status only) for upstream failures, never raw messages.
+// token (numeric RPC/HTTP status or normalized reason only) for upstream failures,
+// never raw error messages, URLs, or credentials.
 func CompanionUpstreamErrorCode(err error) string {
 	if err == nil {
 		return ""
@@ -215,6 +329,15 @@ func CompanionUpstreamErrorCode(err error) string {
 			return fmt.Sprintf("upstream_http_%d", status)
 		}
 		return "upstream_rpc"
+	}
+	if reason, ok := CompanionAbnormalFinishReason(err); ok {
+		return "upstream_abnormal_" + reason
+	}
+	if CompanionIsStreamInterrupted(err) {
+		return "upstream_stream_interrupted"
+	}
+	if reason, _, ok := CompanionContentBlockReason(err); ok {
+		return "upstream_blocked_" + reason
 	}
 	if errors.Is(err, ErrInvalidArgument) {
 		return "upstream_invalid_argument"

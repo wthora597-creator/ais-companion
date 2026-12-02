@@ -34,8 +34,9 @@ type RuntimeConfig struct {
 }
 
 type ModelInfo struct {
-	ID      string
-	OwnedBy string
+	ID            string
+	OwnedBy       string
+	SupportsTools bool
 }
 
 // AccountRuntime owns a provider session and its model catalogue. The
@@ -44,7 +45,7 @@ type AccountRuntime interface {
 	Online() bool
 	DeviceBound() bool
 	Models() []ModelInfo
-	Generate(context.Context, string, []Message, GenerateOptions, func(StreamChunk) error) (string, error)
+	Generate(context.Context, string, []Message, GenerateOptions, func(StreamChunk) error) (GenerateResult, error)
 	Refresh(context.Context) (AccountState, error)
 	Close()
 }

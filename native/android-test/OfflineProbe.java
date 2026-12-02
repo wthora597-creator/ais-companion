@@ -89,6 +89,16 @@ public final class OfflineProbe extends Instrumentation {
                 finish(Activity.RESULT_OK, result);
                 return;
             }
+            if ("online-protocol".equals(mode)) {
+                testOnlineProtocol(result);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("device-smoke".equals(mode)) {
+                testDeviceSmoke(result);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (mode.startsWith("performance")) {
                 testPerformance();
                 result.putString("performance", "complete");
@@ -123,7 +133,7 @@ public final class OfflineProbe extends Instrumentation {
             Arrays.sort(latencies);
             check(read("/v1/chat/completions",key,"[ais-test:quota]").contains(" 429 "), "quota mapping missing");
             String truncated = read("/v1/chat/completions",key,"[ais-test:truncate]");
-            check(truncated.contains("generation_failed") && !truncated.contains("[DONE]"), "truncation terminal invalid");
+            check((truncated.contains("generation_failed") || truncated.contains("upstream_stream_interrupted")) && !truncated.contains("[DONE]"), "truncation terminal invalid");
             started = SystemClock.elapsedRealtime();
             try (Socket connection = connect("/v1/chat/completions",key,"[ais-test:hold]")) {
                 BufferedReader stream = reader(connection);
@@ -499,6 +509,453 @@ public final class OfflineProbe extends Instrumentation {
             SystemClock.sleep(30);
         }
         throw new IOException("Service didn't reach expected state: " + expected);
+    }
+
+    private void testDeviceSmoke(Bundle result) throws Exception {
+        // Non-destructive verification on a real device: preserves existing Keystore pairing key & saved account.
+        command(CompanionService.START);
+        check(waitForHealth(true).contains("0.5.2"), "service did not report version 0.5.2");
+        JSONObject health = null;
+        long startWait = SystemClock.elapsedRealtime();
+        while (SystemClock.elapsedRealtime() - startWait < 30000) {
+            health = parseBodyJson(readRawOnline("/health", null, null, 10000));
+            String st = health.optString("account_state", "");
+            if (!"verifying".equals(st) && !("empty".equals(st) && ManagedAccountVault.exists(app) && SystemClock.elapsedRealtime() - startWait < 6000)) {
+                break;
+            }
+            SystemClock.sleep(500);
+        }
+        String key = PairingVault.getOrCreate(app);
+        check(readRawOnline("/v1/models", null, null, 5000).contains(" 401 "), "unauthorized /v1/models accepted");
+        String modelsRaw = readRawOnline("/v1/models", key, null, 5000);
+        check(modelsRaw.contains(" 200 ") && modelsRaw.contains("ais-offline"), "authenticated /v1/models failed");
+
+        // 1. Offline stream & non-stream
+        String sRaw = readRawOnline("/v1/chat/completions", key,
+            "{\"model\":\"ais-offline\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Android 0.5.2 实机校验\"}]}", 15000);
+        check(sRaw.contains(" 200 ") && sRaw.contains("本地") && sRaw.contains("响应🙂") && sRaw.contains("[DONE]"), "offline stream failed");
+        String nsRaw = readRawOnline("/v1/chat/completions", key,
+            "{\"model\":\"ais-offline\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"非流式\"}]}", 15000);
+        check(nsRaw.contains(" 200 ") && nsRaw.contains("本地响应🙂"), "offline non-stream failed");
+
+        // 2. Protocol validation (must return 400, never silently drop!)
+        String badTool = readRawOnline("/v1/chat/completions", key,
+            "{\"model\":\"ais-offline\",\"tools\":[{\"type\":\"code_interpreter\"}],\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 10000);
+        check(badTool.contains(" 400 ") && badTool.contains("unsupported_tool_type"), "unsupported tool type not rejected: " + badTool);
+        String badChoice = readRawOnline("/v1/chat/completions", key,
+            "{\"model\":\"ais-offline\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"a\"}}],\"tool_choice\":{\"type\":\"function\",\"function\":{\"name\":\"missing\"}},\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", 10000);
+        check(badChoice.contains(" 400 ") && badChoice.contains("invalid_input"), "undeclared tool_choice not rejected: " + badChoice);
+        String badMedia = readRawOnline("/v1/chat/completions", key,
+            "{\"model\":\"ais-offline\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image_url\",\"image_url\":{\"url\":\"https://example.invalid/x.png\"}}]}]}", 10000);
+        check(badMedia.contains(" 400 ") && badMedia.contains("unsupported_content_type"), "multimodal block not rejected: " + badMedia);
+
+        // 3. Quota 429 & Truncation error terminal without [DONE]
+        String quota = readRawOnline("/v1/chat/completions", key,
+            "{\"model\":\"ais-offline\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"[ais-test:quota]\"}]}", 10000);
+        check(quota.contains(" 429 "), "quota 429 failed");
+        String trunc = readRawOnline("/v1/chat/completions", key,
+            "{\"model\":\"ais-offline\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"[ais-test:truncate]\"}]}", 10000);
+        check((trunc.contains("generation_failed") || trunc.contains("upstream_stream_interrupted")) && !trunc.contains("[DONE]"), "truncate terminal failed: " + trunc);
+
+        // 4. Mid-stream cancel & recovery
+        try (Socket conn = connect("/v1/chat/completions", key, "[ais-test:hold]")) {
+            BufferedReader r = reader(conn);
+            String line;
+            do { line = r.readLine(); } while (line != null && !line.contains("本地"));
+            check(line != null, "hold first delta missing");
+            conn.setSoLinger(true, 0);
+        }
+        long recStart = SystemClock.elapsedRealtime();
+        for (;;) {
+            String rec = readRawOnline("/v1/chat/completions", key,
+                "{\"model\":\"ais-offline\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"取消后恢复\"}]}", 10000);
+            if (rec.contains(" 200 ") && rec.contains("[DONE]")) break;
+            check(SystemClock.elapsedRealtime() - recStart < 2000, "cancel recovery timed out");
+            SystemClock.sleep(25);
+        }
+
+        // 5. Diagnostics check
+        JSONObject diag = remoteDiagnostics(key);
+        check("0.5.2".equals(diag.optString("version")), "diagnostics version mismatch");
+        check("initialized".equals(diag.optString("spidermonkey")), "SpiderMonkey not initialized on device");
+        check(!diag.toString().contains(key), "key leaked in diagnostics");
+
+        JSONObject out = new JSONObject()
+            .put("version", diag.optString("version"))
+            .put("abi", diag.optString("abi"))
+            .put("engine", diag.optString("engine"))
+            .put("spidermonkey", diag.optString("spidermonkey"))
+            .put("vaultPreserved", ManagedAccountVault.exists(app))
+            .put("accountStateAfterUpgrade", health != null ? health.optString("account_state") : "")
+            .put("accountDeviceBound", health != null && health.optBoolean("account_device_bound"))
+            .put("onlineModels", health != null ? health.optInt("online_models") : 0)
+            .put("protocolValidation", "PASS")
+            .put("offlineAndCancelRecovery", "PASS");
+        result.putString("deviceSmoke", out.toString());
+    }
+
+    private void testOnlineProtocol(Bundle result) throws Exception {
+        // Ensure foreground service is running and wait for saved real Google account to reach online_ready.
+        command(CompanionService.START);
+        check(waitForHealth(true).contains("0.5.2"), "service did not report version 0.5.2");
+        JSONObject health = null;
+        long startWait = SystemClock.elapsedRealtime();
+        long deadline = startWait + 95000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            health = parseBodyJson(readRawOnline("/health", null, null, 10000));
+            String st = health.optString("account_state", "");
+            if ("online_ready".equals(st) && health.optInt("online_models", 0) > 0) break;
+            if ("expired".equals(st) || "restricted".equals(st)) {
+                throw new IllegalStateException("online account not ready: state=" + st);
+            }
+            if ("empty".equals(st) && SystemClock.elapsedRealtime() - startWait > 8000) {
+                throw new IllegalStateException("online account stayed empty after 8s: vaultExists=" + ManagedAccountVault.exists(app));
+            }
+            SystemClock.sleep(1000);
+        }
+        check(health != null && "online_ready".equals(health.optString("account_state")), "timed out waiting for online_ready: " + health);
+        result.putString("health", health.toString());
+
+        String key = PairingVault.getOrCreate(app);
+        JSONObject modelsResp = parseBodyJson(readRawOnline("/v1/models", key, null, 15000));
+        JSONArray data = modelsResp.getJSONArray("data");
+        java.util.List<String> googleModels = new java.util.ArrayList<>();
+        for (int i = 0; i < data.length(); i++) {
+            JSONObject item = data.getJSONObject(i);
+            if ("google".equals(item.optString("owned_by"))) {
+                googleModels.add(item.getString("id"));
+            }
+        }
+        check(!googleModels.isEmpty(), "no live Google models discovered");
+        result.putInt("googleModelCount", googleModels.size());
+        result.putString("googleModels", String.join(",", googleModels));
+
+        // Pick primary and secondary distinct live models from catalog (prefer fast + pro/thinking models).
+        String[] preferred = new String[] {
+            "gemini-3.8-flash", "gemini-2.5-flash", "gemini-3-flash-preview",
+            "gemini-2.5-pro", "gemini-3.1-pro-preview", "gemini-flash-latest"
+        };
+        java.util.List<String> targets = new java.util.ArrayList<>();
+        for (String p : preferred) {
+            if (googleModels.contains(p)) targets.add(p);
+        }
+        if (targets.isEmpty()) targets.add(googleModels.get(0));
+        String primary = targets.get(0);
+        result.putString("primaryModel", primary);
+
+        JSONObject summary = new JSONObject();
+
+        // 1. Offline model still works alongside active online session.
+        String offlineRaw = readRawOnline("/v1/chat/completions", key,
+            "{\"model\":\"ais-offline\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"离线回归\"}]}", 15000);
+        check(offlineRaw.contains(" 200 ") && offlineRaw.contains("响应🙂") && offlineRaw.contains("[DONE]"), "offline model broken during online session");
+        summary.put("offlineRegression", "PASS");
+
+        // 2. Normal streaming chat with stream_options.include_usage=true & thinking/content check.
+        JSONObject chatReq = new JSONObject();
+        chatReq.put("model", primary);
+        chatReq.put("stream", true);
+        chatReq.put("max_tokens", 256);
+        chatReq.put("stream_options", new JSONObject().put("include_usage", true));
+        chatReq.put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "请用一句话回复：你好，我是酒馆测试。")));
+        String streamChatRaw = readRawOnline("/v1/chat/completions", key, chatReq.toString(), 90000);
+        JSONObject streamChatParsed = parseSSE(streamChatRaw);
+        check(streamChatParsed.optBoolean("done"), "normal stream missing [DONE]");
+        check(streamChatParsed.optString("content").length() > 0, "normal stream empty content");
+        summary.put("normalStream", new JSONObject()
+            .put("model", primary)
+            .put("finish_reason", streamChatParsed.optString("finish_reason"))
+            .put("content_len", streamChatParsed.optString("content").length())
+            .put("reasoning_len", streamChatParsed.optString("reasoning").length())
+            .put("has_usage", streamChatParsed.has("usage"))
+            .put("usage", streamChatParsed.optJSONObject("usage")));
+
+        // 3. Forced & ST-style complex tool call (streaming) + multi-turn tool result round-trip!
+        JSONObject tavernToolParams = new JSONObject()
+            .put("type", "object")
+            .put("properties", new JSONObject()
+                .put("scene", new JSONObject().put("type", "string").put("description", "当前酒馆场景名"))
+                .put("narrative", new JSONObject().put("type", "string").put("description", "一段完整的中文叙事正文，可包含引号与换行"))
+                .put("mood", new JSONObject().put("type", "string").put("enum", new JSONArray().put("calm").put("tense").put("cheerful")))
+                .put("tags", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string"))))
+            .put("required", new JSONArray().put("scene").put("narrative").put("mood"));
+        JSONObject tavernTool = new JSONObject()
+            .put("type", "function")
+            .put("function", new JSONObject()
+                .put("name", "render_tavern_scene")
+                .put("description", "酒馆结构化回合渲染工具：所有剧情正文与状态更新必须通过本工具提交。")
+                .put("parameters", tavernToolParams));
+
+        JSONObject toolReq = new JSONObject()
+            .put("model", primary)
+            .put("stream", true)
+            .put("stream_options", new JSONObject().put("include_usage", true))
+            .put("tools", new JSONArray().put(tavernTool))
+            .put("tool_choice", new JSONObject().put("type", "function").put("function", new JSONObject().put("name", "render_tavern_scene")))
+            .put("messages", new JSONArray()
+                .put(new JSONObject().put("role", "system").put("content", "你是酒馆主持人，必须调用 render_tavern_scene 提交回合。"))
+                .put(new JSONObject().put("role", "user").put("content", "主角推开雨夜酒馆木门，请输出一段约80字中文描写并调用工具。")));
+
+        String toolStreamRaw = readRawOnline("/v1/chat/completions", key, toolReq.toString(), 90000);
+        JSONObject toolParsed = parseSSE(toolStreamRaw);
+        JSONArray calls = toolParsed.optJSONArray("tool_calls");
+        check(toolParsed.optBoolean("done"), "tool stream missing [DONE]");
+        check("tool_calls".equals(toolParsed.optString("finish_reason")), "expected finish_reason=tool_calls, got " + toolParsed.optString("finish_reason"));
+        check(calls != null && calls.length() >= 1, "no tool calls received");
+        JSONObject firstCall = calls.getJSONObject(0);
+        String callId = firstCall.getString("id");
+        String callName = firstCall.getJSONObject("function").getString("name");
+        String callArgsStr = firstCall.getJSONObject("function").getString("arguments");
+        check(callId.length() > 0 && "render_tavern_scene".equals(callName), "bad tool call id/name: " + firstCall);
+        JSONObject parsedArgs = new JSONObject(callArgsStr);
+        check(parsedArgs.optString("scene").length() > 0 && parsedArgs.optString("narrative").length() > 0, "invalid tool args JSON: " + callArgsStr);
+        summary.put("tavernToolStream", new JSONObject()
+            .put("model", primary)
+            .put("call_id_nonempty", true)
+            .put("name", callName)
+            .put("args_valid_json", true)
+            .put("args_len", callArgsStr.length())
+            .put("has_signature", firstCall.has("extra_content"))
+            .put("finish_reason", toolParsed.optString("finish_reason"))
+            .put("usage", toolParsed.optJSONObject("usage")));
+
+        // 4. Multi-turn tool result round-trip (client omits extra_content signature to verify server-side signature restoration!).
+        JSONObject assistantTurn = new JSONObject()
+            .put("role", "assistant")
+            .put("content", JSONObject.NULL)
+            .put("tool_calls", new JSONArray().put(new JSONObject()
+                .put("id", callId)
+                .put("type", "function")
+                .put("function", new JSONObject().put("name", callName).put("arguments", callArgsStr))));
+        JSONObject toolResultTurn = new JSONObject()
+            .put("role", "tool")
+            .put("tool_call_id", callId)
+            .put("content", "{\"rendered\":true,\"secret_code\":\"TAVERN-9527\"}");
+        JSONObject round2Req = new JSONObject()
+            .put("model", primary)
+            .put("stream", true)
+            .put("tools", new JSONArray().put(tavernTool))
+            .put("tool_choice", "none")
+            .put("messages", new JSONArray()
+                .put(new JSONObject().put("role", "system").put("content", "你是酒馆主持人。"))
+                .put(new JSONObject().put("role", "user").put("content", "主角推开雨夜酒馆木门，请调用工具。"))
+                .put(assistantTurn)
+                .put(toolResultTurn)
+                .put(new JSONObject().put("role", "developer").put("content", "请直接用纯文本确认工具已成功渲染，并原样复述工具返回中的 secret_code。")));
+
+        String round2Raw = readRawOnline("/v1/chat/completions", key, round2Req.toString(), 90000);
+        JSONObject round2Parsed = parseSSE(round2Raw);
+        check(round2Parsed.optBoolean("done"), "round2 missing [DONE]");
+        check("stop".equals(round2Parsed.optString("finish_reason")), "round2 expected stop, got " + round2Parsed.optString("finish_reason"));
+        check(round2Parsed.optString("content").contains("TAVERN-9527"), "round2 did not observe tool result secret_code");
+        summary.put("multiTurnToolResult", new JSONObject()
+            .put("model", primary)
+            .put("observed_tool_result", true)
+            .put("finish_reason", round2Parsed.optString("finish_reason")));
+
+        // 5. Structured Output: json_schema (non-streaming) with $defs/$ref + usage check.
+        JSONObject schemaReq = new JSONObject()
+            .put("model", primary)
+            .put("stream", false)
+            .put("response_format", new JSONObject()
+                .put("type", "json_schema")
+                .put("json_schema", new JSONObject()
+                    .put("name", "npc_card")
+                    .put("strict", true)
+                    .put("schema", new JSONObject()
+                        .put("type", "object")
+                        .put("$defs", new JSONObject().put("Stat", new JSONObject()
+                            .put("type", "object")
+                            .put("properties", new JSONObject().put("hp", new JSONObject().put("type", "integer")).put("mp", new JSONObject().put("type", "integer")))
+                            .put("required", new JSONArray().put("hp").put("mp"))))
+                        .put("properties", new JSONObject()
+                            .put("name", new JSONObject().put("type", "string"))
+                            .put("stats", new JSONObject().put("$ref", "#/$defs/Stat")))
+                        .put("required", new JSONArray().put("name").put("stats")))))
+            .put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "生成一个酒馆老板娘的数值卡。")));
+        String schemaRaw = readRawOnline("/v1/chat/completions", key, schemaReq.toString(), 90000);
+        JSONObject schemaResp = parseBodyJson(schemaRaw);
+        String schemaContent = schemaResp.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+        JSONObject npc = new JSONObject(schemaContent);
+        check(npc.optString("name").length() > 0 && npc.getJSONObject("stats").has("hp"), "structured output failed schema: " + schemaContent);
+        summary.put("structuredJsonSchema", new JSONObject()
+            .put("model", primary)
+            .put("valid", true)
+            .put("has_usage", schemaResp.has("usage"))
+            .put("usage", schemaResp.optJSONObject("usage")));
+
+        // 6. Legacy functions + function_call (non-streaming).
+        JSONObject legacyReq = new JSONObject()
+            .put("model", primary)
+            .put("stream", false)
+            .put("functions", new JSONArray().put(new JSONObject()
+                .put("name", "roll_d20")
+                .put("description", "投掷二十面骰")
+                .put("parameters", new JSONObject()
+                    .put("type", "object")
+                    .put("properties", new JSONObject().put("reason", new JSONObject().put("type", "string")))
+                    .put("required", new JSONArray().put("reason")))))
+            .put("function_call", new JSONObject().put("name", "roll_d20"))
+            .put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "检定潜行")));
+        String legacyRaw = readRawOnline("/v1/chat/completions", key, legacyReq.toString(), 90000);
+        JSONObject legacyResp = parseBodyJson(legacyRaw);
+        JSONObject legacyChoice = legacyResp.getJSONArray("choices").getJSONObject(0);
+        JSONObject legacyFc = legacyChoice.getJSONObject("message").getJSONObject("function_call");
+        check("function_call".equals(legacyChoice.optString("finish_reason")) && "roll_d20".equals(legacyFc.optString("name")),
+            "legacy function_call failed: " + legacyResp);
+        summary.put("legacyFunctionCall", new JSONObject().put("model", primary).put("ok", true));
+
+        // 7. Cross-model verification on additional live models (up to 3 total models).
+        JSONArray extraModels = new JSONArray();
+        for (int i = 1; i < targets.size() && extraModels.length() < 2; i++) {
+            String m = targets.get(i);
+            JSONObject probe = new JSONObject().put("model", m);
+            try {
+                JSONObject mReq = new JSONObject()
+                    .put("model", m)
+                    .put("stream", false)
+                    .put("tools", new JSONArray().put(new JSONObject()
+                        .put("type", "function")
+                        .put("function", new JSONObject()
+                            .put("name", "ping_tool")
+                            .put("description", "Return pong")
+                            .put("parameters", new JSONObject()
+                                .put("type", "object")
+                                .put("properties", new JSONObject().put("note", new JSONObject().put("type", "string")))
+                                .put("required", new JSONArray().put("note"))))))
+                    .put("tool_choice", new JSONObject().put("type", "function").put("function", new JSONObject().put("name", "ping_tool")))
+                    .put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "请调用 ping_tool")));
+                String mRaw = readRawOnline("/v1/chat/completions", key, mReq.toString(), 90000);
+                JSONObject mResp = parseBodyJson(mRaw);
+                if (mResp.has("choices")) {
+                    JSONObject ch = mResp.getJSONArray("choices").getJSONObject(0);
+                    JSONObject msg = ch.getJSONObject("message");
+                    probe.put("status", "PASS");
+                    probe.put("finish_reason", ch.optString("finish_reason"));
+                    probe.put("tool_calls", msg.has("tool_calls") ? msg.getJSONArray("tool_calls").length() : 0);
+                    probe.put("has_reasoning", msg.optString("reasoning_content").length() > 0);
+                    probe.put("has_usage", mResp.has("usage"));
+                } else {
+                    probe.put("status", "ERROR");
+                    probe.put("error", mResp.optJSONObject("error"));
+                }
+            } catch (Exception ex) {
+                probe.put("status", "EXCEPTION");
+                probe.put("detail", ex.getClass().getSimpleName());
+            }
+            extraModels.put(probe);
+        }
+        summary.put("crossModelToolChecks", extraModels);
+
+        // 8. Final sanitized diagnostics snapshot.
+        JSONObject diag = remoteDiagnostics(key);
+        summary.put("diagnostics", new JSONObject()
+            .put("version", diag.optString("version"))
+            .put("mode", diag.optString("mode"))
+            .put("account_state", diag.optString("account_state"))
+            .put("last_usage_source", diag.optString("last_usage_source"))
+            .put("last_schema_mode", diag.optString("last_schema_mode"))
+            .put("successful", diag.optLong("successful"))
+            .put("failed", diag.optLong("failed")));
+
+        result.putString("onlineProtocolSummary", summary.toString());
+    }
+
+    private static String readRawOnline(String path, String key, String jsonBody, int timeoutMs) throws IOException {
+        byte[] request = jsonBody == null ? null : jsonBody.getBytes(StandardCharsets.UTF_8);
+        Socket socket = new Socket();
+        try {
+            socket.connect(new InetSocketAddress("127.0.0.1", 41891), 5000);
+            socket.setSoTimeout(timeoutMs);
+            String auth = key == null ? "" : "Authorization: Bearer " + key + "\r\n";
+            String headers = (request == null ? "GET " : "POST ") + path + " HTTP/1.1\r\n"
+                + "Host: 127.0.0.1:41891\r\nConnection: close\r\n" + auth
+                + "Content-Type: application/json\r\nContent-Length: " + (request == null ? 0 : request.length) + "\r\n\r\n";
+            OutputStream output = socket.getOutputStream();
+            output.write(headers.getBytes(StandardCharsets.US_ASCII));
+            if (request != null) output.write(request);
+            output.flush();
+            try (BufferedReader reader = reader(socket)) {
+                StringBuilder data = new StringBuilder();
+                for (String line; (line = reader.readLine()) != null; ) data.append(line).append('\n');
+                return data.toString();
+            }
+        } finally {
+            socket.close();
+        }
+    }
+
+    private static JSONObject parseBodyJson(String raw) throws Exception {
+        int sep = raw.indexOf("\n\n");
+        String body = sep >= 0 ? raw.substring(sep + 2).trim() : raw.trim();
+        int start = body.indexOf('{');
+        int end = body.lastIndexOf('}');
+        check(start >= 0 && end > start, "HTTP response missing JSON body: " + raw.substring(0, Math.min(raw.length(), 240)));
+        return new JSONObject(body.substring(start, end + 1));
+    }
+
+    private static JSONObject parseSSE(String raw) throws Exception {
+        StringBuilder content = new StringBuilder();
+        StringBuilder reasoning = new StringBuilder();
+        java.util.Map<Integer, JSONObject> calls = new java.util.TreeMap<>();
+        String finishReason = "";
+        boolean done = false;
+        JSONObject usage = null;
+        for (String line : raw.split("\n")) {
+            if (!line.startsWith("data: ")) continue;
+            String payload = line.substring(6).trim();
+            if ("[DONE]".equals(payload)) {
+                done = true;
+                continue;
+            }
+            JSONObject obj = new JSONObject(payload);
+            if (obj.has("usage") && !obj.isNull("usage")) {
+                usage = obj.getJSONObject("usage");
+            }
+            JSONArray choices = obj.optJSONArray("choices");
+            if (choices == null || choices.length() == 0) continue;
+            JSONObject choice = choices.getJSONObject(0);
+            if (!choice.isNull("finish_reason") && choice.optString("finish_reason").length() > 0) {
+                finishReason = choice.getString("finish_reason");
+            }
+            JSONObject delta = choice.optJSONObject("delta");
+            if (delta == null) continue;
+            if (delta.has("content") && !delta.isNull("content")) content.append(delta.getString("content"));
+            if (delta.has("reasoning_content") && !delta.isNull("reasoning_content")) reasoning.append(delta.getString("reasoning_content"));
+            JSONArray tcs = delta.optJSONArray("tool_calls");
+            if (tcs != null) {
+                for (int i = 0; i < tcs.length(); i++) {
+                    JSONObject td = tcs.getJSONObject(i);
+                    int idx = td.optInt("index", i);
+                    JSONObject acc = calls.get(idx);
+                    if (acc == null) {
+                        acc = new JSONObject().put("id", "").put("type", "function")
+                            .put("function", new JSONObject().put("name", "").put("arguments", ""));
+                        calls.put(idx, acc);
+                    }
+                    if (td.optString("id").length() > 0) acc.put("id", td.getString("id"));
+                    if (td.has("extra_content")) acc.put("extra_content", td.getJSONObject("extra_content"));
+                    JSONObject fn = td.optJSONObject("function");
+                    if (fn != null) {
+                        JSONObject accFn = acc.getJSONObject("function");
+                        if (fn.optString("name").length() > 0) accFn.put("name", fn.getString("name"));
+                        if (fn.has("arguments") && !fn.isNull("arguments")) {
+                            accFn.put("arguments", accFn.getString("arguments") + fn.getString("arguments"));
+                        }
+                    }
+                }
+            }
+        }
+        JSONArray callList = new JSONArray();
+        for (JSONObject c : calls.values()) callList.put(c);
+        JSONObject out = new JSONObject()
+            .put("done", done)
+            .put("finish_reason", finishReason)
+            .put("content", content.toString())
+            .put("reasoning", reasoning.toString())
+            .put("tool_calls", callList);
+        if (usage != null) out.put("usage", usage);
+        return out;
     }
 
     private static void check(boolean ok, String failure) {
