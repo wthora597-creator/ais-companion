@@ -38,6 +38,8 @@ type Diagnostic struct {
 	LastError            string            `json:"last_error"`
 	Cleanup              string            `json:"cleanup"`
 	FixtureSessionActive bool              `json:"fixture_session_active"`
+	AccountState         string            `json:"account_state"`
+	OnlineModels         int               `json:"online_models"`
 	Memory               map[string]uint64 `json:"memory,omitempty"`
 }
 
@@ -59,7 +61,7 @@ func IdleDiagnostics() Diagnostic {
 	return Diagnostic{
 		Service: "ais-companion", Version: core.Version, CoreVersion: core.VersionDescription,
 		ABI: abi, Engine: core.EngineName, Mode: "offline-fixture", State: "stopped", SpiderMonkey: spiderMonkey,
-		RequestPath: "none", Cleanup: "not_started",
+		RequestPath: "none", Cleanup: "not_started", AccountState: string(core.AccountEmpty),
 	}
 }
 
@@ -68,6 +70,15 @@ func (s *Service) Diagnostics() Diagnostic {
 	snapshot := s.diag
 	s.diagMu.Unlock()
 	snapshot.FixtureSessionActive = s.fixtureSessionContext() != nil
+	acct := s.AccountInfo()
+	snapshot.AccountState = string(acct.State)
+	if acct.Online {
+		snapshot.OnlineModels = acct.ModelCount
+		snapshot.Mode = "online"
+	} else {
+		snapshot.OnlineModels = 0
+		snapshot.Mode = "offline-fixture"
+	}
 	samples := []metrics.Sample{
 		{Name: "/memory/classes/heap/objects:bytes"},
 		{Name: "/memory/classes/heap/free:bytes"},

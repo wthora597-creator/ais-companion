@@ -1,0 +1,2 @@
+INSTRUMENTATION_RESULT: managedAccount=JNI import, Keystore at rest and restore, streamed logout, authentication failure, and no credential in API/diagnostics passed
+INSTRUMENTATION_CODE: -1

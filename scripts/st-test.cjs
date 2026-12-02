@@ -9,6 +9,8 @@ const { chromium, devices } = require('playwright');
 const root = path.resolve(__dirname, '..');
 const host = 'http://127.0.0.1:18751';
 const companion = 'http://127.0.0.1:41891';
+const managed = process.env.AIS_PROBE_ACCOUNT === '1';
+const model = managed ? 'ais-account-mock' : 'ais-offline';
 
 async function startWorker(key) {
     const worker = spawn(process.env.AIS_PROBE_SERVICE || path.join(root, 'dist/windows-0.2.0/ais-service.exe'),
@@ -17,6 +19,15 @@ async function startWorker(key) {
     worker.stdin.write(JSON.stringify({ pairingKey: key }) + '\n');
     const [ready] = await once(worker.stdout, 'data');
     assert.equal(ready.toString().trim(), 'ready ' + companion + '/v1');
+    if (managed) {
+        const sample = JSON.stringify({
+            cookies: [{ name: 'ais_mock_session', value: 'valid', domain: 'ais-companion.invalid', path: '/', expires: -1 }],
+            origins: [],
+        });
+        const response = once(worker.stdout, 'data');
+        worker.stdin.write('account_load ' + Buffer.from(sample).toString('base64') + '\n');
+        assert.equal((await response)[0].toString().trim(), 'account_result mock_ready');
+    }
     return async () => { worker.stdin.end(); await exited; };
 }
 
@@ -79,7 +90,8 @@ async function test() {
         await act(apiDrawer);
         await page.locator('#api_key_custom').fill(key);
         await act(page.locator('#api_button_openai'));
-        await page.locator('#model_custom_select option[value="ais-offline"]').waitFor({ state:'attached' });
+        await page.locator(`#model_custom_select option[value="${model}"]`).waitFor({ state:'attached' });
+        if (managed) await page.locator('#model_custom_select').selectOption(model);
         const result = await page.evaluate(async () => {
             const { sendOpenAIRequest } = await import('/scripts/openai.js');
             const run = (prompt, signal) => sendOpenAIRequest('normal', typeof prompt === 'string'
@@ -134,11 +146,24 @@ async function test() {
             return text;
         });
         assert.equal(reconnected, '本地响应🙂');
+        let authenticationFailure = false;
+        if (managed) {
+            authenticationFailure = await page.evaluate(async () => {
+                const { sendOpenAIRequest } = await import('/scripts/openai.js');
+                try {
+                    await sendOpenAIRequest('normal', [{ role: 'user', content: '[ais-test:auth-expired]' }]);
+                    return false;
+                } catch (error) {
+                    return /403|模拟认证已失效/.test(error.message);
+                }
+            });
+            assert(authenticationFailure, 'ST did not return an explicit authentication failure');
+        }
         const fixtureSecretStoredInPlainJSON = fs.readFileSync(path.join(profile,'default-user/secrets.json'),'utf8').includes(key);
         const diagnostics = await fetch(companion + '/v1/diagnostics', { headers:{ Authorization:`Bearer ${key}` } });
         const report = diagnostics.ok ? await diagnostics.json() : {};
         console.log(JSON.stringify({ environment:mobile ? 'Windows Chromium mobile viewport and touch' : 'Windows Chromium',
-            extension:'0.2.0', host:'ST 1.19.1', model:'ais-offline', preservedOtherEndpoint:true,
+            extension:'0.2.0', host:'ST 1.19.1', model, preservedOtherEndpoint:true, authenticationFailure,
             configuredThroughUI:true, ...result, unavailableDetected:true, reconnected, fixtureSecretStoredInPlainJSON,
             companionVersion:report.version, coreVersion:report.core_version, engine:report.engine }));
     } finally {

@@ -1,0 +1,4 @@
+INSTRUMENTATION_RESULT: managedAccount=virtual session saved
+INSTRUMENTATION_CODE: -1
+INSTRUMENTATION_RESULT: managedAccount=app cold restart restored the Keystore-backed session and cleared it afterward
+INSTRUMENTATION_CODE: -1

@@ -1,0 +1,497 @@
+//go:build mag
+
+package core
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Mag1cFall/AIStudio2API/internal/aistudio"
+	"github.com/Mag1cFall/AIStudio2API/internal/camoufoxnative"
+)
+
+const mockAccountID = "companion-mock-account"
+const onlineAccountID = "companion-online-account"
+
+// ConnectOnlineHook can be set by unit tests to intercept live network startup.
+var ConnectOnlineHook func(context.Context, []byte, RuntimeConfig) (AccountState, AccountRuntime)
+
+func CheckAccount(input []byte) AccountState {
+	state, _ := parseAccount(input)
+	return state
+}
+
+// PrepareAccount validates input synchronously. Mock sessions become active
+// immediately; valid Google sessions return AccountVerifying so the caller can
+// launch ConnectOnlineAccount asynchronously without blocking UI threads.
+func PrepareAccount(input []byte) (AccountState, AccountRuntime) {
+	state, storage := parseAccount(input)
+	switch state {
+	case AccountMockReady:
+		return state, openMockRuntime(storage)
+	case AccountStored:
+		return AccountVerifying, nil
+	default:
+		return state, nil
+	}
+}
+
+// OpenAccount keeps compatibility for synchronous mock opening; for real Google
+// sessions it returns AccountVerifying and requires ConnectOnlineAccount.
+func OpenAccount(input []byte) (AccountState, AccountRuntime) {
+	return PrepareAccount(input)
+}
+
+func openMockRuntime(storage aistudio.StorageState) AccountRuntime {
+	account := &aistudio.Account{
+		ID:           mockAccountID,
+		Config:       aistudio.DefaultAccountConfig(mockAccountID),
+		StorageState: storage,
+		Models:       []aistudio.Model{{ID: AccountModel}},
+		State:        aistudio.AccountReady,
+	}
+	pool := aistudio.NewAccountPool([]*aistudio.Account{account}, 1)
+	wire := transport{accountID: mockAccountID, mockAuth: true}
+	client := aistudio.NewClient(aistudio.ClientOptions{Transport: wire, Protected: wire})
+	client.CompanionSetOfflineModel(account.ID, AccountModel)
+	return &mockAccountRuntime{account: account, pool: pool, client: client}
+}
+
+// ConnectOnlineAccount verifies real Google credentials against AI Studio using
+// Mag's SpiderMonkey WAA runtime, fetches the real model catalog, and keeps
+// StorageState strictly in memory (never writing plaintext cookies to disk).
+func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) (AccountState, AccountRuntime) {
+	if hook := ConnectOnlineHook; hook != nil {
+		return hook(ctx, input, cfg)
+	}
+	state, parsed := parseAccount(input)
+	if state != AccountStored {
+		return state, nil
+	}
+	cacheRoot := strings.TrimSpace(cfg.CacheDir)
+	if cacheRoot == "" {
+		cacheRoot = filepath.Join(os.TempDir(), "ais-companion-cache")
+	}
+	var suffix [6]byte
+	_, _ = rand.Read(suffix[:])
+	accountDir := filepath.Join(cacheRoot, "acct-"+hex.EncodeToString(suffix[:]))
+	if err := os.MkdirAll(accountDir, 0o700); err != nil {
+		return AccountNetworkError, nil
+	}
+	storagePath := filepath.Join(accountDir, aistudio.StorageStateName)
+	aistudio.CompanionRegisterMemoryStorage(storagePath, parsed)
+
+	cleanupPartial := func() {
+		aistudio.CompanionUnregisterMemoryStorage(storagePath)
+		_ = os.RemoveAll(accountDir)
+	}
+
+	proxyURL := resolveProxy(cfg.Proxy)
+	accCfg := aistudio.DefaultAccountConfig(onlineAccountID)
+	accCfg.Proxy = proxyURL
+	accCfg.Locale = "en-US"
+	accCfg.Timezone = "UTC"
+
+	account := &aistudio.Account{
+		ID:           onlineAccountID,
+		Config:       accCfg,
+		StoragePath:  storagePath,
+		StorageState: parsed,
+		State:        aistudio.AccountReady,
+	}
+	pool := aistudio.NewAccountPool([]*aistudio.Account{account}, 1)
+
+	provider := &singleWorkerProvider{
+		accountID:   onlineAccountID,
+		storagePath: storagePath,
+		proxy:       proxyURL,
+		locale:      accCfg.Locale,
+		timezone:    accCfg.Timezone,
+	}
+
+	httpTransport, err := aistudio.NewMakerSuiteHTTPTransport(aistudio.HTTPTransportOptions{
+		Pool:        pool,
+		Signer:      aistudio.NewSigner(),
+		Headers:     provider,
+		GlobalProxy: proxyURL,
+	})
+	if err != nil {
+		cleanupPartial()
+		return AccountNetworkError, nil
+	}
+	protectedTransport := aistudio.NewWorkerProtectedTransport(aistudio.WorkerProtectedTransportOptions{
+		Transport:    httpTransport,
+		Workers:      provider,
+		SetupTimeout: 90 * time.Second,
+	})
+	client := aistudio.NewClient(aistudio.ClientOptions{
+		Transport:       httpTransport,
+		Protected:       protectedTransport,
+		ContextProvider: aistudio.NewPoolRequestContextProvider(pool),
+		Pages:           provider,
+		Static:          httpTransport,
+	})
+
+	initCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+
+	worker, err := provider.start(initCtx, aistudio.CompanionBootstrapModel())
+	if err != nil {
+		httpTransport.CloseIdleConnections()
+		cleanupPartial()
+		return classifyVerifyError(ctx, err), nil
+	}
+
+	models, err := applyLiveCatalog(initCtx, pool, client, account, worker)
+	if err != nil {
+		provider.close()
+		httpTransport.CloseIdleConnections()
+		cleanupPartial()
+		return classifyVerifyError(ctx, err), nil
+	}
+	if len(models) == 0 {
+		provider.close()
+		httpTransport.CloseIdleConnections()
+		cleanupPartial()
+		return AccountNetworkError, nil
+	}
+
+	rt := &onlineAccountRuntime{
+		account:       account,
+		pool:          pool,
+		client:        client,
+		httpTransport: httpTransport,
+		provider:      provider,
+		storagePath:   storagePath,
+		accountDir:    accountDir,
+		models:        models,
+	}
+	return AccountOnlineReady, rt
+}
+
+func applyLiveCatalog(
+	ctx context.Context,
+	pool *aistudio.AccountPool,
+	client *aistudio.Client,
+	account *aistudio.Account,
+	worker *aistudio.NativeWorker,
+) ([]ModelInfo, error) {
+	lease, err := pool.AcquireAccount(ctx, account.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = lease.Release() }()
+	tier, rawModels, err := client.ApplyPageCatalog(aistudio.ContextWithAccountLease(ctx, lease), account.ID, worker.PageCatalog())
+	if err != nil {
+		return nil, err
+	}
+	chatModels := aistudio.CompanionFilterChatModels(rawModels)
+	if len(chatModels) == 0 {
+		chatModels = rawModels
+	}
+	account.BenefitTier = tier
+	account.Models = chatModels
+	list := make([]ModelInfo, 0, len(chatModels))
+	for _, m := range chatModels {
+		list = append(list, ModelInfo{ID: m.ID, OwnedBy: "google"})
+	}
+	return list, nil
+}
+
+func classifyVerifyError(parentCtx context.Context, err error) AccountState {
+	if parentCtx != nil && parentCtx.Err() != nil {
+		return AccountEmpty
+	}
+	if aistudio.CompanionIsAuthError(err) {
+		return AccountExpired
+	}
+	if aistudio.CompanionIsRestrictedError(err) {
+		return AccountRestricted
+	}
+	return AccountNetworkError
+}
+
+func parseAccount(input []byte) (AccountState, aistudio.StorageState) {
+	var state aistudio.StorageState
+	if len(input) == 0 || len(input) > MaxAccountBytes {
+		return AccountInvalid, state
+	}
+	text := bytes.TrimSpace(bytes.TrimPrefix(input, []byte("\xef\xbb\xbf")))
+	if len(text) == 0 {
+		return AccountInvalid, state
+	}
+	if text[0] == '{' {
+		if json.Unmarshal(text, &state) != nil {
+			return AccountInvalid, aistudio.StorageState{}
+		}
+		if _, exists, _ := state.AuthExtension(); exists || state.HasBoundCookie() {
+			return AccountUnsupported, aistudio.StorageState{}
+		}
+		if mockStorage(state) {
+			if state.Cookies[0].Value == "expired" {
+				return AccountExpired, aistudio.StorageState{}
+			}
+			return AccountMockReady, state
+		}
+		for _, cookie := range state.Cookies {
+			if !googleDomain(cookie.Domain) {
+				return AccountInvalid, aistudio.StorageState{}
+			}
+		}
+	}
+	parsed, err := aistudio.ParseCookieText(string(text))
+	if parsed.HasBoundCookie() {
+		return AccountUnsupported, aistudio.StorageState{}
+	}
+	if err != nil || len(parsed.Cookies) == 0 {
+		return AccountInvalid, aistudio.StorageState{}
+	}
+	for _, origin := range parsed.Origins {
+		u, err := url.Parse(origin.Origin)
+		if err != nil || u.Scheme != "https" || u.User != nil || !googleDomain(u.Hostname()) {
+			return AccountInvalid, aistudio.StorageState{}
+		}
+	}
+	return AccountStored, parsed
+}
+
+func googleDomain(domain string) bool {
+	domain = strings.TrimPrefix(strings.ToLower(domain), ".")
+	return domain == "google.com" || strings.HasSuffix(domain, ".google.com")
+}
+
+func mockStorage(state aistudio.StorageState) bool {
+	if len(state.Cookies) != 1 || len(state.Origins) != 0 || state.Validate() != nil {
+		return false
+	}
+	cookie := state.Cookies[0]
+	return cookie.Domain == "ais-companion.invalid" && cookie.Name == "ais_mock_session" &&
+		cookie.Path == "/" && cookie.Expires == -1 &&
+		(cookie.Value == "valid" || cookie.Value == "expired")
+}
+
+// singleWorkerProvider adapts one SpiderMonkey NativeWorker to Mag's
+// ProtectedPreparerProvider, ProtocolHeaderProvider, and PageCatalogProvider.
+type singleWorkerProvider struct {
+	mu          sync.Mutex
+	accountID   string
+	storagePath string
+	proxy       string
+	locale      string
+	timezone    string
+	worker      *aistudio.NativeWorker
+	closed      bool
+}
+
+func (p *singleWorkerProvider) start(ctx context.Context, model string) (*aistudio.NativeWorker, error) {
+	options := camoufoxnative.Options{
+		StorageStatePath: p.storagePath,
+		Proxy:            p.proxy,
+		Locale:           p.locale,
+		Timezone:         p.timezone,
+		Model:            model,
+	}
+	worker, err := aistudio.NewSpiderMonkeyWorker(ctx, p.accountID, options)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		_ = worker.Close()
+		return nil, context.Canceled
+	}
+	p.worker = worker
+	p.mu.Unlock()
+	return worker, nil
+}
+
+func (p *singleWorkerProvider) current() (*aistudio.NativeWorker, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.worker == nil {
+		return nil, errors.New("online worker closed")
+	}
+	return p.worker, nil
+}
+
+func (p *singleWorkerProvider) reload(ctx context.Context) (*aistudio.NativeWorker, error) {
+	worker, err := p.current()
+	if err != nil {
+		return nil, err
+	}
+	if err := worker.Reload(ctx); err != nil {
+		return nil, err
+	}
+	return worker, nil
+}
+
+func (p *singleWorkerProvider) Worker(_ context.Context, _ string, _ string) (aistudio.ProtectedPreparer, error) {
+	return p.current()
+}
+
+func (p *singleWorkerProvider) ProtocolHeaders(ctx context.Context, accountID string) (http.Header, error) {
+	worker, err := p.current()
+	if err != nil {
+		return nil, err
+	}
+	return worker.ProtocolHeaders(ctx, accountID)
+}
+
+func (p *singleWorkerProvider) PageCatalog(ctx context.Context, _ string, reload bool) (camoufoxnative.PageCatalog, error) {
+	worker, err := p.current()
+	if err != nil {
+		return camoufoxnative.PageCatalog{}, err
+	}
+	if reload {
+		if err := worker.Reload(ctx); err != nil {
+			return camoufoxnative.PageCatalog{}, err
+		}
+	}
+	return worker.PageCatalog(), nil
+}
+
+func (p *singleWorkerProvider) close() {
+	p.mu.Lock()
+	p.closed = true
+	worker := p.worker
+	p.worker = nil
+	p.mu.Unlock()
+	if worker != nil {
+		_ = worker.Close()
+	}
+}
+
+type onlineAccountRuntime struct {
+	mu            sync.RWMutex
+	account       *aistudio.Account
+	pool          *aistudio.AccountPool
+	client        *aistudio.Client
+	httpTransport *aistudio.MakerSuiteHTTPTransport
+	provider      *singleWorkerProvider
+	storagePath   string
+	accountDir    string
+	models        []ModelInfo
+	closeOnce     sync.Once
+}
+
+func (r *onlineAccountRuntime) Online() bool { return true }
+
+func (r *onlineAccountRuntime) Models() []ModelInfo {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return append([]ModelInfo(nil), r.models...)
+}
+
+func (r *onlineAccountRuntime) Generate(
+	ctx context.Context,
+	model string,
+	messages []Message,
+	opts GenerateOptions,
+	emit func(StreamChunk) error,
+) (string, error) {
+	lease, err := r.pool.AcquireAccount(ctx, r.account.ID)
+	if err != nil {
+		return "", mapUpstreamError(err)
+	}
+	defer func() { _ = lease.Release() }()
+	leaseCtx := aistudio.ContextWithAccountLease(ctx, lease)
+	finish, err := generateMag(leaseCtx, r.client, lease.Account().ID, model, messages, opts, true, emit)
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
+		!errors.Is(err, ErrAccountExpired) && !errors.Is(err, ErrAccountRestricted) &&
+		!errors.Is(err, ErrQuota) && !errors.Is(err, ErrContextOverflow) {
+		if worker, werr := r.provider.current(); werr == nil && worker.State().Phase == aistudio.WorkerFailed {
+			reloadCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+			_ = worker.Reload(reloadCtx)
+			cancel()
+		}
+	}
+	return finish, err
+}
+
+func (r *onlineAccountRuntime) Refresh(ctx context.Context) (AccountState, error) {
+	refreshCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	worker, err := r.provider.reload(refreshCtx)
+	if err != nil {
+		state := classifyVerifyError(ctx, err)
+		return state, mapUpstreamError(err)
+	}
+	models, err := applyLiveCatalog(refreshCtx, r.pool, r.client, r.account, worker)
+	if err != nil {
+		state := classifyVerifyError(ctx, err)
+		return state, mapUpstreamError(err)
+	}
+	if len(models) == 0 {
+		return AccountNetworkError, ErrNetwork
+	}
+	r.mu.Lock()
+	r.models = models
+	r.mu.Unlock()
+	return AccountOnlineReady, nil
+}
+
+func (r *onlineAccountRuntime) Close() {
+	r.closeOnce.Do(func() {
+		r.provider.close()
+		if r.httpTransport != nil {
+			r.httpTransport.CloseIdleConnections()
+		}
+		aistudio.CompanionUnregisterMemoryStorage(r.storagePath)
+		if r.account != nil {
+			r.account.StorageState = aistudio.StorageState{}
+		}
+		if r.accountDir != "" {
+			_ = os.RemoveAll(r.accountDir)
+		}
+	})
+}
+
+type mockAccountRuntime struct {
+	account *aistudio.Account
+	pool    *aistudio.AccountPool
+	client  *aistudio.Client
+}
+
+func (s *mockAccountRuntime) Online() bool { return false }
+
+func (s *mockAccountRuntime) Models() []ModelInfo {
+	return []ModelInfo{{ID: s.account.Models[0].ID, OwnedBy: "local-mock"}}
+}
+
+func (s *mockAccountRuntime) Generate(
+	ctx context.Context,
+	model string,
+	messages []Message,
+	opts GenerateOptions,
+	emit func(StreamChunk) error,
+) (string, error) {
+	lease, err := s.pool.AcquireAccount(ctx, s.account.ID)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = lease.Release() }()
+	return generateMag(ctx, s.client, lease.Account().ID, model, messages, opts, false, emit)
+}
+
+func (s *mockAccountRuntime) Refresh(_ context.Context) (AccountState, error) {
+	return AccountMockReady, nil
+}
+
+func (s *mockAccountRuntime) Close() {
+	if s.account != nil {
+		s.account.StorageState = aistudio.StorageState{}
+	}
+	s.account, s.pool, s.client = nil, nil, nil
+}

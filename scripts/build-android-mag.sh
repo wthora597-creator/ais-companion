@@ -22,6 +22,7 @@ if [[ $(git -C "$mag" rev-parse HEAD) != "$expected" ]]; then
     exit 1
 fi
 cp "$repo/native/mag/companion_offline.go.txt" "$mag/internal/aistudio/companion_offline.go"
+cp "$repo/native/mag/companion_online.go.txt" "$mag/internal/aistudio/companion_online.go"
 output="$repo/.work/android-mag"
 mkdir -p "$output" "$(dirname "$result")"
 python3 - "$mag" "$output" "$go_arch" <<'PY'
@@ -39,7 +40,23 @@ data = data.replace('#include <stdlib.h>', f'''#cgo android,{arch} CXXFLAGS: -DX
 #cgo android,{arch} LDFLAGS: -ljs_static -ljsrust -lc++_static -lc++abi -lm -ldl -llog -landroid
 #include <stdlib.h>''', 1)
 patched.write_text(data)
-overlay = {str(source): str(patched)}
+auth_src = mag / 'internal/aistudio/auth.go'
+auth_patched = work / 'auth-companion.go'
+auth_text = auth_src.read_text()
+load_sig = 'func LoadStorageState(filePath string) (StorageState, error) {'
+write_sig = 'func WriteStorageState(filePath string, state StorageState) error {'
+assert load_sig in auth_text and write_sig in auth_text, 'Unexpected Mag auth.go structure'
+auth_text = auth_text.replace(
+    load_sig,
+    load_sig + '\n\tif state, ok := companionLoadMemoryStorage(filePath); ok {\n\t\treturn state, nil\n\t}',
+    1,
+).replace(
+    write_sig,
+    write_sig + '\n\tif err := state.Validate(); err != nil {\n\t\treturn err\n\t}\n\tif companionWriteMemoryStorage(filePath, state) {\n\t\treturn nil\n\t}',
+    1,
+)
+auth_patched.write_text(auth_text)
+overlay = {str(source): str(patched), str(auth_src): str(auth_patched)}
 if os.environ.get('AIS_ANDROID_VM_PROBE') == 'trace':
     original = source.with_name('mozjs.cpp')
     traced = work / 'mozjs-android-probe.cpp'

@@ -5,11 +5,13 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/fixture"
 	"github.com/Mag1cFall/AIStudio2API/internal/aistudio"
@@ -19,20 +21,32 @@ import (
 const account = "offline-companion"
 const VersionDescription = "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2"
 const EngineName = "mag-client-spidermonkey-fixture"
+const OnlineEngineName = "mag-client-spidermonkey-online"
 const HasSpiderMonkey = true
 
-type transport struct{}
+type transport struct {
+	accountID string
+	mockAuth  bool
+}
 
 func (transport) Do(context.Context, aistudio.RPCRequest) (*aistudio.RPCResponse, error) {
 	return nil, errors.New("unexpected fixture RPC")
 }
 
-func (transport) DoProtected(ctx context.Context, input aistudio.GenerateRequest, wire aistudio.RPCRequest) (*aistudio.RPCResponse, error) {
-	if input.AccountID != account || wire.Method != "GenerateContent" || !wire.Streaming {
+func (t transport) DoProtected(ctx context.Context, input aistudio.GenerateRequest, wire aistudio.RPCRequest) (*aistudio.RPCResponse, error) {
+	if input.AccountID != t.accountID || wire.Method != "GenerateContent" || !wire.Streaming {
 		return nil, errors.New("unexpected fixture generation")
 	}
 	last := input.Contents[len(input.Contents)-1]
-	mode := fixture.Mode(last.Parts[len(last.Parts)-1].Text)
+	prompt := last.Parts[len(last.Parts)-1].Text
+	if t.mockAuth && strings.TrimSpace(prompt) == "[ais-test:auth-expired]" {
+		return &aistudio.RPCResponse{
+			StatusCode: http.StatusUnauthorized,
+			Header:     http.Header{"Content-Type": []string{aistudio.JSONProtobufContentType}},
+			Body:       io.NopCloser(strings.NewReader(`[16,"mock session expired"]`)),
+		}, nil
+	}
+	mode := fixture.Mode(prompt)
 	if mode == "quota" {
 		return &aistudio.RPCResponse{
 			StatusCode: http.StatusTooManyRequests,
@@ -57,7 +71,8 @@ func New() (Generator, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := aistudio.NewClient(aistudio.ClientOptions{Transport: transport{}, Protected: transport{}})
+	wire := transport{accountID: account}
+	client := aistudio.NewClient(aistudio.ClientOptions{Transport: wire, Protected: wire})
 	client.CompanionSetOfflineModel(account, Model)
 	return &magFixture{client: client, closeVM: closeVM}, nil
 }
@@ -66,55 +81,160 @@ func (e *magFixture) Name() string { return EngineName }
 func (e *magFixture) Close()       { e.closeVM() }
 
 func (e *magFixture) Generate(ctx context.Context, messages []Message, emit func(string) error) (string, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	return generateMag(ctx, e.client, account, Model, messages, GenerateOptions{}, false, func(chunk StreamChunk) error {
+		if chunk.Text == "" {
+			return nil
+		}
+		return emit(chunk.Text)
+	})
+}
+
+func buildGenerateRequest(accountID, model string, messages []Message, opts GenerateOptions, online bool) aistudio.GenerateRequest {
 	input := aistudio.GenerateRequest{
-		Model: Model, AccountID: account, Contents: make([]aistudio.Content, 0, len(messages)),
+		ID:        fmt.Sprintf("ais-%x", time.Now().UnixNano()),
+		Model:     model,
+		AccountID: accountID,
+		Contents:  make([]aistudio.Content, 0, len(messages)),
+		Config: aistudio.GenerationConfig{
+			Temperature:     opts.Temperature,
+			TopP:            opts.TopP,
+			TopK:            opts.TopK,
+			MaxOutputTokens: opts.MaxTokens,
+			StopSequences:   opts.Stop,
+			ReasoningEffort: opts.ReasoningEffort,
+		},
 	}
 	for _, message := range messages {
-		if message.Role == "system" {
-			input.System = append(input.System, message.Content)
+		text := message.Content
+		if message.Name != "" && text != "" {
+			text = message.Name + ": " + text
+		}
+		if message.Role == "system" || message.Role == "developer" {
+			if len(input.Contents) == 0 || !online {
+				if text != "" {
+					input.System = append(input.System, text)
+				}
+			} else if text != "" {
+				// Mid-conversation system/developer notes (e.g. SillyTavern Author's Note)
+				// are attached as user context so upstream preserves their position.
+				input.Contents = append(input.Contents, aistudio.Content{
+					Role:  aistudio.RoleUser,
+					Parts: []aistudio.Part{{Text: text}},
+				})
+			}
 			continue
 		}
 		role := aistudio.RoleUser
 		if message.Role == "assistant" {
 			role = aistudio.RoleAssistant
 		}
-		input.Contents = append(input.Contents, aistudio.Content{Role: role, Parts: []aistudio.Part{{Text: message.Content}}})
+		input.Contents = append(input.Contents, aistudio.Content{
+			Role:  role,
+			Parts: []aistudio.Part{{Text: text}},
+		})
 	}
-	events, err := e.client.Generate(ctx, input)
-	if err != nil {
-		var rpcErr *aistudio.RPCError
-		if errors.As(err, &rpcErr) && rpcErr.HTTPStatus() == http.StatusTooManyRequests {
-			return "", ErrQuota
+	if online {
+		input = aistudio.CompanionPrepareOnlineRequest(input)
+	}
+	return input
+}
+
+func mapUpstreamError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if aistudio.CompanionIsAuthError(err) {
+		return ErrAccountExpired
+	}
+	if aistudio.CompanionIsRestrictedError(err) {
+		return ErrAccountRestricted
+	}
+	if aistudio.CompanionIsQuotaError(err) {
+		return ErrQuota
+	}
+	if aistudio.CompanionIsContextOverflow(err) {
+		return ErrContextOverflow
+	}
+	if errors.Is(err, aistudio.ErrModelNotFound) {
+		return ErrModelNotFound
+	}
+	if aistudio.CompanionIsNetworkError(err) {
+		return ErrNetwork
+	}
+	return ErrUpstream
+}
+
+func normalizeFinishReason(reason string) string {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "":
+		return ""
+	case "max_tokens", "continuation", "length":
+		return "length"
+	case "safety", "recitation", "blocklist", "prohibited_content", "spii", "content_filter":
+		return "content_filter"
+	default:
+		if strings.HasPrefix(strings.ToLower(reason), "provider_") {
+			return "content_filter"
 		}
-		return "", err
+		return "stop"
+	}
+}
+
+func generateMag(
+	ctx context.Context,
+	client *aistudio.Client,
+	accountID, model string,
+	messages []Message,
+	opts GenerateOptions,
+	online bool,
+	emit func(StreamChunk) error,
+) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	input := buildGenerateRequest(accountID, model, messages, opts, online)
+	events, err := client.Generate(ctx, input)
+	if err != nil {
+		return "", mapUpstreamError(err)
 	}
 	var finish string
+	var streamErr error
 	for event := range events {
-		if err != nil {
+		if streamErr != nil {
 			continue
 		} // Drain the upstream producer before releasing the engine.
 		switch event.Kind {
 		case aistudio.EventError:
-			err = event.Err
-			if err == nil {
-				err = errors.New("fixture stream failed")
+			if event.Err != nil {
+				streamErr = mapUpstreamError(event.Err)
+			} else {
+				streamErr = ErrUpstream
 			}
 		case aistudio.EventText:
-			err = emit(event.Text)
+			if event.Text != "" {
+				streamErr = emit(StreamChunk{Text: event.Text})
+			}
+		case aistudio.EventReasoning:
+			if event.Text != "" {
+				streamErr = emit(StreamChunk{Reasoning: event.Text})
+			}
 		case aistudio.EventFinish:
-			finish = event.FinishReason
+			finish = normalizeFinishReason(event.FinishReason)
 		}
-		if err != nil {
+		if streamErr != nil {
 			cancel()
 		}
 	}
-	if err != nil {
-		return "", err
+	if streamErr != nil {
+		return "", streamErr
 	}
 	if finish == "" {
-		return "", ctx.Err()
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", ErrUpstream
 	}
 	return finish, nil
 }

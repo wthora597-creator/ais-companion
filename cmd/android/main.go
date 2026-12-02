@@ -9,11 +9,21 @@ import "C"
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
 	"sync"
+	_ "time/tzdata"
+	"unsafe"
 
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/core"
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/localapi"
 )
+
+func init() {
+	// Never leak upstream internal logs, cookies, or URLs into Android logcat/stderr.
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
 
 var owner struct {
 	sync.Mutex
@@ -22,14 +32,27 @@ var owner struct {
 }
 
 //export aisStart
-func aisStart(key *C.char, expiresAtMillis C.longlong) C.int {
+func aisStart(key *C.char, expiresAtMillis C.longlong, cacheDir *C.char, proxy *C.char) C.int {
 	owner.Lock()
 	defer owner.Unlock()
 	if owner.service != nil {
 		owner.service.SetFixtureSession(int64(expiresAtMillis))
 		return 0
 	}
-	service, err := localapi.StartWithFixtureSession(core.Address, C.GoString(key), int64(expiresAtMillis))
+	var cachePath, proxyURL string
+	if cacheDir != nil {
+		cachePath = C.GoString(cacheDir)
+	}
+	if proxy != nil {
+		proxyURL = C.GoString(proxy)
+	}
+	service, err := localapi.StartWithOptions(core.Address, C.GoString(key), localapi.Options{
+		FixtureSessionExpiry: int64(expiresAtMillis),
+		Runtime: core.RuntimeConfig{
+			CacheDir: cachePath,
+			Proxy:    proxyURL,
+		},
+	})
 	if err != nil {
 		owner.lastReport = localapi.IdleDiagnostics()
 		owner.lastReport.State = "failed"
@@ -75,6 +98,41 @@ func aisDiagnostics() *C.char {
 	}
 	data, _ := json.Marshal(report)
 	return C.CString(string(data))
+}
+
+//export aisManagedAccount
+func aisManagedAccount(action C.int, raw unsafe.Pointer, length C.int) *C.char {
+	var data []byte
+	if raw != nil && length > 0 && length <= core.MaxAccountBytes {
+		data = C.GoBytes(raw, length)
+		defer clear(data)
+	}
+	result := string(core.AccountEmpty)
+	if action == 0 {
+		result = string(core.CheckAccount(data))
+	} else {
+		owner.Lock()
+		service := owner.service
+		owner.Unlock()
+		if service != nil {
+			switch action {
+			case 1:
+				result = string(service.SetAccount(data))
+			case 2:
+				result = string(service.ClearAccount())
+			case 3:
+				info := service.AccountInfo()
+				if info.Online && info.ModelCount > 0 {
+					result = fmt.Sprintf("%s %d", info.State, info.ModelCount)
+				} else {
+					result = string(info.State)
+				}
+			case 4:
+				result = string(service.RefreshAccount())
+			}
+		}
+	}
+	return C.CString(result)
 }
 
 func main() {}

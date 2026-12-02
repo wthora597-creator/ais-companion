@@ -14,13 +14,20 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.util.Date;
 import org.json.JSONException;
@@ -31,18 +38,23 @@ public final class MainActivity extends Activity {
     private static final String PROBE = "Mag 接收侧夹具";
     private static final int NOTIFICATIONS = 1;
     private static final int EXPORT = 2;
+    private static final int IMPORT_ACCOUNT = 3;
     private TextView statusView;
     private TextView accountView;
     private Button startButton;
     private Button stopButton;
     private Button signInButton;
     private Button clearAccountButton;
+    private TextView managedView;
+    private Button importAccountFile, pasteAccount, refreshManaged, clearManaged;
+    private boolean managedBusy;
     private boolean resumed;
     private static int copyVersion;
     private String pendingReport;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable showStatus = this::updateServiceStatus;
     private final Runnable checkExpiry = () -> account(CompanionService.AccountAction.READ);
+    private final Runnable checkManaged = this::refreshManagedAccount;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -66,7 +78,13 @@ public final class MainActivity extends Activity {
         });
         setContentView(scroll);
         addText(content, "AIS 本地伴侣", 28);
-        addText(content, "0.3.0 账户联调版 · " + PROBE, 16);
+        addText(content, "0.5.0 完整在线版 · " + PROBE, 16);
+        addText(content, "本机账户", 20);
+        managedView = addText(content, "正在读取账户状态…", 16);
+        importAccountFile = addButton(content, "导入会话文件", this::pickAccountFile);
+        pasteAccount = addButton(content, "输入 Cookie", this::pasteAccount);
+        refreshManaged = addButton(content, "验证 / 刷新模型", this::verifyManaged);
+        clearManaged = addButton(content, "退出并清除本机账户", this::clearManaged);
         addText(content, "测试账户", 20);
         accountView = addText(content, "正在读取测试账户状态…", 16);
         addText(content, "测试会话保存在此设备。离线服务可独立运行。", 15);
@@ -84,7 +102,7 @@ public final class MainActivity extends Activity {
         stopButton = addButton(content, "停止服务", () -> command(CompanionService.STOP));
         addText(content, "连接酒馆", 20);
         addText(content, ENDPOINT, 16).setTextIsSelectable(true);
-        addText(content, "在 SillyTavern 或 TauriTavern 选择 Custom (OpenAI-compatible)，填入地址和配对密钥，选择 ais-offline。", 15);
+        addText(content, "在 SillyTavern 或 TauriTavern 选择 Custom (OpenAI-compatible)，填入地址和配对密钥，刷新后选择真实 Gemini 模型（离线测试可选 ais-offline）。", 15);
         addButton(content, "复制 API 地址", () -> {
             copyToClipboard("AIS 本地端点", ENDPOINT, false);
             toast("已复制 API 地址");
@@ -128,6 +146,7 @@ public final class MainActivity extends Activity {
         resumed = false;
         CompanionService.unlisten(showStatus);
         handler.removeCallbacks(checkExpiry);
+        handler.removeCallbacks(checkManaged);
         super.onPause();
     }
 
@@ -138,6 +157,13 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == IMPORT_ACCOUNT) {
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                Uri uri = data.getData();
+                importManaged(app -> ManagedAccountVault.readBounded(app.getContentResolver().openInputStream(uri), ManagedAccountVault.MAX_BYTES));
+            }
+            return;
+        }
         if (request != EXPORT) return;
         String report = pendingReport;
         pendingReport = null;
@@ -168,6 +194,135 @@ public final class MainActivity extends Activity {
         }
         startButton.setEnabled(!busy && !running);
         stopButton.setEnabled(running || "starting".equals(state));
+        refreshManagedAccount();
+    }
+
+    private void pickAccountFile() {
+        Intent picker = new Intent(Intent.ACTION_GET_CONTENT).setType("*/*")
+            .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+        try { startActivityForResult(picker, IMPORT_ACCOUNT); }
+        catch (android.content.ActivityNotFoundException e) { toast("无法打开本机文件选择器。"); }
+    }
+
+    private void pasteAccount() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setSaveEnabled(false);
+        input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(ManagedAccountVault.MAX_BYTES)});
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("输入自己的 Cookie")
+            .setMessage("凭据仅保存在本机加密存储，启动服务后直连 Google AI Studio 验证。")
+            .setView(input).setNegativeButton("取消", null)
+            .setPositiveButton("导入", (ignored, which) -> {
+                byte[] bytes = input.getText().toString().getBytes(StandardCharsets.UTF_8);
+                input.getText().clear();
+                importManaged(app -> bytes);
+            }).create();
+        if (dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+    }
+
+    private void importManaged(CompanionService.AccountInput input) {
+        setManagedBusy(true);
+        CompanionService.importManagedAccount(this, input, result -> {
+            setManagedBusy(false);
+            if (resumed) {
+                switch (result) {
+                    case "invalid": toast("无法识别会话格式、缺少所需 Google Cookie，或文件超过 256 KiB。"); break;
+                    case "unsupported": toast("当前构建不支持此会话类型（如设备绑定会话）。"); break;
+                    case "expired": toast("此虚拟会话已失效。"); break;
+                    case "unavailable": toast("无法读取、保存或恢复本机账户。"); break;
+                }
+                refreshManagedAccount();
+            }
+        });
+    }
+
+    private void verifyManaged() {
+        if (!"running".equals(CompanionService.state)) {
+            toast("请先启动本机服务。");
+            return;
+        }
+        setManagedBusy(true);
+        CompanionService.refreshManagedAccount(this, result -> {
+            setManagedBusy(false);
+            if (resumed) showManagedAccount(result);
+        });
+    }
+
+    private void clearManaged() {
+        new AlertDialog.Builder(this).setTitle("退出并清除本机账户？")
+            .setMessage("原始导入文件仍由你管理。")
+            .setNegativeButton("取消", null).setPositiveButton("退出并清除", (dialog, which) -> {
+                setManagedBusy(true);
+                CompanionService.clearManagedAccount(this, result -> {
+                    setManagedBusy(false);
+                    if (resumed) showManagedAccount(result);
+                });
+            }).show();
+    }
+
+    private void setManagedBusy(boolean busy) {
+        managedBusy = busy;
+        importAccountFile.setEnabled(!busy);
+        pasteAccount.setEnabled(!busy);
+        refreshManaged.setEnabled(false);
+        clearManaged.setEnabled(false);
+    }
+
+    private void refreshManagedAccount() {
+        if (!resumed || managedBusy) return;
+        CompanionService.managedAccountStatus(this, result -> {
+            if (resumed && !managedBusy) showManagedAccount(result);
+        });
+    }
+
+    private void showManagedAccount(String result) {
+        handler.removeCallbacks(checkManaged);
+        boolean running = "running".equals(CompanionService.state);
+        clearManaged.setEnabled(!"empty".equals(result));
+        refreshManaged.setEnabled(running && !"empty".equals(result) && !"verifying".equals(result) && !"mock_ready".equals(result));
+        switch (result) {
+            case "empty":
+                managedView.setText("尚未导入账户。请导入本人 Google AI Studio 的 Cookie 或会话文件。");
+                break;
+            case "saved":
+                managedView.setText("账户材料已加密保存，启动服务后自动在线验证并获取真实模型。");
+                break;
+            case "stored_offline":
+                managedView.setText("会话格式已检查并加密保存。启动服务后将自动在线验证。");
+                break;
+            case "verifying":
+                managedView.setText("正在在线验证 Google 账户并获取真实模型列表…");
+                handler.postDelayed(checkManaged, 1200);
+                break;
+            case "online_ready":
+                managedView.setText("账户已在线就绪（已获取 " + CompanionService.managedModelCount()
+                    + " 个真实模型）。请在酒馆刷新模型并选择真实模型聊天。");
+                handler.postDelayed(checkManaged, 2000);
+                break;
+            case "mock_ready":
+                managedView.setText("虚拟会话已就绪。刷新酒馆模型，选择 ais-account-mock。");
+                handler.postDelayed(checkManaged, 1500);
+                break;
+            case "expired":
+                managedView.setText("账户登录状态已失效或已过期。请重新导入最新的 Cookie 或会话文件。");
+                break;
+            case "restricted":
+                managedView.setText("当前 Google 账户被 AI Studio 限制访问，请检查账户状态或更换账户。");
+                break;
+            case "network_error":
+                managedView.setText("在线验证失败（网络或代理异常）。请检查网络后点击「验证 / 刷新模型」。");
+                break;
+            case "clear_failed":
+                managedView.setText("生成会话已撤销。未能删除本机记录，请重试清除。");
+                break;
+            default:
+                managedView.setText("无法恢复账户材料。可以重新导入或清除记录。");
+                break;
+        }
     }
 
     private void account(CompanionService.AccountAction action) {
@@ -224,14 +379,18 @@ public final class MainActivity extends Activity {
 
     private static String reportSummary(JSONObject report) {
         String path = report.optString("request_path", "none");
-        if ("mag-client-spidermonkey-fixture".equals(path)) path = "Mag Client.Generate（离线夹具传输）";
+        if ("mag-client-spidermonkey-online".equals(path)) path = "Mag Client + SpiderMonkey（在线传输）";
+        else if ("mag-client-spidermonkey-fixture".equals(path)) path = "Mag Client.Generate（离线夹具传输）";
         else if ("mag-receive-fixture".equals(path)) path = "Mag 接收侧解码夹具";
         else if ("none".equals(path)) path = "尚无生成请求";
+        String mode = "online".equals(report.optString("mode")) ? "在线服务" : "离线夹具";
         return "设备 ABI：" + report.optJSONArray("android_supported_abis") +
             "\n核心 ABI：" + report.optString("abi") +
             "\n核心版本：" + report.optString("core_version") +
             "\nSpiderMonkey：" + report.optString("spidermonkey") +
-            "\n运行模式：离线夹具" +
+            "\n运行模式：" + mode +
+            "\n本机账户：" + report.optString("account_state", "empty") +
+            "（在线模型 " + report.optInt("online_models", 0) + "）" +
             "\n核心测试会话：" + (report.optBoolean("fixture_session_active") ? "有效" : "未启用") +
             "\n服务状态：" + CompanionService.status +
             "\n生成路径：" + path +

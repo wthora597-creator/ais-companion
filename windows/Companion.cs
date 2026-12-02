@@ -12,7 +12,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("AIS 本地伴侣")]
-[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.5.0.0")]
 
 namespace AisCompanion {
     internal static class Program {
@@ -90,19 +90,21 @@ namespace AisCompanion {
         }
     }
 
-    internal sealed class CompanionForm : Form {
-        private const string Version = "0.3.0";
+    internal sealed partial class CompanionForm : Form {
+        private const string Version = "0.5.0";
         private const string Endpoint = "http://127.0.0.1:41891/v1";
         private const string DiagnosticsPrefix = "diagnostics ";
         private static readonly string[] DiagnosticFields = {
             "service", "version", "core_version", "abi", "engine", "mode", "state", "spidermonkey",
-            "request_path", "successful", "failed", "cancelled", "active", "last_error", "cleanup", "fixture_session_active", "memory"
+            "request_path", "successful", "failed", "cancelled", "active", "last_error", "cleanup",
+            "fixture_session_active", "account_state", "online_models", "memory"
         };
         private static readonly string[] MemoryFields = {
             "go_heap_objects_bytes", "go_heap_free_bytes", "go_heap_unused_bytes", "go_heap_released_bytes",
             "go_mapped_bytes", "go_last_gc_live_bytes", "go_gc_cycles", "go_goroutines"
         };
         private readonly string pairingStore;
+        private readonly string runtimeCacheDirectory;
         private readonly OfflineAccount account;
         private readonly string reportDirectory;
         private readonly Label status, accountStatus, diagnosticSummary;
@@ -122,6 +124,8 @@ namespace AisCompanion {
             internal readonly Process Process;
             internal volatile string LatestDiagnostic;
             internal volatile string StartError;
+            internal readonly object AccountReplyLock = new object();
+            internal string AccountReply;
             internal WorkerSession(Process process) { Process = process; }
         }
 
@@ -129,13 +133,14 @@ namespace AisCompanion {
             string dataDirectory = accountDirectory ?? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AIS Companion Prototype");
             pairingStore = Path.Combine(dataDirectory, "pairing.dpapi");
+            runtimeCacheDirectory = Path.Combine(dataDirectory, "runtime-cache");
             account = new OfflineAccount(Path.Combine(dataDirectory, "offline-account.dpapi"));
             reportDirectory = diagnosticsDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AIS Companion");
             Text = "AIS 本地伴侣";
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(510, 440);
+            MinimumSize = new Size(510, 460);
             Font = new Font("Microsoft YaHei UI", 10);
-            Size = new Size(610, 660);
+            Size = new Size(620, 690);
             var layout = new FlowLayoutPanel {
                 Dock = DockStyle.Fill, Padding = new Padding(24), AutoScroll = true,
                 FlowDirection = FlowDirection.TopDown, WrapContents = false
@@ -144,7 +149,8 @@ namespace AisCompanion {
             layout.Controls.Add(new Label {
                 Text = "AIS 本地伴侣", AutoSize = true, Font = new Font(Font.FontFamily, 22)
             });
-            layout.Controls.Add(new Label { Text = Version + " · 账户联调版", AutoSize = true });
+            layout.Controls.Add(new Label { Text = Version + " · 完整在线版", AutoSize = true });
+            AddManagedAccountControls(layout, dataDirectory);
             accountStatus = new Label { AutoSize = true, MaximumSize = new Size(515, 0), Margin = new Padding(3, 14, 3, 4) };
             layout.Controls.Add(accountStatus);
             var accountControls = new FlowLayoutPanel { AutoSize = true, Width = 515, WrapContents = true };
@@ -156,8 +162,8 @@ namespace AisCompanion {
             layout.Controls.Add(status);
             layout.Controls.Add(new TextBox { Text = Endpoint, ReadOnly = true, Width = 420 });
             layout.Controls.Add(new Label {
-                Text = "在本机酒馆选择 Custom (OpenAI-compatible)，填入端点和配对密钥后选择 ais-offline。",
-                AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(3, 6, 3, 10)
+                Text = "在本机酒馆选择 Custom (OpenAI-compatible)，填入端点和配对密钥，刷新后选择真实 Gemini 模型（离线验证可选 ais-offline）。",
+                AutoSize = true, MaximumSize = new Size(500, 0), Margin = new Padding(3, 6, 3, 10)
             });
             var controls = new FlowLayoutPanel { AutoSize = true, Width = 515, WrapContents = true };
             layout.Controls.Add(controls);
@@ -190,7 +196,7 @@ namespace AisCompanion {
             accountExpiry = new System.Windows.Forms.Timer { Interval = 24 * 60 * 60 * 1000 };
             accountExpiry.Tick += delegate { accountExpiry.Stop(); RefreshAccount(); };
             Activated += delegate { RefreshAccount(); };
-            FormClosing += delegate { ClearPairingClipboard(); CompleteDiagnosticRequest(); StopWorker(); };
+            FormClosing += delegate { managedAccountPoll.Stop(); ClearPairingClipboard(); CompleteDiagnosticRequest(); StopWorker(); };
             if (resumeService) Shown += delegate { StartWorker(); };
             RefreshAccount();
             ShowDiagnostics();
@@ -315,9 +321,22 @@ namespace AisCompanion {
                     if (args.Data == "ready " + Endpoint) {
                         OnWorker(session, delegate {
                             serviceState = "running";
-                            status.Text = "离线服务运行中";
+                            status.Text = "本地服务运行中";
                             SetFixtureSession(fixtureSessionExpiry);
-                            if (worker == session) ReadDiagnostics(false);
+                            if (worker == session) {
+                                RestoreManagedAccount();
+                                ReadDiagnostics(false);
+                            }
+                        });
+                    } else if (args.Data.StartsWith("account_result ", StringComparison.Ordinal)) {
+                        lock (session.AccountReplyLock) {
+                            session.AccountReply = args.Data.Substring("account_result ".Length);
+                            Monitor.Pulse(session.AccountReplyLock);
+                        }
+                    } else if (args.Data.StartsWith("account_status ", StringComparison.Ordinal)) {
+                        string payload = args.Data.Substring("account_status ".Length);
+                        OnWorker(session, delegate {
+                            HandleManagedAccountPush(payload);
                         });
                     } else if (args.Data.StartsWith(DiagnosticsPrefix, StringComparison.Ordinal)) {
                         session.LatestDiagnostic = args.Data.Substring(DiagnosticsPrefix.Length);
@@ -341,7 +360,7 @@ namespace AisCompanion {
                 serviceState = "starting";
                 serviceError = "";
                 lastDiagnostic = null;
-                status.Text = "正在启动离线核心…";
+                status.Text = "正在启动伴侣核心…";
                 start.Enabled = false;
                 stop.Enabled = true;
                 ShowDiagnostics();
@@ -349,7 +368,9 @@ namespace AisCompanion {
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
                 process.StandardInput.WriteLine(new JavaScriptSerializer().Serialize(new {
-                    pairingKey = key, fixtureSessionExpiry = fixtureSessionExpiry
+                    pairingKey = key,
+                    fixtureSessionExpiry = fixtureSessionExpiry,
+                    cacheDir = runtimeCacheDirectory
                 }));
                 process.StandardInput.Flush();
             } catch (Exception) {
@@ -374,7 +395,7 @@ namespace AisCompanion {
             serviceError = session.StartError ?? (starting ? "worker_start_failed" : "worker_exited");
             switch (serviceError) {
             case "port_unavailable": status.Text = "启动失败，本地端口 41891 被占用。"; break;
-            case "core_initialization_failed": status.Text = "离线核心初始化失败，请导出诊断报告。"; break;
+            case "core_initialization_failed": status.Text = "核心初始化失败，请导出诊断报告。"; break;
             default: status.Text = "工作进程已退出，可重新启动。"; break;
             }
             ShowDiagnostics();
@@ -388,7 +409,7 @@ namespace AisCompanion {
                 try {
                     if (!process.HasExited) {
                         process.StandardInput.Close();
-                        if (!process.WaitForExit(4500)) {
+                        if (!process.WaitForExit(5000)) {
                             process.Kill();
                             process.WaitForExit(1000);
                             serviceError = "worker_force_stopped";
@@ -403,6 +424,11 @@ namespace AisCompanion {
                 finally { process.Dispose(); }
             }
             serviceState = "stopped";
+            managedAccountPoll.Stop();
+            if (managedAccountState == "mock_ready" || managedAccountState == "online_ready" ||
+                managedAccountState == "verifying" || managedAccountState == "network_error") {
+                SetManagedAccountStatus(managedAccount.Exists ? "saved" : "empty", 0);
+            }
             CompleteDiagnosticRequest();
             ShowDiagnostics();
             start.Enabled = true;
@@ -464,7 +490,7 @@ namespace AisCompanion {
             if (!values.ContainsKey("abi")) values["abi"] = Environment.Is64BitProcess ? "amd64" : "386";
             values["service"] = "ais-companion";
             values["version"] = Version;
-            values["mode"] = "offline-fixture";
+            if (!values.ContainsKey("mode")) values["mode"] = managedAccountState == "online_ready" ? "online" : "offline-fixture";
             values["state"] = serviceState;
             if (serviceError != "") values["last_error"] = serviceError;
             if (serviceState == "failed" || serviceError == "worker_force_stopped" || serviceError == "worker_stop_unconfirmed")
@@ -482,9 +508,11 @@ namespace AisCompanion {
         private void ShowDiagnostics() {
             var values = Report();
             diagnosticSummary.Text = String.Format(CultureInfo.InvariantCulture,
-                "ABI {0} · 核心 {1}\n运行模式 {2} · 服务 {3}\nSpiderMonkey {4}\n请求链 {5}\n成功 {6} · 失败 {7} · 已取消 {8} · 进行中 {9}\n最近错误 {10} · 资源回收 {11}",
+                "ABI {0} · 核心 {1}\n运行模式 {2} · 服务 {3} · 账户 {4}（在线模型 {5}）\nSpiderMonkey {6}\n请求链 {7}\n成功 {8} · 失败 {9} · 已取消 {10} · 进行中 {11}\n最近错误 {12} · 资源回收 {13}",
                 DiagnosticValue(values, "abi", "未知"), DiagnosticValue(values, "core_version", "待启动"),
                 DiagnosticValue(values, "mode", "未知"), DiagnosticValue(values, "state", "未知"),
+                DiagnosticValue(values, "account_state", managedAccountState ?? "empty"),
+                DiagnosticValue(values, "online_models", "0"),
                 DiagnosticValue(values, "spidermonkey", "待启动"), DiagnosticValue(values, "request_path", "待启动"),
                 DiagnosticValue(values, "successful", "—"), DiagnosticValue(values, "failed", "—"),
                 DiagnosticValue(values, "cancelled", "—"), DiagnosticValue(values, "active", "—"),

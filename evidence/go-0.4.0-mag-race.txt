@@ -1,0 +1,1 @@
+ok  	github.com/Mag1cFall/AIStudio2API/companion/internal/localapi	1.892s

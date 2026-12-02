@@ -11,14 +11,20 @@
 #endif
 
 JNIEXPORT jint JNICALL
-Java_app_ais_local_companion_CompanionService_startNative(JNIEnv *env, jclass cls, jstring key, jlong expiresAtMillis) {
+Java_app_ais_local_companion_CompanionService_startNative(
+    JNIEnv *env, jclass cls, jstring key, jlong expiresAtMillis, jstring cacheDir, jstring proxy
+) {
     AIS_TRACE("JNI start entry");
     if (key == NULL) return 1;
     const char *value = (*env)->GetStringUTFChars(env, key, NULL);
     if (value == NULL) return 1;
+    const char *cacheValue = cacheDir == NULL ? NULL : (*env)->GetStringUTFChars(env, cacheDir, NULL);
+    const char *proxyValue = proxy == NULL ? NULL : (*env)->GetStringUTFChars(env, proxy, NULL);
     AIS_TRACE("before Go start");
-    jint status = aisStart((char *)value, (long long)expiresAtMillis);
+    jint status = aisStart((char *)value, (long long)expiresAtMillis, (char *)cacheValue, (char *)proxyValue);
     AIS_TRACE("after Go start");
+    if (proxyValue != NULL) (*env)->ReleaseStringUTFChars(env, proxy, proxyValue);
+    if (cacheValue != NULL) (*env)->ReleaseStringUTFChars(env, cacheDir, cacheValue);
     (*env)->ReleaseStringUTFChars(env, key, value);
     return status;
 }
@@ -40,5 +46,17 @@ Java_app_ais_local_companion_CompanionService_diagnosticsNative(JNIEnv *env, jcl
     jbyteArray result = (*env)->NewByteArray(env, length);
     if (result != NULL) (*env)->SetByteArrayRegion(env, result, 0, length, (jbyte *)report);
     free(report);
+    return result;
+}
+
+JNIEXPORT jstring JNICALL
+Java_app_ais_local_companion_CompanionService_managedAccountNative(JNIEnv *env, jclass cls, jint action, jbyteArray input) {
+    jsize length = input == NULL ? 0 : (*env)->GetArrayLength(env, input);
+    jbyte *data = length == 0 ? NULL : (*env)->GetByteArrayElements(env, input, NULL);
+    if (length != 0 && data == NULL) return NULL;
+    char *state = aisManagedAccount(action, data, length);
+    if (data != NULL) (*env)->ReleaseByteArrayElements(env, input, data, JNI_ABORT);
+    jstring result = (*env)->NewStringUTF(env, state);
+    free(state);
     return result;
 }

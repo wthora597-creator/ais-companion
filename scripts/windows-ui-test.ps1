@@ -15,18 +15,21 @@ $trial = Join-Path $testRoot ('windows-ui-test-' + [Guid]::NewGuid().ToString('N
 $dataDirectory = Join-Path $trial 'data'
 $data = Join-Path $dataDirectory 'pairing.dpapi'
 $account = Join-Path $dataDirectory 'offline-account.dpapi'
+$managed = Join-Path $dataDirectory 'managed-account.dpapi'
 $launcher = Join-Path $trial 'AIS Companion.exe'
 $source = Join-Path $trial 'UiTestMain.cs'
 New-Item -ItemType Directory -Path $trial | Out-Null
 $package = if ($PackageDirectory) { (Resolve-Path -LiteralPath $PackageDirectory).Path } else {
     $unpacked = Join-Path $trial 'package'
-    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-0.3.0.zip') -DestinationPath $unpacked
+    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-0.5.0.zip') -DestinationPath $unpacked
     $unpacked
 }
 Copy-Item -LiteralPath (Join-Path $package 'ais-service.exe') -Destination $trial
 Set-Content -LiteralPath $source -Encoding UTF8 @'
 using System;
 using System.IO;
+using System.Reflection;
+using System.Text;
 using System.Windows.Forms;
 using AisCompanion;
 internal class UiTestMain {
@@ -38,14 +41,22 @@ internal class UiTestMain {
         }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new CompanionForm(false, state, AppDomain.CurrentDomain.BaseDirectory));
+        var window = new CompanionForm(false, state, AppDomain.CurrentDomain.BaseDirectory);
+        if (args.Length == 1 && args[0] == "--seed-managed") {
+            window.Shown += delegate {
+                const string sample = "{\"cookies\":[{\"name\":\"ais_mock_session\",\"value\":\"valid\",\"domain\":\"ais-companion.invalid\",\"path\":\"/\",\"expires\":-1}],\"origins\":[]}";
+                var import = typeof(CompanionForm).GetMethod("ImportManagedBytes", BindingFlags.NonPublic | BindingFlags.Instance);
+                import.Invoke(window, new object[] { Encoding.UTF8.GetBytes(sample) });
+            };
+        }
+        Application.Run(window);
     }
 }
 '@
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 /main:UiTestMain `
     /reference:System.Security.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
-    ('/out:' + $launcher) (Join-Path $root 'windows/Companion.cs') $source
+    ('/out:' + $launcher) (Join-Path $root 'windows/Companion.cs') (Join-Path $root 'windows/ManagedAccount.cs') $source
 if ($LASTEXITCODE) { throw 'Companion UI test build failed' }
 $endpoint = 'http://127.0.0.1:41891'
 if (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 41891 -State Listen -ErrorAction SilentlyContinue) { throw 'Local port 41891 is in use.' }
@@ -65,15 +76,27 @@ function Invoke-Button([string]$text) {
     }
 }
 function Test-Text([string]$text) { $null -ne (Find-Control $text) }
-function Open-UI {
-    $script:process = Start-Process -FilePath $launcher -PassThru
-    $ms = Wait-Probe { $process.Refresh(); $process.MainWindowHandle -ne 0 }
-    $script:window = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+function Open-UI([switch]$SeedManaged) {
+    $script:process = if ($SeedManaged) { Start-Process -FilePath $launcher -ArgumentList '--seed-managed' -PassThru }
+        else { Start-Process -FilePath $launcher -PassThru }
+    $cond = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id),
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'AIS 本地伴侣')
+    )
+    $ms = Wait-Probe {
+        $found = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $cond)
+        if ($found) { $script:window = $found; return $true }
+        return $false
+    }
     $ms
 }
 function Close-UI {
     if ($process -and !$process.HasExited) {
-        $null = $process.CloseMainWindow()
+        if ($window -and $window.Current.NativeWindowHandle) {
+            $null = [CompanionUiTest]::PostMessage([IntPtr]$window.Current.NativeWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        } else {
+            $null = $process.CloseMainWindow()
+        }
         if (!$process.WaitForExit(7000)) { throw 'The companion test window did not exit.' }
     }
 }
@@ -95,8 +118,9 @@ function Snapshot {
 $stage = 'initial UI'
 $activeAccountText = '本地测试会话有效。启动服务后在酒馆刷新模型，选择 ais-session-fixture。'
 try {
-    $uiMs = Open-UI
+    $uiMs = Open-UI -SeedManaged
     $null = Wait-Probe { Test-Text '尚未创建本地测试会话。无需录入真实账户。' }
+    $null = Wait-Probe { (Test-Path -LiteralPath $managed) -and (Test-Text '账户材料已加密保存，启动服务后读取。') }
     Invoke-Button '创建测试会话'
     $null = Wait-Probe { (Test-Path -LiteralPath $account) -and (Test-Text $activeAccountText) }
     Close-UI
@@ -119,6 +143,13 @@ try {
         [IO.File]::ReadAllBytes($data), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
     $key = [Convert]::ToBase64String($raw).TrimEnd('=').Replace('+', '-').Replace('/', '_')
     [Array]::Clear($raw, 0, $raw.Length)
+    $ciphertext = [IO.File]::ReadAllBytes($managed)
+    if ([Text.Encoding]::UTF8.GetString($ciphertext).Contains('ais_mock_session')) { throw 'Mock session was saved in plaintext' }
+    $cleartext = [Security.Cryptography.ProtectedData]::Unprotect($ciphertext,
+        [Text.Encoding]::UTF8.GetBytes('AIS Companion Managed Account v1'), [Security.Cryptography.DataProtectionScope]::CurrentUser)
+    try {
+        if (![Text.Encoding]::UTF8.GetString($cleartext).Contains('ais_mock_session')) { throw 'Managed DPAPI record was not restored' }
+    } finally { [Array]::Clear($cleartext, 0, $cleartext.Length) }
     $model = Invoke-RestMethod "$endpoint/v1/models" -Headers @{Authorization="Bearer $key"}
     if ($model.data[0].id -ne 'ais-offline' -or $model.data.id -notcontains 'ais-session-fixture') { throw 'Wrong model list for the restored test session' }
     $body = @{ model='ais-offline'; stream=$false; messages=@(@{role='user'; content=('x'*1MB)}) } | ConvertTo-Json -Depth 4 -Compress
@@ -136,6 +167,22 @@ try {
     if ($savedText.Contains($key) -or $savedText.Contains('本地响应') -or $savedReport.successful -ne 1 -or !$savedReport.fixture_session_active -or
         $savedReport.request_path -ne $diagnostic.request_path) { throw 'Bad exported diagnostic report.' }
     $afterLong = Snapshot
+    $stage = 'managed account restore and invalidation'
+    $null = Wait-Probe { (Invoke-RestMethod "$endpoint/v1/models" -TimeoutSec 1 -Headers @{Authorization="Bearer $key"}).data.id -contains 'ais-account-mock' }
+    $mock = @{ model='ais-account-mock'; stream=$false; messages=@(@{role='user'; content='验证账户生成'}) }
+    $reply = Invoke-RestMethod "$endpoint/v1/chat/completions" -Method Post -ContentType 'application/json' -Body ($mock | ConvertTo-Json -Depth 4 -Compress) -Headers @{Authorization="Bearer $key"}
+    if ($reply.choices[0].message.content -ne '本地响应🙂') { throw 'Unexpected managed account completion' }
+    $mock.messages[0].content = '[ais-test:auth-expired]'
+    $expired = Invoke-RestMethod "$endpoint/v1/chat/completions" -Method Post -ContentType 'application/json' -Body ($mock | ConvertTo-Json -Depth 4 -Compress) -Headers @{Authorization="Bearer $key"} -SkipHttpErrorCheck -StatusCodeVariable expiredStatus
+    if ($expiredStatus -ne 403 -or $expired.error.code -ne 'account_auth_expired') { throw 'Missing authentication terminal' }
+    $null = Wait-Probe { Test-Text '账户登录状态已失效或已过期。请重新导入最新的 Cookie 或会话文件。' }
+    $workerTCP = @(Get-NetTCPConnection -OwningProcess $workerPid -ErrorAction SilentlyContinue)
+    $workerUDP = @(Get-NetUDPEndpoint -OwningProcess $workerPid -ErrorAction SilentlyContinue)
+    if ($workerTCP.Count -eq 0 -or $workerUDP.Count -ne 0 -or
+        @($workerTCP | Where-Object { $_.LocalAddress -ne '127.0.0.1' -or $_.RemoteAddress -notin @('0.0.0.0','127.0.0.1') }).Count -ne 0) {
+        throw 'Unexpected worker socket in connection snapshot'
+    }
+    if ($savedText.Contains('ais_mock_session')) { throw 'Managed credential reached diagnostic export' }
     $stage = 'revoke an active worker test session'
     $sessionBody = @{ model='ais-session-fixture'; stream=$false; messages=@(@{role='user'; content='验证本地会话'}) } | ConvertTo-Json -Depth 4 -Compress
     $reply = Invoke-RestMethod "$endpoint/v1/chat/completions" -Method Post -ContentType 'application/json' -Body $sessionBody -Headers @{Authorization="Bearer $key"}
@@ -164,6 +211,7 @@ try {
         usedDpapi=$true; pairingPersistedAcrossServiceRestart=$true; removePairing=$true
         createTestAccount=$true; restoreTestAccount=$true; expiredTestAccount=$true; signOut=$true; eraseTestAccount=$true
         accountModelDiscoveredAndRevokedWhileRunning=$true
+        managedDpapi=$true; managedValidatedAndRestored=$true; managedAuthFailureUI=$true; workerSocketSnapshot='loopback TCP only; zero UDP'
         diagnosticEndpoint=$true; redactedDiagnosticExport=$true; profile='isolated Windows test UI built from Companion.cs' }
 } catch {
     throw "Windows UI regression failed at $stage. $($_.Exception.Message)"

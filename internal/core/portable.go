@@ -13,6 +13,7 @@ type offlineDecoder struct{}
 
 const VersionDescription = "Mag v0.3.16 receive decoder"
 const EngineName = "mag-receive-fixture"
+const OnlineEngineName = "mag-receive-fixture"
 const HasSpiderMonkey = false
 
 func New() (Generator, error)       { return offlineDecoder{}, nil }

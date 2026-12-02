@@ -1,6 +1,6 @@
 const endpoint = 'http://127.0.0.1:41891';
 const apiURL = endpoint + '/v1';
-const model = 'ais-offline';
+const fallbackModel = 'ais-offline';
 const isLoopback = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
 
 function make(tag, text, parent) {
@@ -43,15 +43,17 @@ function applyLocalConnection() {
         api.value = 'openai';
         api.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    modelInput.value = model;
-    modelInput.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!modelInput.value?.trim()) {
+        modelInput.value = fallbackModel;
+        modelInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     stream.checked = true;
     stream.dispatchEvent(new Event('change', { bubbles: true }));
-    if (settings.custom_url !== apiURL || settings.custom_model !== model || settings.chat_completion_source !== 'custom' ||
+    if (settings.custom_url !== apiURL || settings.chat_completion_source !== 'custom' ||
         !settings.stream_openai || globalThis.SillyTavern.getContext().mainApi !== 'openai') {
         return 'ST 未确认全部设置。请在 API 连接面板核对。';
     }
-    return '已填写本地连接。请在 API 连接面板粘贴伴侣配对密钥，再点击连接。';
+    return '已填写本地连接。请在 API 连接面板粘贴伴侣配对密钥，点击连接后选择真实模型。';
 }
 
 function mount() {
@@ -70,7 +72,7 @@ function mount() {
     check.type = 'button';
     const open = make('a', '打开伴侣程序', panel);
     open.href = 'ais-companion://open';
-    make('p', '配置当前 ST 的本地 Custom 连接，然后在 API 连接面板粘贴伴侣配对密钥。', panel);
+    make('p', '配置当前 ST 的本地 Custom 连接，然后在 API 连接面板粘贴伴侣配对密钥并刷新模型。', panel);
     make('code', apiURL, panel);
     const configure = make('button', '配置本地连接', panel);
     configure.type = 'button';
@@ -97,15 +99,28 @@ function mount() {
                 return;
             }
             const health = await result.json();
-            if (health.service !== 'ais-companion' || health.protocol !== 1 || health.mode !== 'offline-fixture') {
+            if (health.service !== 'ais-companion' || health.protocol !== 1 ||
+                (health.mode !== 'online' && health.mode !== 'offline-fixture')) {
                 state.textContent = '发现其他服务或版本不匹配';
                 return;
             }
             const engine = {
                 'mag-client-spidermonkey-fixture': 'Mag Client + SpiderMonkey',
                 'mag-receive-fixture': '接收侧夹具',
-            }[health.engine];
-            state.textContent = engine ? `离线伴侣已运行（${engine}）` : '离线伴侣已运行';
+            }[health.engine] || '本地伴侣';
+            if (health.mode === 'online' && health.online_models > 0) {
+                state.textContent = `伴侣已在线就绪（${engine}，共 ${health.online_models} 个真实模型）`;
+            } else if (health.account_state === 'verifying') {
+                state.textContent = `伴侣已运行（${engine}），正在验证本机 Google 账户…`;
+            } else if (health.account_state === 'expired') {
+                state.textContent = `伴侣已运行（${engine}），本机账户登录已失效，请回伴侣重新导入。`;
+            } else if (health.account_state === 'restricted') {
+                state.textContent = `伴侣已运行（${engine}），本机账户被 AI Studio 限制访问。`;
+            } else if (health.account_state === 'network_error') {
+                state.textContent = `伴侣已运行（${engine}），在线验证网络异常，请在伴侣重试。`;
+            } else {
+                state.textContent = `伴侣已运行（${engine}，尚未连接在线账户）`;
+            }
         } catch (error) {
             state.textContent = error.name === 'TimeoutError'
                 ? '连接超时。请确认伴侣服务已启动，并检查本地网络权限。'

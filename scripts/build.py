@@ -13,7 +13,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".work"
 DIST = ROOT / "dist"
-VERSION = "0.3.0"
+VERSION = "0.5.0"
 MAG = "3a85bded75697e23025a9ac7875b27005d7732e2"
 SPIDERMONKEY = "v158.0.1-aistudio2api.2"
 WEBP = "v1.6.0-aistudio2api.1"
@@ -80,8 +80,27 @@ def build_windows(args, *, service_only=False):
     }
     overlay = ROOT / "native" / "mag"
     target = mag / "internal/aistudio"
-    for name in ("companion_offline.go", "ais_r3_offline_lifecycle_test.go"):
+    for name in ("companion_offline.go", "companion_online.go", "ais_r3_offline_lifecycle_test.go"):
         shutil.copyfile(overlay / (name + ".txt"), target / name)
+    auth_src = target / "auth.go"
+    auth_patched = WORK / "auth-companion.go"
+    auth_text = auth_src.read_text(encoding="utf-8")
+    load_sig = "func LoadStorageState(filePath string) (StorageState, error) {"
+    write_sig = "func WriteStorageState(filePath string, state StorageState) error {"
+    if load_sig not in auth_text or write_sig not in auth_text:
+        raise SystemExit("Unexpected Mag auth.go structure")
+    auth_text = auth_text.replace(
+        load_sig,
+        load_sig + "\n\tif state, ok := companionLoadMemoryStorage(filePath); ok {\n\t\treturn state, nil\n\t}",
+        1,
+    ).replace(
+        write_sig,
+        write_sig + "\n\tif err := state.Validate(); err != nil {\n\t\treturn err\n\t}\n\tif companionWriteMemoryStorage(filePath, state) {\n\t\treturn nil\n\t}",
+        1,
+    )
+    auth_patched.write_text(auth_text, encoding="utf-8")
+    overlay_json = WORK / "mag-windows-overlay.json"
+    overlay_json.write_text(json.dumps({"Replace": {str(auth_src): str(auth_patched)}}), encoding="utf-8")
     modfile = WORK / "mag-companion.mod"
     modfile.write_text(
         (ROOT / "go.mod").read_text().replace("go 1.26.6", "go 1.27.4") +
@@ -90,7 +109,7 @@ def build_windows(args, *, service_only=False):
     shutil.copyfile(mag / "go.sum", modfile.with_suffix(".sum"))
     output = args.windows_output.resolve() if args.windows_output else DIST / f"windows-{VERSION}"
     output.mkdir(parents=True, exist_ok=True)
-    run(args.go, "build", f"-modfile={modfile}", "-mod=mod", "-tags=mag", "-trimpath",
+    run(args.go, "build", f"-modfile={modfile}", "-mod=mod", f"-overlay={overlay_json}", "-tags=mag", "-trimpath",
         "-ldflags=-s -w -extldflags '-Wl,--gc-sections -Wl,--icf=safe'",
         "-o", output / "ais-service.exe", "./cmd/service", env=env)
     if service_only:
@@ -108,10 +127,10 @@ def build_windows(args, *, service_only=False):
     (output / "payload.json").write_text(json.dumps({name:sha(output / name) for name in payload}, indent=2))
     zip_files(DIST / f"ais-companion-windows-x64-{VERSION}.zip",
               [(output / name, name) for name in [*payload, "Install.ps1", "payload.json"]])
-    run(args.go, "test", "-mod=readonly", "-trimpath", "./internal/aistudio",
+    run(args.go, "test", "-mod=readonly", f"-overlay={overlay_json}", "-trimpath", "./internal/aistudio",
         "-run", "^TestAISPluginOfflineLifecycle$", "-count=1", "-v", env=env, cwd=mag)
-    run(args.go, "test", f"-modfile={modfile}", "-mod=mod", "-tags=mag", "-trimpath",
-        "-count=1", "-v", "./internal/localapi", env=env)
+    run(args.go, "test", f"-modfile={modfile}", "-mod=mod", f"-overlay={overlay_json}", "-tags=mag", "-trimpath",
+        "-count=1", "-v", "./internal/core", "./internal/localapi", env=env)
 
 def build_android(args):
     env = os.environ | {"JAVA_HOME": str(args.java), "GOOS": "android", "CGO_ENABLED": "1",
@@ -244,8 +263,8 @@ def main():
     parser.add_argument("--mag-library", type=Path, help="Shared library output from build-android-mag.sh")
     parser.add_argument("--mag-abi", choices=("arm64-v8a","x86_64"), default="arm64-v8a")
     parser.add_argument("--mag-cxx-runtime", type=Path, help="Matching r30 NDK libc++_shared.so")
-    parser.add_argument("--version-code", type=int, default=4)
-    parser.add_argument("--version-name", default=f"{VERSION}-auth-preview")
+    parser.add_argument("--version-code", type=int, default=6)
+    parser.add_argument("--version-name", default=VERSION)
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True)
     DIST.mkdir(exist_ok=True)

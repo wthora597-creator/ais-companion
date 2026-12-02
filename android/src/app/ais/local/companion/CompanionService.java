@@ -13,8 +13,10 @@ import android.os.Debug;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import java.io.File;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -37,15 +39,21 @@ public final class CompanionService extends Service {
     private static String lastStartError = "";
     private static boolean loaded;
     private static CompanionService owner;
+    private static String managedStatus = "empty";
+    private static volatile int managedModels = 0;
     private volatile boolean destroyed;
 
-    private static native int startNative(String key, long expiresAtMillis);
+    private static native int startNative(String key, long expiresAtMillis, String cacheDir, String proxy);
     private static native void setFixtureSessionNative(long expiresAtMillis);
     private static native void stopNative();
     private static native byte[] diagnosticsNative();
+    private static native String managedAccountNative(int action, byte[] data);
+    private static final int ACCOUNT_CHECK = 0, ACCOUNT_LOAD = 1, ACCOUNT_CLEAR = 2, ACCOUNT_STATUS = 3, ACCOUNT_REFRESH = 4;
 
     static void listen(Runnable listener) { LISTENERS.add(listener); }
     static void unlisten(Runnable listener) { LISTENERS.remove(listener); }
+
+    static int managedModelCount() { return managedModels; }
 
     static void update(String nextState, String message) {
         state = nextState;
@@ -62,6 +70,170 @@ public final class CompanionService extends Service {
     }
 
     enum AccountAction { READ, SIGN_IN, CLEAR }
+
+    interface AccountInput { byte[] read(Context context) throws Exception; }
+
+    private static File runtimeCacheDir(Context app) {
+        return new File(app.getNoBackupFilesDir(), "runtime-cache");
+    }
+
+    private static void deleteRecursive(File target) {
+        if (target == null || !target.exists()) return;
+        File[] children = target.listFiles();
+        if (children != null) {
+            for (File child : children) deleteRecursive(child);
+        }
+        target.delete();
+    }
+
+    private static String detectSystemProxy() {
+        String host = System.getProperty("https.proxyHost");
+        String port = System.getProperty("https.proxyPort");
+        if (host == null || host.trim().isEmpty()) {
+            host = System.getProperty("http.proxyHost");
+            port = System.getProperty("http.proxyPort");
+        }
+        if (host == null || host.trim().isEmpty()) return "";
+        host = host.trim();
+        if (port != null && !port.trim().isEmpty()) {
+            return "http://" + host + ":" + port.trim();
+        }
+        return "http://" + host;
+    }
+
+    private static String parseStatusReply(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            managedModels = 0;
+            return "empty";
+        }
+        int sep = raw.indexOf(' ');
+        if (sep < 0) {
+            if (!"online_ready".equals(raw)) managedModels = 0;
+            return raw;
+        }
+        String st = raw.substring(0, sep);
+        try { managedModels = Integer.parseInt(raw.substring(sep + 1).trim()); }
+        catch (NumberFormatException ignored) { managedModels = 0; }
+        return st;
+    }
+
+    static void importManagedAccount(Context context, AccountInput input, Consumer<String> callback) {
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            byte[] bytes = null;
+            String result;
+            try {
+                bytes = input.read(app);
+                loadCore();
+                result = managedAccountNative(ACCOUNT_CHECK, bytes);
+                if ("stored_offline".equals(result) || "mock_ready".equals(result)) {
+                    ManagedAccountVault.save(app, bytes);
+                    managedModels = 0;
+                    if (owner == null) {
+                        managedStatus = result;
+                    } else {
+                        String applied = managedAccountNative(ACCOUNT_LOAD, bytes);
+                        boolean ok = result.equals(applied) || ("stored_offline".equals(result) && "verifying".equals(applied));
+                        if (!ok) {
+                            managedAccountNative(ACCOUNT_CLEAR, null);
+                            managedStatus = "unavailable";
+                            result = "unavailable";
+                        } else {
+                            managedStatus = applied;
+                            result = applied;
+                        }
+                    }
+                }
+            } catch (Exception | LinkageError e) {
+                result = "unavailable";
+            } finally {
+                if (bytes != null) Arrays.fill(bytes, (byte) 0);
+            }
+            String report = result;
+            MAIN.post(() -> callback.accept(report));
+        });
+    }
+
+    static void refreshManagedAccount(Context context, Consumer<String> callback) {
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            String result = managedStatus;
+            if (owner != null) {
+                if ("online_ready".equals(managedStatus) || "network_error".equals(managedStatus)) {
+                    managedStatus = managedAccountNative(ACCOUNT_REFRESH, null);
+                    result = managedStatus;
+                } else if (ManagedAccountVault.exists(app)) {
+                    restoreManagedAccount(app);
+                    result = managedStatus;
+                }
+            } else if (ManagedAccountVault.exists(app)) {
+                result = "saved";
+            }
+            String report = result;
+            MAIN.post(() -> callback.accept(report));
+        });
+    }
+
+    static void clearManagedAccount(Context context, Consumer<String> callback) {
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            if (owner != null) managedAccountNative(ACCOUNT_CLEAR, null);
+            managedModels = 0;
+            try {
+                ManagedAccountVault.clear(app);
+                deleteRecursive(runtimeCacheDir(app));
+                managedStatus = "empty";
+            } catch (Exception e) {
+                managedStatus = "clear_failed";
+            }
+            String result = managedStatus;
+            MAIN.post(() -> callback.accept(result));
+        });
+    }
+
+    static void managedAccountStatus(Context context, Consumer<String> callback) {
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            if (owner != null) {
+                managedStatus = parseStatusReply(managedAccountNative(ACCOUNT_STATUS, null));
+            }
+            String result = managedStatus;
+            if (owner == null && ManagedAccountVault.exists(app) &&
+                ("empty".equals(result) || "mock_ready".equals(result) || "verifying".equals(result) ||
+                 "online_ready".equals(result) || "network_error".equals(result))) {
+                result = "saved";
+                managedModels = 0;
+            }
+            String report = result;
+            MAIN.post(() -> callback.accept(report));
+        });
+    }
+
+    private static void restoreManagedAccount(Context app) {
+        if (!ManagedAccountVault.exists(app)) {
+            managedStatus = "empty";
+            managedModels = 0;
+            return;
+        }
+        byte[] bytes = null;
+        try {
+            bytes = ManagedAccountVault.load(app);
+            managedModels = 0;
+            managedStatus = managedAccountNative(ACCOUNT_LOAD, bytes);
+        } catch (Exception | LinkageError e) {
+            managedStatus = "unavailable";
+            managedModels = 0;
+        } finally {
+            if (bytes != null) Arrays.fill(bytes, (byte) 0);
+        }
+    }
+
+    private static void loadCore() {
+        if (!loaded) {
+            System.loadLibrary("ais");
+            loaded = true;
+        }
+    }
 
     static void account(Context context, AccountAction action, Consumer<AccountVault.Session> callback) {
         Context app = context.getApplicationContext();
@@ -102,6 +274,8 @@ public final class CompanionService extends Service {
                     result.put("cancelled", 0);
                     result.put("active", false);
                     result.put("cleanup", "not_started");
+                    result.put("account_state", ManagedAccountVault.exists(app) ? "saved" : "empty");
+                    result.put("online_models", 0);
                 }
                 result.put("android_sdk", Build.VERSION.SDK_INT);
                 result.put("android_supported_abis", new JSONArray(Build.SUPPORTED_ABIS));
@@ -172,16 +346,11 @@ public final class CompanionService extends Service {
 
     private boolean startOffline(boolean recovery) {
         if (recovery && !wasRunning(this)) return false;
-        // Consume the restore flag before initializing so a native crash cannot
-        // repeatedly restart a failing foreground service in a crash loop.
         saveRestore(false);
         lastStartError = "";
-        update("starting", recovery ? "正在恢复离线服务…" : "正在启动离线核心…");
+        update("starting", recovery ? "正在恢复本地服务…" : "正在启动伴侣核心…");
         try {
-            if (!loaded) {
-                System.loadLibrary("ais");
-                loaded = true;
-            }
+            loadCore();
         } catch (LinkageError | SecurityException e) {
             lastStartError = "native_load_failed";
             update("failed", "无法加载此设备的原生核心。请检查安装包 ABI。");
@@ -196,23 +365,27 @@ public final class CompanionService extends Service {
             return false;
         }
         AccountVault.Session session = AccountVault.inspect(this, System.currentTimeMillis());
-        if (startNative(key, session.expiresAt) != 0) {
+        String cacheDir = runtimeCacheDir(this).getAbsolutePath();
+        String proxy = detectSystemProxy();
+        if (startNative(key, session.expiresAt, cacheDir, proxy) != 0) {
             try { lastStartError = readNativeReport().optString("last_error", "core_initialization_failed"); }
             catch (JSONException e) { lastStartError = "core_initialization_failed"; }
             update("failed", "port_unavailable".equals(lastStartError)
                 ? "本地端口 41891 已被占用，请关闭占用程序后重试。"
-                : "离线核心初始化失败，请导出诊断报告。");
+                : "核心初始化失败，请导出诊断报告。");
             return false;
         }
         owner = this;
+        restoreManagedAccount(this);
         saveRestore(true);
-        update("running", "离线服务运行中");
+        update("running", "本地服务运行中");
         return true;
     }
 
     private static void stopOffline() {
         if (owner != null) stopNative();
         owner = null;
+        managedModels = 0;
     }
 
     private Notification notification() {
@@ -222,7 +395,7 @@ public final class CompanionService extends Service {
             new Intent(this, CompanionService.class).setAction(STOP), immutable);
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("AIS 本地伴侣").setContentText("离线服务已启用，酒馆可连接本机端口")
+            .setContentTitle("AIS 本地伴侣").setContentText("本地服务已启用，酒馆可连接本机端口")
             .setContentIntent(open).setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "停止", stop).build())
             .build();

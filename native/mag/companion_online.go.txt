@@ -1,0 +1,200 @@
+// Companion online helpers overlaid into package aistudio at build time.
+// Keeps StorageState strictly in memory so plaintext cookies never touch disk.
+package aistudio
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/Mag1cFall/AIStudio2API/internal/camoufoxnative"
+)
+
+var companionMemoryStorage struct {
+	mu     sync.RWMutex
+	states map[string]StorageState
+}
+
+func cloneStorageState(state StorageState) StorageState {
+	cloned := StorageState{
+		Cookies: append([]StateCookie(nil), state.Cookies...),
+		Origins: make([]StorageOrigin, len(state.Origins)),
+	}
+	for i, origin := range state.Origins {
+		cloned.Origins[i] = StorageOrigin{
+			Origin:       origin.Origin,
+			LocalStorage: append([]StorageItem(nil), origin.LocalStorage...),
+		}
+	}
+	return cloned
+}
+
+// CompanionRegisterMemoryStorage registers an in-memory StorageState for path so
+// LoadStorageState and WriteStorageState never read or write plaintext cookies on disk.
+func CompanionRegisterMemoryStorage(path string, state StorageState) {
+	companionMemoryStorage.mu.Lock()
+	defer companionMemoryStorage.mu.Unlock()
+	if companionMemoryStorage.states == nil {
+		companionMemoryStorage.states = make(map[string]StorageState)
+	}
+	companionMemoryStorage.states[path] = cloneStorageState(state)
+}
+
+// CompanionUnregisterMemoryStorage zeroes and removes the in-memory StorageState for path.
+func CompanionUnregisterMemoryStorage(path string) {
+	companionMemoryStorage.mu.Lock()
+	defer companionMemoryStorage.mu.Unlock()
+	if state, ok := companionMemoryStorage.states[path]; ok {
+		for i := range state.Cookies {
+			state.Cookies[i] = StateCookie{}
+		}
+		for i := range state.Origins {
+			clear(state.Origins[i].LocalStorage)
+			state.Origins[i] = StorageOrigin{}
+		}
+		delete(companionMemoryStorage.states, path)
+	}
+}
+
+func companionLoadMemoryStorage(path string) (StorageState, bool) {
+	companionMemoryStorage.mu.RLock()
+	defer companionMemoryStorage.mu.RUnlock()
+	state, ok := companionMemoryStorage.states[path]
+	if !ok {
+		return StorageState{}, false
+	}
+	return cloneStorageState(state), true
+}
+
+func companionWriteMemoryStorage(path string, state StorageState) bool {
+	companionMemoryStorage.mu.Lock()
+	defer companionMemoryStorage.mu.Unlock()
+	if _, ok := companionMemoryStorage.states[path]; !ok {
+		return false
+	}
+	companionMemoryStorage.states[path] = cloneStorageState(state)
+	return true
+}
+
+// CompanionPrepareOnlineRequest applies upstream turn normalization and enables
+// multi-turn thought-signature / turn-token restoration for online chat requests.
+func CompanionPrepareOnlineRequest(request GenerateRequest) GenerateRequest {
+	modelID := strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
+	request.System, request.Contents = normalizeTurns(
+		request.System,
+		request.Contents,
+		shouldRewriteAssistantTail(modelID, false),
+		"",
+	)
+	request.restoreModelTurns = true
+	return request
+}
+
+// CompanionFilterChatModels selects text/chat generation models from a live
+// ListModels catalog while preserving upstream order.
+func CompanionFilterChatModels(models []Model) []Model {
+	chat := make([]Model, 0, len(models))
+	for _, model := range models {
+		if !companionIsChatModel(model) {
+			continue
+		}
+		chat = append(chat, model)
+	}
+	return chat
+}
+
+func companionIsChatModel(model Model) bool {
+	if strings.TrimSpace(model.ID) == "" {
+		return false
+	}
+	if IsAssistantModelID(model.ID) {
+		return false
+	}
+	switch model.Stage {
+	case "RETIRED":
+		return false
+	}
+	if model.Capabilities != nil {
+		if model.Capabilities["video_route"] || model.Capabilities["image_route"] ||
+			model.Capabilities["speech_route"] || model.Capabilities["live_route"] ||
+			model.Capabilities["music_route"] || model.Capabilities["assistant_route"] {
+			return false
+		}
+		if model.Capabilities["chat_model"] {
+			return true
+		}
+	}
+	return slices.Contains(model.Methods, "generateContent")
+}
+
+// CompanionBootstrapModel returns the upstream preferred bootstrap model ID.
+func CompanionBootstrapModel() string {
+	return preferredBootstrapModelID
+}
+
+// CompanionIsAuthError reports whether err indicates an expired or invalid Google session.
+func CompanionIsAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, camoufoxnative.ErrAuthenticationRequired) || DefinitiveAuthenticationFailure(err) {
+		return true
+	}
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) && rpcErr.HTTPStatus() == http.StatusUnauthorized {
+		return true
+	}
+	return false
+}
+
+// CompanionIsRestrictedError reports whether err indicates Google restricted the account.
+func CompanionIsRestrictedError(err error) bool {
+	return err != nil && RestrictionDenial(err) != nil
+}
+
+// CompanionIsQuotaError reports whether err indicates upstream rate-limiting or quota exhaustion.
+func CompanionIsQuotaError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var cooling *AllCoolingError
+	if errors.As(err, &cooling) {
+		return cooling.HTTPStatus() == http.StatusTooManyRequests
+	}
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) {
+		return rpcErr.HTTPStatus() == http.StatusTooManyRequests || rpcErr.Code == 8
+	}
+	return false
+}
+
+// CompanionIsContextOverflow reports whether err indicates the prompt exceeded the model context limit.
+func CompanionIsContextOverflow(err error) bool {
+	var rpcErr *RPCError
+	return errors.As(err, &rpcErr) && rpcErr.ContextOverflow()
+}
+
+// CompanionIsNetworkError reports whether err indicates a transport or connectivity failure.
+func CompanionIsNetworkError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, ErrProtectedTransport) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return true
+	}
+	return false
+}

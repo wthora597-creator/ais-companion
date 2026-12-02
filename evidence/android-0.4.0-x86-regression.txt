@@ -1,0 +1,7 @@
+INSTRUMENTATION_RESULT: cancelAndNextCompletionMs=28
+INSTRUMENTATION_RESULT: firstHealthMs=98
+INSTRUMENTATION_RESULT: fixtureTotalP50Ms=29
+INSTRUMENTATION_RESULT: fixtureTotalP95Ms=34
+INSTRUMENTATION_RESULT: results=JNI load, 401, 429, truncation, cancel, diagnostics, stop/reopen, vault persistence and revocation passed
+INSTRUMENTATION_RESULT: stream=passed 100 requests with 2 frames and a single DONE each
+INSTRUMENTATION_CODE: -1

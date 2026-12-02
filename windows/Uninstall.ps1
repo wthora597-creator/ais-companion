@@ -96,7 +96,7 @@ try {
         if (!$data.PSIsContainer -or ($data.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw 'The companion data directory must be a local directory.'
         }
-        $stateFiles = @('offline-account.dpapi','offline-account.dpapi.new')
+        $stateFiles = @('offline-account.dpapi','offline-account.dpapi.new','managed-account.dpapi','managed-account.dpapi.new')
         if (!$KeepPairing) { $stateFiles += 'pairing.dpapi' }
         foreach ($name in $stateFiles) {
             $path = Join-Path $DataDirectory $name
@@ -106,6 +106,10 @@ try {
             Get-ChildItem -LiteralPath $DataDirectory -File -Force | Where-Object {
                 $_.Name -match '^pairing\.dpapi\.[a-fA-F0-9]{32}$'
             } | ForEach-Object { Remove-WithRetry $_.FullName }
+        }
+        $runtimeCache = Join-Path $DataDirectory 'runtime-cache'
+        if (Test-Path -LiteralPath $runtimeCache -PathType Container) {
+            Remove-Item -LiteralPath $runtimeCache -Recurse -Force -ErrorAction SilentlyContinue
         }
         if (!(Get-ChildItem -LiteralPath $DataDirectory -Force)) { Remove-WithRetry $DataDirectory -EmptyDirectory }
     }

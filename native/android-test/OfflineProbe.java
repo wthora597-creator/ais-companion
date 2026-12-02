@@ -9,10 +9,12 @@ import android.os.Bundle;
 import android.os.Debug;
 import android.os.SystemClock;
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.nio.file.Files;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -21,10 +23,13 @@ import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class OfflineProbe extends Instrumentation {
+    private static final String MANAGED_SAMPLE = "{\"cookies\":[{\"name\":\"ais_mock_session\",\"value\":\"valid\",\"domain\":\"ais-companion.invalid\",\"path\":\"/\",\"expires\":-1}],\"origins\":[]}";
+    private static final String MANAGED_MODEL = "ais-account-mock";
     private Context app;
     private String expectedEngine;
     private boolean pairingOnly;
@@ -61,6 +66,26 @@ public final class OfflineProbe extends Instrumentation {
             if ("fixture-session".equals(mode)) {
                 testFixtureSession();
                 result.putString("fixtureSession", "model discovery, persisted restore, stream revocation and offline recovery passed");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("managed-account".equals(mode)) {
+                testManagedAccount();
+                result.putString("managedAccount", "JNI import, Keystore at rest and restore, streamed logout, authentication failure, and no credential in API/diagnostics passed");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("managed-account-seed".equals(mode)) {
+                check(!ManagedAccountVault.exists(app), "test needs an empty managed account vault");
+                check(managedResult(done -> CompanionService.importManagedAccount(app,
+                    context -> MANAGED_SAMPLE.getBytes(StandardCharsets.UTF_8), done)).equals("mock_ready"), "cold restart seed failed");
+                result.putString("managedAccount", "virtual session saved");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if ("managed-account-restore".equals(mode)) {
+                verifyManagedColdRestore();
+                result.putString("managedAccount", "app cold restart restored the Keystore-backed session and cleared it afterward");
                 finish(Activity.RESULT_OK, result);
                 return;
             }
@@ -346,6 +371,99 @@ public final class OfflineProbe extends Instrumentation {
             done.countDown();
         });
         check(done.await(5, TimeUnit.SECONDS), "fixture account operation timed out");
+        return state.get();
+    }
+
+    private void testManagedAccount() throws Exception {
+        // The managed-account probe mutates only an initially empty vault.
+        check(!ManagedAccountVault.exists(app), "test needs an empty managed account vault");
+        String mock = MANAGED_SAMPLE;
+        String model = MANAGED_MODEL;
+        startActivitySync(new Intent(app, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        command(CompanionService.START);
+        try {
+            check(waitForHealth(true).contains(expectedEngine), "wrong engine");
+            String key = PairingVault.getOrCreate(app);
+            check(!read("/v1/models", key, null).contains(model), "model available before import");
+            check(managedResult(done -> CompanionService.importManagedAccount(app,
+                context -> mock.getBytes(StandardCharsets.UTF_8), done)).equals("mock_ready"), "mock import failed");
+            File file = new File(app.getNoBackupFilesDir(), "sealed-managed-account");
+            byte[] outer = Files.readAllBytes(file.toPath());
+            check(outer.length > mock.length() && !new String(outer, StandardCharsets.UTF_8).contains("ais_mock_session"), "plaintext in Android vault");
+            check(read("/v1/models", key, null).contains(model), "import did not publish the model");
+            check(managedChat(key, model, "中文验证").contains("[DONE]"), "mock did not generate");
+            check(!localDiagnostics().toString().contains("ais_mock_session"), "account content in app report");
+            command(CompanionService.STOP);
+            waitForHealth(false);
+            command(CompanionService.START);
+            waitForHealth(true);
+            check(managedResult(done -> CompanionService.managedAccountStatus(app, done)).equals("mock_ready"), "restored account not ready");
+            byte[] held = new JSONObject().put("model", model).put("stream", true).put("messages", messages("[ais-test:hold]"))
+                .toString().getBytes(StandardCharsets.UTF_8);
+            try (Socket socket = connect("/v1/chat/completions", key, held);
+                 BufferedReader stream = reader(socket)) {
+                String line;
+                do { line = stream.readLine(); } while (line != null && !line.contains("本地"));
+                check(line != null, "no first chunk");
+                check(managedResult(done -> CompanionService.clearManagedAccount(app, done)).equals("empty"), "managed logout failed");
+                boolean ended = false;
+                while ((line = stream.readLine()) != null) {
+                    check(!line.contains("[DONE]"), "revoked session emitted DONE");
+                    ended |= line.contains("account_session_ended");
+                }
+                check(ended, "missing end-of-session error");
+            }
+            check(!ManagedAccountVault.exists(app) && !read("/v1/models", key, null).contains(model), "logout left account state");
+            check(managedResult(done -> CompanionService.importManagedAccount(app,
+                context -> mock.getBytes(StandardCharsets.UTF_8), done)).equals("mock_ready"), "reimport failed");
+            check(managedChat(key, model, "[ais-test:auth-expired]").contains("account_auth_expired"), "missing authentication error");
+            check(managedResult(done -> CompanionService.managedAccountStatus(app, done)).equals("expired"), "invalidated account status unavailable");
+            check(!read("/v1/models", key, null).contains(model), "invalidated model still discoverable");
+            check(read("/v1/chat/completions", key, "回到离线").contains("[DONE]"), "offline model no longer available");
+        } finally {
+            managedResult(done -> CompanionService.clearManagedAccount(app, done));
+            command(CompanionService.STOP);
+            waitForHealth(false);
+        }
+    }
+
+    private void verifyManagedColdRestore() throws Exception {
+        check(ManagedAccountVault.exists(app), "persisted account missing at process start");
+        startActivitySync(new Intent(app, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        command(CompanionService.START);
+        try {
+            check(waitForHealth(true).contains(expectedEngine), "wrong engine");
+            String key = PairingVault.getOrCreate(app);
+            check(managedResult(done -> CompanionService.managedAccountStatus(app, done)).equals("mock_ready"), "cold restart did not restore account");
+            check(managedChat(key, MANAGED_MODEL, "重启后生成").contains("[DONE]"), "restored account did not generate");
+        } finally {
+            check(managedResult(done -> CompanionService.clearManagedAccount(app, done)).equals("empty"), "cold restart cleanup failed");
+            command(CompanionService.STOP);
+            waitForHealth(false);
+        }
+    }
+
+    private String managedChat(String key, String model, String prompt) throws Exception {
+        byte[] request = new JSONObject().put("model", model).put("stream", true).put("messages", messages(prompt))
+            .toString().getBytes(StandardCharsets.UTF_8);
+        try (Socket socket = connect("/v1/chat/completions", key, request);
+             BufferedReader stream = reader(socket)) {
+            StringBuilder response = new StringBuilder();
+            for (String line; (line = stream.readLine()) != null;) response.append(line);
+            return response.toString();
+        }
+    }
+
+    private static String managedResult(Consumer<Consumer<String>> action) throws Exception {
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<String> state = new AtomicReference<>();
+        action.accept(value -> {
+            state.set(value);
+            done.countDown();
+        });
+        check(done.await(8, TimeUnit.SECONDS) && state.get() != null, "managed account operation timed out");
         return state.get();
     }
 

@@ -4,6 +4,8 @@ const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const managed = process.env.AIS_PROBE_ACCOUNT === '1';
+const model = managed ? 'ais-account-mock' : 'ais-offline';
 
 async function startWorker(key, endpoint) {
     const service = process.env.AIS_PROBE_SERVICE || path.join(__dirname,'../dist/windows-0.2.0/ais-service.exe');
@@ -12,6 +14,15 @@ async function startWorker(key, endpoint) {
     worker.stdin.write(JSON.stringify({ pairingKey:key, listen:new URL(endpoint).host }) + '\n');
     const [ready] = await once(worker.stdout, 'data');
     assert.equal(ready.toString().trim(),'ready '+endpoint);
+    if (managed) {
+        const sample = JSON.stringify({
+            cookies: [{ name: 'ais_mock_session', value: 'valid', domain: 'ais-companion.invalid', path: '/', expires: -1 }],
+            origins: [],
+        });
+        const response = once(worker.stdout, 'data');
+        worker.stdin.write('account_load ' + Buffer.from(sample).toString('base64') + '\n');
+        assert.equal((await response)[0].toString().trim(), 'account_result mock_ready');
+    }
     return async () => { worker.stdin.end(); await exited; };
 }
 
@@ -24,7 +35,7 @@ async function test() {
         browser = await chromium.connectOverCDP('http://127.0.0.1:19235');
         const page = browser.contexts()[0].pages()[0];
         await page.waitForFunction(() => globalThis.SillyTavern?.getContext);
-        const result = await page.evaluate(async ({key,endpoint}) => {
+        const result = await page.evaluate(async ({key,endpoint,model,managed}) => {
             const ctx = globalThis.SillyTavern.getContext();
             const post = (name, data, signal) => fetch('/api/' + name, {
                 method:'POST', headers: ctx.getRequestHeaders(), body:JSON.stringify(data), signal,
@@ -35,11 +46,11 @@ async function test() {
             const custom = { chat_completion_source:'custom', custom_url:endpoint, secret_id:id };
             const status = async () => (await post('backends/chat-completions/status', custom)).json();
             const auth = await status();  // The native consent dialog remains in the normal path.
-            if (!Array.isArray(auth.data) || !auth.data.some(model => model.id === 'ais-offline')) {
+            if (!Array.isArray(auth.data) || !auth.data.some(item => item.id === model)) {
                 return { stage:'native-consent-or-model-list' };
             }
             const run = (prompt, signal) => post('backends/chat-completions/generate', {
-                ...custom, model:'ais-offline', stream:true, temperature:0.7, max_tokens:120,
+                ...custom, model, stream:true, temperature:0.7, max_tokens:120,
                 messages:typeof prompt === 'string' ? [{ role:'user', content:prompt }] : prompt,
             }, signal);
             const read = async (response) => {
@@ -69,11 +80,12 @@ async function test() {
             const continued = await read(await run(history));
             const long = await read(await run([...history.slice(0, -1), { role:'user', content:'x'.repeat(1024 * 1024) }]));
             const quota = await read(await run('[ais-test:quota]'));
+            const authError = managed ? await (await run('[ais-test:auth-expired]')).text() : '';
             // Keep the synthetic secret ID in test memory only until the restart check completes.
-            return { model:'ais-offline',normal,firstText:first.includes('本地'),cancelled,recovered,continued,
-                longContextBytes:1024 * 1024,long,quota,secretId:id };
-        }, {key,endpoint});
-        assert.equal(result.model,'ais-offline',result.stage);
+            return { model,normal,firstText:first.includes('本地'),cancelled,recovered,continued,
+                longContextBytes:1024 * 1024,long,quota,authenticationFailure:/403|模拟认证已失效/.test(authError),secretId:id };
+        }, {key,endpoint,model,managed});
+        assert.equal(result.model,model,result.stage);
         assert.equal(result.normal.text,'本地响应🙂');
         assert(result.normal.done);
         assert.equal(result.firstText,true);
@@ -82,14 +94,15 @@ async function test() {
         assert.equal(result.continued.text,'本地响应🙂');
         assert.equal(result.long.text,'本地响应🙂');
         assert.match(result.quota.text,/429/);
+        if (managed) assert(result.authenticationFailure, 'TT did not return an explicit authentication failure');
         const { secretId, ...evidence } = result;
-        const reconnect = () => page.evaluate(async ({ endpoint, secretId }) => {
+        const reconnect = () => page.evaluate(async ({ endpoint, secretId, model }) => {
             const prefix = '/api/backends/chat-completions/status';
             const reply = await fetch(prefix, { method:'POST', headers:globalThis.SillyTavern.getContext().getRequestHeaders(),
                 body:JSON.stringify({ chat_completion_source:'custom', custom_url:endpoint, secret_id:secretId }) });
             const status = await reply.json();
-            return { http:reply.status, found:Array.isArray(status.data) && status.data.some(model => model.id === 'ais-offline') };
-        }, { endpoint, secretId });
+            return { http:reply.status, found:Array.isArray(status.data) && status.data.some(item => item.id === model) };
+        }, { endpoint, secretId, model });
         await stopWorker();
         stopWorker = null;
         const unavailable = await reconnect();
