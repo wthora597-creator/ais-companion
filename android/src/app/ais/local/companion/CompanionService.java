@@ -5,8 +5,15 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.ProxyInfo;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Build;
@@ -14,6 +21,7 @@ import android.os.Debug;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.util.Base64;
 import java.io.File;
 import java.io.OutputStream;
@@ -24,6 +32,8 @@ import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -41,11 +51,22 @@ public final class CompanionService extends Service {
     static volatile String state = "stopped";
     private static String lastStartError = "";
     private static boolean loaded;
-    private static CompanionService owner;
+    private static volatile CompanionService owner;
     private static String managedStatus = "empty";
     private static volatile int managedModels = 0;
     private static volatile boolean managedDeviceBound = false;
+    private static volatile String lastObservedSystemProxy = "";
+    private static volatile String lastTransportSignature = "";
+    private static final AtomicLong SERVICE_GEN = new AtomicLong(0);
+    private static final AtomicInteger NETWORK_CHANGES = new AtomicInteger(0);
+    private static final AtomicInteger DOZE_EXITS = new AtomicInteger(0);
+    private static final AtomicInteger TASK_REMOVALS = new AtomicInteger(0);
+    private static final AtomicInteger SERVICE_RECOVERIES = new AtomicInteger(0);
+    private static final AtomicInteger WAKELOCK_ACQUIRES = new AtomicInteger(0);
+    private static volatile boolean wakeLockActive = false;
     private volatile boolean destroyed;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private BroadcastReceiver powerReceiver;
     private final IBinder localBinder = new LocalBinder();
 
     public final class LocalBinder extends Binder {
@@ -79,7 +100,88 @@ public final class CompanionService extends Service {
     static void update(String nextState, String message) {
         state = nextState;
         status = message;
+        CompanionService activeOwner = owner;
+        if (activeOwner != null && !activeOwner.destroyed) {
+            activeOwner.refreshForegroundNotification(nextState, message);
+        }
         MAIN.post(() -> { for (Runnable listener : LISTENERS) listener.run(); });
+    }
+
+    static boolean isRunningLikeState(String st) {
+        return "running".equals(st) ||
+            "network_recovering".equals(st) ||
+            "runtime_recovering".equals(st) ||
+            "reauth_required".equals(st);
+    }
+
+    static String detectSystemProxy(Context context) {
+        if (context != null) {
+            try {
+                ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+                if (cm != null) {
+                    Network active = cm.getActiveNetwork();
+                    if (active != null) {
+                        LinkProperties lp = cm.getLinkProperties(active);
+                        if (lp != null) {
+                            ProxyInfo pi = lp.getHttpProxy();
+                            if (pi != null && pi.getHost() != null && !pi.getHost().trim().isEmpty() && pi.getPort() > 0) {
+                                return "http://" + pi.getHost().trim() + ":" + pi.getPort();
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return detectSystemProxy();
+    }
+
+    static String detectSystemProxy() {
+        String host = System.getProperty("https.proxyHost");
+        String port = System.getProperty("https.proxyPort");
+        if (host == null || host.trim().isEmpty()) {
+            host = System.getProperty("http.proxyHost");
+            port = System.getProperty("http.proxyPort");
+        }
+        if (host == null || host.trim().isEmpty()) return "";
+        host = host.trim();
+        if (port != null && !port.trim().isEmpty()) {
+            return "http://" + host + ":" + port.trim();
+        }
+        return "http://" + host;
+    }
+
+    private static int countOpenFileDescriptors() {
+        try {
+            File fdDir = new File("/proc/self/fd");
+            String[] entries = fdDir.list();
+            return entries != null ? entries.length : -1;
+        } catch (Exception ignored) {
+            return -1;
+        }
+    }
+
+    private static void runWithBoundedRecoveryWakeLock(Context app, String tag, Runnable task) {
+        PowerManager.WakeLock wl = null;
+        try {
+            PowerManager pm = app.getSystemService(PowerManager.class);
+            if (pm != null) {
+                wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ais-companion:" + tag);
+                wl.setReferenceCounted(false);
+                wl.acquire(20_000L); // Strictly bounded 20s max; never held while idle.
+                wakeLockActive = true;
+                WAKELOCK_ACQUIRES.incrementAndGet();
+            }
+        } catch (Exception ignored) {
+            wl = null;
+        }
+        try {
+            task.run();
+        } finally {
+            wakeLockActive = false;
+            if (wl != null) {
+                try { if (wl.isHeld()) wl.release(); } catch (Exception ignored) {}
+            }
+        }
     }
 
     static boolean wasRunning(Context context) {
@@ -105,21 +207,6 @@ public final class CompanionService extends Service {
             for (File child : children) deleteRecursive(child);
         }
         target.delete();
-    }
-
-    static String detectSystemProxy() {
-        String host = System.getProperty("https.proxyHost");
-        String port = System.getProperty("https.proxyPort");
-        if (host == null || host.trim().isEmpty()) {
-            host = System.getProperty("http.proxyHost");
-            port = System.getProperty("http.proxyPort");
-        }
-        if (host == null || host.trim().isEmpty()) return "";
-        host = host.trim();
-        if (port != null && !port.trim().isEmpty()) {
-            return "http://" + host + ":" + port.trim();
-        }
-        return "http://" + host;
     }
 
     private static String parseStatusReply(String raw) {
@@ -402,7 +489,7 @@ public final class CompanionService extends Service {
             try {
                 if (owner != null) {
                     JSONObject p = new JSONObject();
-                    p.put("proxy", proxy.toCoreJson(detectSystemProxy()));
+                    p.put("proxy", proxy.toCoreJson(detectSystemProxy(app)));
                     p.put("force_cancel", forceCancel);
                     ManagedAccountVault.AccountRecord active = ManagedAccountVault.getActiveAccount(app);
                     if (active != null) {
@@ -575,6 +662,22 @@ public final class CompanionService extends Service {
                 result.put("android_sdk", Build.VERSION.SDK_INT);
                 result.put("android_supported_abis", new JSONArray(Build.SUPPORTED_ABIS));
                 result.put("android_process_pss_kib", Debug.getPss());
+                Runtime rt = Runtime.getRuntime();
+                result.put("android_java_heap_used_kib", (rt.totalMemory() - rt.freeMemory()) / 1024L);
+                result.put("android_native_heap_kib", Debug.getNativeHeapAllocatedSize() / 1024L);
+                result.put("android_thread_count", Thread.activeCount());
+                result.put("android_fd_count", countOpenFileDescriptors());
+                PowerManager pm = app.getSystemService(PowerManager.class);
+                if (pm != null) {
+                    result.put("android_doze_mode", pm.isDeviceIdleMode());
+                    result.put("android_power_save", pm.isPowerSaveMode());
+                }
+                result.put("android_wakelock_active", wakeLockActive);
+                result.put("android_wakelock_acquires", WAKELOCK_ACQUIRES.get());
+                result.put("android_network_changes", NETWORK_CHANGES.get());
+                result.put("android_doze_exits", DOZE_EXITS.get());
+                result.put("android_task_removals", TASK_REMOVALS.get());
+                result.put("android_service_recoveries", SERVICE_RECOVERIES.get());
                 result.put("test_account", AccountVault.inspect(app, System.currentTimeMillis()).state.name().toLowerCase(Locale.ROOT));
             } catch (Exception | LinkageError e) {
                 result = null;
@@ -608,16 +711,174 @@ public final class CompanionService extends Service {
         super.onCreate();
         getSystemService(NotificationManager.class).createNotificationChannel(
             new NotificationChannel(CHANNEL, "AIS 本地服务", NotificationManager.IMPORTANCE_LOW));
+        registerNetworkAndPowerMonitors();
+    }
+
+    private void registerNetworkAndPowerMonitors() {
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            if (cm != null && networkCallback == null) {
+                networkCallback = new ConnectivityManager.NetworkCallback() {
+                    @Override public void onAvailable(Network network) {
+                        handleSystemNetworkEvent(true, "android_network_available");
+                    }
+                    @Override public void onLost(Network network) {
+                        boolean stillConnected = hasActiveNetwork(CompanionService.this);
+                        handleSystemNetworkEvent(stillConnected, stillConnected ? "android_network_switched" : "android_network_lost");
+                    }
+                    @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                        if (caps == null) return;
+                        String sig = (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? "vpn:" : "")
+                            + (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "wifi:" : "")
+                            + (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "cell:" : "")
+                            + (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? "val" : "unval");
+                        if (!sig.equals(lastTransportSignature)) {
+                            boolean hadPrev = !lastTransportSignature.isEmpty();
+                            lastTransportSignature = sig;
+                            if (hadPrev) {
+                                handleSystemNetworkEvent(true, "android_transport_changed");
+                            }
+                        }
+                    }
+                    @Override public void onLinkPropertiesChanged(Network network, LinkProperties lp) {
+                        String nextProxy = detectSystemProxy(CompanionService.this);
+                        if (!nextProxy.equals(lastObservedSystemProxy)) {
+                            lastObservedSystemProxy = nextProxy;
+                            handleSystemNetworkEvent(hasActiveNetwork(CompanionService.this), "android_system_proxy_changed");
+                        }
+                    }
+                };
+                cm.registerDefaultNetworkCallback(networkCallback);
+            }
+        } catch (Exception ignored) {}
+
+        try {
+            if (powerReceiver == null) {
+                powerReceiver = new BroadcastReceiver() {
+                    @Override public void onReceive(Context ctx, Intent intent) {
+                        if (intent == null) return;
+                        String act = intent.getAction();
+                        PowerManager pm = ctx.getSystemService(PowerManager.class);
+                        if (PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(act)) {
+                            if (pm != null && !pm.isDeviceIdleMode()) {
+                                DOZE_EXITS.incrementAndGet();
+                                handleSystemNetworkEvent(hasActiveNetwork(ctx), "android_doze_exit");
+                            }
+                        } else if (PowerManager.ACTION_POWER_SAVE_MODE_CHANGED.equals(act)) {
+                            if (pm != null && !pm.isPowerSaveMode()) {
+                                handleSystemNetworkEvent(hasActiveNetwork(ctx), "android_power_save_exit");
+                            }
+                        }
+                    }
+                };
+                IntentFilter filter = new IntentFilter();
+                filter.addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED);
+                filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(powerReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    registerReceiver(powerReceiver, filter);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void unregisterNetworkAndPowerMonitors() {
+        if (networkCallback != null) {
+            try {
+                ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+                if (cm != null) cm.unregisterNetworkCallback(networkCallback);
+            } catch (Exception ignored) {}
+            networkCallback = null;
+        }
+        if (powerReceiver != null) {
+            try { unregisterReceiver(powerReceiver); } catch (Exception ignored) {}
+            powerReceiver = null;
+        }
+    }
+
+    private static boolean hasActiveNetwork(Context context) {
+        try {
+            ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+            if (cm == null) return true;
+            Network active = cm.getActiveNetwork();
+            if (active == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
+    private void handleSystemNetworkEvent(boolean available, String reason) {
+        if (destroyed || owner != this || !loaded) return;
+        NETWORK_CHANGES.incrementAndGet();
+        final Context app = getApplicationContext();
+        final String proxyHint = detectSystemProxy(app);
+        WORKER.execute(() -> {
+            if (destroyed || owner != this) return;
+            runWithBoundedRecoveryWakeLock(app, "net-recover", () -> {
+                try {
+                    JSONObject p = new JSONObject();
+                    p.put("available", available);
+                    p.put("reason", reason);
+                    p.put("system_proxy_hint", proxyHint);
+                    JSONObject reply = sendControlSync("network.changed", p);
+                    JSONObject res = reply.optJSONObject("result");
+                    if (available && res != null && res.optBoolean("rebuild_recommended", false)) {
+                        ConfigVault.ProxySettings proxyCfg = ConfigVault.loadProxy(app);
+                        if ("system".equals(proxyCfg.mode)) {
+                            ManagedAccountVault.AccountRecord active = ManagedAccountVault.getActiveAccount(app);
+                            if (active != null) {
+                                byte[] creds = null;
+                                try {
+                                    creds = ManagedAccountVault.loadCredentials(app, active.id);
+                                    JSONObject up = new JSONObject();
+                                    up.put("proxy", proxyCfg.toCoreJson(proxyHint));
+                                    up.put("credentials_base64", Base64.encodeToString(creds, Base64.NO_WRAP));
+                                    up.put("force_cancel", false);
+                                    sendControlSync("config.update_proxy", up);
+                                } catch (Exception ignored) {
+                                } finally {
+                                    if (creds != null) Arrays.fill(creds, (byte) 0);
+                                }
+                            }
+                        }
+                    }
+                    syncLifecycleStateFromCore();
+                } catch (Exception ignored) {}
+            });
+        });
+    }
+
+    private void syncLifecycleStateFromCore() {
+        try {
+            JSONObject stReply = sendControlSync("service.status", null);
+            JSONObject res = stReply.optJSONObject("result");
+            if (res == null) return;
+            String coreState = res.optString("service_state", res.optString("state", "running"));
+            if ("reauth_required".equals(coreState)) {
+                update("reauth_required", "账户需要重新认证，请重新导入凭据");
+            } else if ("network_recovering".equals(coreState)) {
+                update("network_recovering", "网络变化，正在恢复连接…");
+            } else if ("runtime_recovering".equals(coreState)) {
+                update("runtime_recovering", "正在恢复核心运行时…");
+            } else if ("running".equals(coreState)) {
+                update("running", "本地服务运行中");
+            }
+        } catch (Exception ignored) {}
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         final boolean recovery = intent == null;
         final String action = recovery ? START : intent.getAction();
-        startForeground(41891, notification());
+        final long gen = SERVICE_GEN.incrementAndGet();
+        startForeground(41891, notification(state, status));
         WORKER.execute(() -> {
-            if (destroyed) return;
+            if (destroyed || SERVICE_GEN.get() != gen) return;
             if (START.equals(action)) {
-                if (startOffline(recovery)) return;
+                if (recovery) SERVICE_RECOVERIES.incrementAndGet();
+                if (startOffline(recovery, gen)) return;
             } else {
                 saveRestore(false);
                 update("stopping", "正在停止服务并等待资源回收…");
@@ -639,16 +900,24 @@ public final class CompanionService extends Service {
         return START.equals(action) ? START_STICKY : START_NOT_STICKY;
     }
 
-    private boolean startOffline(boolean recovery) {
+    private boolean startOffline(boolean recovery, long gen) {
         if (recovery && !wasRunning(this)) return false;
+        // Strict idempotency: if already running on this service instance, do not
+        // disrupt active requests or recreate the account runtime.
+        if (owner == this && isRunningLikeState(state)) {
+            saveRestore(true);
+            refreshForegroundNotification(state, status);
+            return true;
+        }
         saveRestore(false);
+        getSharedPreferences("companion-service", MODE_PRIVATE).edit().putBoolean("boot_recovery_deferred", false).apply();
         lastStartError = "";
         update("starting", recovery ? "正在恢复本地服务…" : "正在启动伴侣核心…");
         try {
             loadCore();
         } catch (LinkageError | SecurityException e) {
             lastStartError = "native_load_failed";
-            update("failed", "无法加载此设备的原生核心。请检查安装包 ABI。");
+            update("fatal_error", "无法加载此设备的原生核心。请检查安装包 ABI。");
             return false;
         }
         String key;
@@ -656,14 +925,16 @@ public final class CompanionService extends Service {
             key = PairingVault.getOrCreate(this);
         } catch (Exception e) {
             lastStartError = "pairing_unavailable";
-            update("failed", "无法读取配对密钥，请删除配对密钥后重试。");
+            update("fatal_error", "无法读取配对密钥，请删除配对密钥后重试。");
             return false;
         }
+        if (destroyed || SERVICE_GEN.get() != gen) return false;
         AccountVault.Session session = AccountVault.inspect(this, System.currentTimeMillis());
         String cacheDir = runtimeCacheDir(this).getAbsolutePath();
         ConfigVault.ServiceConfig svcCfg = ConfigVault.loadServiceConfig(this);
         ConfigVault.ProxySettings proxyCfg = ConfigVault.loadProxy(this);
-        String systemProxy = detectSystemProxy();
+        String systemProxy = detectSystemProxy(this);
+        lastObservedSystemProxy = systemProxy;
         int startRes;
         try {
             JSONObject cfg = new JSONObject();
@@ -681,17 +952,25 @@ public final class CompanionService extends Service {
         if (startRes != 0) {
             try { lastStartError = readNativeReport().optString("last_error", "core_initialization_failed"); }
             catch (JSONException e) { lastStartError = "core_initialization_failed"; }
-            update("failed", "port_unavailable".equals(lastStartError)
+            update("fatal_error", "port_unavailable".equals(lastStartError)
                 ? "本地端口 " + svcCfg.listenPort + " 已被占用，请关闭占用程序或更换端口后重试。"
                 : "proxy_config_error".equals(lastStartError)
                     ? "代理配置无效，请检查网络配置后重试。"
                     : "核心初始化失败，请导出诊断报告。");
             return false;
         }
+        if (destroyed || SERVICE_GEN.get() != gen) {
+            stopNative();
+            return false;
+        }
         owner = this;
-        restoreManagedAccount(this);
+        runWithBoundedRecoveryWakeLock(getApplicationContext(), "startup-restore", () -> restoreManagedAccount(this));
         saveRestore(true);
-        update("running", "本地服务运行中");
+        if ("expired".equals(managedStatus) || "restricted".equals(managedStatus)) {
+            update("reauth_required", "账户需要重新认证，请重新导入凭据");
+        } else {
+            update("running", "本地服务运行中");
+        }
         return true;
     }
 
@@ -701,21 +980,44 @@ public final class CompanionService extends Service {
         managedModels = 0;
     }
 
-    private Notification notification() {
+    private void refreshForegroundNotification(String nextState, String message) {
+        MAIN.post(() -> {
+            if (destroyed) return;
+            try {
+                NotificationManager nm = getSystemService(NotificationManager.class);
+                if (nm != null) nm.notify(41891, notification(nextState, message));
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private Notification notification(String curState, String curMessage) {
         int immutable = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), immutable);
         PendingIntent stop = PendingIntent.getService(this, 1,
             new Intent(this, CompanionService.class).setAction(STOP), immutable);
+        String body = "本地服务已启用，酒馆可连接本机端口 " + currentPort(this);
+        if ("network_recovering".equals(curState)) body = "检测到网络变化，正在恢复连接…";
+        else if ("runtime_recovering".equals(curState)) body = "正在恢复核心运行时…";
+        else if ("reauth_required".equals(curState)) body = "账户会话已失效，请打开伴侣重新导入凭据";
+        else if ("starting".equals(curState)) body = "正在启动本地服务…";
+        else if (curMessage != null && !curMessage.isEmpty() && !"本地服务运行中".equals(curMessage)) body = curMessage;
         return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("AIS 本地伴侣").setContentText("本地服务已启用，酒馆可连接本机端口")
+            .setContentTitle("AIS 本地伴侣").setContentText(body)
             .setContentIntent(open).setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "停止", stop).build())
             .build();
     }
 
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        TASK_REMOVALS.incrementAndGet();
+        // Keep foreground service running per android:stopWithTask="false" when user swipes away task.
+        super.onTaskRemoved(rootIntent);
+    }
+
     @Override public void onDestroy() {
         destroyed = true;
+        unregisterNetworkAndPowerMonitors();
         WORKER.execute(() -> {
             if (owner == this) {
                 stopOffline();

@@ -30,6 +30,10 @@ final class ConfigVault {
         int listenPort = DEFAULT_PORT;
         int queueMaxSize = DEFAULT_QUEUE_MAX;
         int queueTimeoutSec = DEFAULT_QUEUE_TIMEOUT_SEC;
+        String updateChannel = "stable";
+        boolean autoCheckUpdates = false;
+        int updateCheckIntervalHours = 24;
+        boolean restoreAfterBoot = false;
 
         void normalize() {
             if (listenPort < 1024 || listenPort > 65535) listenPort = DEFAULT_PORT;
@@ -37,6 +41,9 @@ final class ConfigVault {
             if (queueMaxSize > 32) queueMaxSize = 32;
             if (queueTimeoutSec < 1) queueTimeoutSec = DEFAULT_QUEUE_TIMEOUT_SEC;
             if (queueTimeoutSec > 300) queueTimeoutSec = 300;
+            if (!"prerelease".equals(updateChannel)) updateChannel = "stable";
+            if (updateCheckIntervalHours < 1) updateCheckIntervalHours = 24;
+            if (updateCheckIntervalHours > 168) updateCheckIntervalHours = 168;
         }
     }
 
@@ -104,6 +111,10 @@ final class ConfigVault {
                 cfg.listenPort = obj.optInt("listenPort", DEFAULT_PORT);
                 cfg.queueMaxSize = obj.optInt("queueMaxSize", DEFAULT_QUEUE_MAX);
                 cfg.queueTimeoutSec = obj.optInt("queueTimeoutSec", DEFAULT_QUEUE_TIMEOUT_SEC);
+                cfg.updateChannel = obj.optString("updateChannel", "stable");
+                cfg.autoCheckUpdates = obj.optBoolean("autoCheckUpdates", false);
+                cfg.updateCheckIntervalHours = obj.optInt("updateCheckIntervalHours", 24);
+                cfg.restoreAfterBoot = obj.optBoolean("restoreAfterBoot", false);
                 cfg.normalize();
             } catch (Exception ignored) {}
             return cfg;
@@ -118,6 +129,10 @@ final class ConfigVault {
             obj.put("listenPort", cfg.listenPort);
             obj.put("queueMaxSize", cfg.queueMaxSize);
             obj.put("queueTimeoutSec", cfg.queueTimeoutSec);
+            obj.put("updateChannel", cfg.updateChannel);
+            obj.put("autoCheckUpdates", cfg.autoCheckUpdates);
+            obj.put("updateCheckIntervalHours", cfg.updateCheckIntervalHours);
+            obj.put("restoreAfterBoot", cfg.restoreAfterBoot);
             writeAtomic(configFile(app), obj.toString().getBytes(StandardCharsets.UTF_8));
         }
     }

@@ -132,6 +132,7 @@ type GenerateResult struct {
 	Usage                *Usage
 	ToolCallCount        int
 	SchemaMode           SchemaMode
+	Retry                *RetryTelemetry
 }
 
 // CanonicalJSON returns a key-sorted compact JSON representation for hashing

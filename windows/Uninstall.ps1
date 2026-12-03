@@ -50,7 +50,14 @@ function Remove-Payload([string]$directory) {
             throw "Unexpected content in the companion program directory: $($entry.Name)"
         }
     }
-    foreach ($process in Get-InstallProcesses $directory) {
+    $procs = @(Get-InstallProcesses $directory)
+    if ($procs | Where-Object ProcessName -eq 'AIS Companion') {
+        try {
+            $sig = [Threading.EventWaitHandle]::OpenExisting('Local\AisCompanionShutdown')
+            try { $null = $sig.Set() } finally { $sig.Dispose() }
+        } catch {}
+    }
+    foreach ($process in $procs) {
         if ($process.ProcessName -eq 'AIS Companion') { $null = $process.CloseMainWindow() }
     }
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -72,9 +79,11 @@ try {
     if (!$ownsCommit) { throw 'Another companion installation operation is in progress.' }
     Remove-Payload $target
     Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object {
-        $_.Name -match '^AIS Companion Rollback [a-fA-F0-9]{32}$' -and
+        $_.Name -match '^AIS Companion (Rollback|Stage) [a-fA-F0-9]{32}$' -and
         !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
     } | ForEach-Object { Remove-Payload $_.FullName }
+    $journalFile = Join-Path $parent 'AIS Companion Update Journal.json'
+    if (Test-Path -LiteralPath $journalFile -PathType Leaf) { Remove-WithRetry $journalFile }
 
     if (!$SkipShellIntegration) {
         $classKey = 'HKCU:\Software\Classes\ais-companion'

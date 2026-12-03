@@ -260,13 +260,85 @@ func CompanionIsAuthError(err error) bool {
 	return false
 }
 
-// CompanionIsRestrictedError reports whether err indicates Google restricted the account.
+// CompanionIsRestrictedError reports whether err indicates Google restricted
+// the account or region (including AccessDenial and RegionNotSupported).
+// Definitive restrictions must NEVER be retried as transient 403 errors.
 func CompanionIsRestrictedError(err error) bool {
-	return err != nil && RestrictionDenial(err) != nil
+	if err == nil {
+		return false
+	}
+	if RestrictionDenial(err) != nil {
+		return true
+	}
+	var denial *camoufoxnative.AccessDenial
+	if errors.As(err, &denial) {
+		return true
+	}
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) && rpcErr.accessDenial() != nil {
+		return true
+	}
+	return false
 }
 
-// CompanionIsModelPermissionError reports whether err is a model-scoped 403 /
-// PERMISSION_DENIED error rather than an account-wide restriction or auth expiry.
+// CompanionIsTransientPermissionError reports whether err has strong evidence
+// of being a transient AI Studio HTTP 403 / RPC code 7 handshake/session blip
+// (no AccessDenial redirect and no explicit permanent model/entitlement denial
+// message), eligible for at most one bounded pre-output retry on the same account.
+func CompanionIsTransientPermissionError(err error) bool {
+	if err == nil || CompanionIsAuthError(err) || CompanionIsRestrictedError(err) {
+		return false
+	}
+	var rpcErr *RPCError
+	if !errors.As(err, &rpcErr) {
+		return false
+	}
+	if rpcErr.StatusCode != http.StatusForbidden || rpcErr.Code != 7 || rpcErr.accessDenial() != nil {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(rpcErr.Message))
+	if lower == "" {
+		return true
+	}
+	// Explicit permanent permission / entitlement / policy phrases must NOT be retried.
+	permanentMarkers := []string{
+		"not authorized",
+		"not allowed",
+		"not enabled",
+		"not available",
+		"access to model",
+		"model access",
+		"permission denied on resource",
+		"does not have permission to access",
+		"entitlement",
+		"allowlist",
+		"whitelist",
+		"billing",
+		"subscription",
+		"region",
+		"workspace",
+		"disabled",
+		"account must be verified",
+		"account not supported",
+		"banned",
+		"suspended",
+		"storagequotaexceeded",
+	}
+	for _, marker := range permanentMarkers {
+		if strings.Contains(lower, marker) {
+			return false
+		}
+	}
+	// Known generic Google AI Studio transient RPC-7 phrasing (no permanent marker).
+	return lower == "the caller does not have permission" ||
+		lower == "the caller does not have permission." ||
+		lower == "permission_denied" ||
+		lower == "permission denied"
+}
+
+// CompanionIsModelPermissionError reports whether err is a definitive
+// model-scoped 403 / PERMISSION_DENIED error rather than an account-wide
+// restriction, auth expiry, or transient 403 blip.
 func CompanionIsModelPermissionError(err error) bool {
 	if err == nil || CompanionIsAuthError(err) || CompanionIsRestrictedError(err) {
 		return false
@@ -276,6 +348,32 @@ func CompanionIsModelPermissionError(err error) bool {
 		return rpcErr.HTTPStatus() == http.StatusForbidden || rpcErr.Code == 7
 	}
 	return false
+}
+
+// CompanionIsTransientServerError reports whether err is a transient upstream
+// 5xx / RPC INTERNAL / UNAVAILABLE response.
+func CompanionIsTransientServerError(err error) bool {
+	if err == nil || CompanionIsAuthError(err) || CompanionIsRestrictedError(err) {
+		return false
+	}
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) {
+		st := rpcErr.HTTPStatus()
+		if st == http.StatusInternalServerError || st == http.StatusBadGateway ||
+			st == http.StatusServiceUnavailable || st == http.StatusGatewayTimeout {
+			return true
+		}
+		if rpcErr.Code == 13 || rpcErr.Code == 14 {
+			return true
+		}
+	}
+	return false
+}
+
+// CompanionIsWAARuntimeError reports whether upstream explicitly rejected the
+// current WAA runtime session state.
+func CompanionIsWAARuntimeError(err error) bool {
+	return err != nil && DefinitiveWAARuntimeFailure(err)
 }
 
 // CompanionIsProxyError reports whether err originates from an unreachable or

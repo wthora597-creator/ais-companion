@@ -21,6 +21,10 @@ type RequestHistoryEntry struct {
 	Status           string `json:"status"`
 	FinishReason     string `json:"finish_reason,omitempty"`
 	ErrorCode        string `json:"error_code,omitempty"`
+	RawErrorCategory string `json:"raw_error_category,omitempty"`
+	Retried          bool   `json:"retried,omitempty"`
+	Attempts         int    `json:"attempts,omitempty"`
+	RecoveryOutcome  string `json:"recovery_outcome,omitempty"`
 	UsageSource      string `json:"usage_source"`
 	PromptTokens     int64  `json:"prompt_tokens,omitempty"`
 	CompletionTokens int64  `json:"completion_tokens,omitempty"`

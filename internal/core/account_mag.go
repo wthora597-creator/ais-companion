@@ -483,9 +483,34 @@ func (r *onlineAccountRuntime) Generate(
 	}
 	defer func() { _ = lease.Release() }()
 	leaseCtx := aistudio.ContextWithAccountLease(ctx, lease)
-	res, err := retryTransientPermissionDenied(leaseCtx, transientPermissionBackoffs, emit, func(wrappedEmit func(StreamChunk) error) (GenerateResult, error) {
+	onBeforeRetry := func(cat ErrorCategory, _ int) {
+		if r.httpTransport != nil {
+			r.httpTransport.CloseIdleConnections()
+		}
+		if cat == CategoryUpstreamRuntime {
+			if worker, werr := r.provider.current(); werr == nil {
+				reloadCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				_ = worker.Reload(reloadCtx)
+				cancel()
+			}
+		}
+	}
+	res, telemetry, err := ExecuteWithBoundedRetry(leaseCtx, DefaultRetryPolicy(), onBeforeRetry, emit, func(wrappedEmit func(StreamChunk) error) (GenerateResult, error) {
 		return generateMag(leaseCtx, r.client, lease.Account().ID, model, messages, opts, true, r.thoughtSigs, wrappedEmit)
 	})
+	// If a verified transient 403/RPC-7 exhausted its bounded retry budget, expose
+	// it as model_permission_denied while preserving the raw retry telemetry.
+	if errors.Is(err, ErrTransientPermissionDenied) {
+		err = &UpstreamError{
+			Cause:   ErrModelPermissionDenied,
+			Code:    "model_permission_denied",
+			Message: "当前账户无权访问所选模型（PERMISSION_DENIED），重试后仍被拒绝，不影响账户其他模型。",
+		}
+	}
+	if res.Retry == nil {
+		tCopy := telemetry
+		res.Retry = &tCopy
+	}
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
 		!errors.Is(err, ErrAccountExpired) && !errors.Is(err, ErrAccountRestricted) &&
 		!errors.Is(err, ErrModelPermissionDenied) && !errors.Is(err, ErrProxyConnect) &&
@@ -499,6 +524,27 @@ func (r *onlineAccountRuntime) Generate(
 		}
 	}
 	return res, err
+}
+
+func (r *onlineAccountRuntime) CloseIdleConnections() {
+	if r.httpTransport != nil {
+		r.httpTransport.CloseIdleConnections()
+	}
+}
+
+func (r *onlineAccountRuntime) RuntimeHealthy() (bool, string) {
+	if r.provider == nil {
+		return false, "provider_missing"
+	}
+	worker, err := r.provider.current()
+	if err != nil {
+		return false, "worker_closed"
+	}
+	phase := worker.State().Phase
+	if phase == aistudio.WorkerFailed {
+		return false, "worker_failed"
+	}
+	return true, "ready"
 }
 
 func (r *onlineAccountRuntime) Refresh(ctx context.Context) (AccountState, error) {

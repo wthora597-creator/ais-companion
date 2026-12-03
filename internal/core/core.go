@@ -10,7 +10,7 @@ const Model = "ais-offline"
 const SessionFixtureModel = "ais-session-fixture"
 const DefaultPort = 41891
 const Address = "127.0.0.1:41891"
-const Version = "0.5.3"
+const Version = "0.5.4"
 
 var (
 	ErrQuota                       = errors.New("upstream quota exceeded")
@@ -18,6 +18,9 @@ var (
 	ErrContextOverflow             = errors.New("input exceeds model context limit")
 	ErrModelNotFound               = errors.New("model not available in catalog")
 	ErrModelPermissionDenied       = errors.New("model permission denied")
+	ErrTransientPermissionDenied   = errors.New("transient upstream permission rejection")
+	ErrTransientServer             = errors.New("transient upstream server error")
+	ErrUpstreamRuntime             = errors.New("upstream waa runtime failure")
 	ErrUpstream                    = errors.New("upstream generation error")
 	ErrInvalidInput                = errors.New("invalid protocol input")
 	ErrUnsupportedFeature          = errors.New("unsupported protocol feature")

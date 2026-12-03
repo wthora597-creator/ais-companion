@@ -103,6 +103,11 @@ public final class OfflineProbe extends Instrumentation {
                 finish(Activity.RESULT_OK, result);
                 return;
             }
+            if ("v054-stability".equals(mode)) {
+                testV054Stability(result);
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (mode.startsWith("performance")) {
                 testPerformance();
                 result.putString("performance", "complete");
@@ -527,7 +532,7 @@ public final class OfflineProbe extends Instrumentation {
     private void testDeviceSmoke(Bundle result) throws Exception {
         // Non-destructive verification on a real device: preserves existing Keystore pairing key & saved account.
         command(CompanionService.START);
-        check(waitForHealth(true).contains("0.5.3"), "service did not report version 0.5.3");
+        check(waitForHealth(true).contains("0.5.4"), "service did not report version 0.5.4");
         JSONObject health = null;
         long startWait = SystemClock.elapsedRealtime();
         while (SystemClock.elapsedRealtime() - startWait < 30000) {
@@ -661,7 +666,7 @@ public final class OfflineProbe extends Instrumentation {
         }
         // Ensure foreground service is running and wait for saved real Google account to reach online_ready.
         command(CompanionService.START);
-        check(waitForHealth(true).contains("0.5.3"), "service did not report version 0.5.3");
+        check(waitForHealth(true).contains("0.5.4"), "service did not report version 0.5.4");
         JSONObject health = null;
         long startWait = SystemClock.elapsedRealtime();
         long deadline = startWait + 95000;
@@ -731,17 +736,18 @@ public final class OfflineProbe extends Instrumentation {
         check(offlineRaw.contains(" 200 ") && offlineRaw.contains("响应🙂") && offlineRaw.contains("[DONE]"), "offline model broken during online session");
         summary.put("offlineRegression", "PASS");
 
-        // 2. Normal streaming chat with stream_options.include_usage=true & thinking/content check.
+        // 2a. Normal streaming chat expecting clean finish_reason="stop" with real usageMetadata.
         JSONObject chatReq = new JSONObject();
         chatReq.put("model", primary);
         chatReq.put("stream", true);
-        chatReq.put("max_tokens", 256);
+        chatReq.put("max_tokens", 1024);
         chatReq.put("stream_options", new JSONObject().put("include_usage", true));
         chatReq.put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "请用一句话回复：你好，我是酒馆测试。")));
         String streamChatRaw = readRawOnlinePaced("/v1/chat/completions", key, chatReq.toString(), 90000);
         JSONObject streamChatParsed = parseSSE(streamChatRaw);
         check(streamChatParsed.optBoolean("done"), "normal stream missing [DONE]: " + snippet(streamChatRaw));
         check(streamChatParsed.optString("content").length() > 0, "normal stream empty content");
+        check("stop".equals(streamChatParsed.optString("finish_reason")), "normal stream expected finish_reason=stop, got " + streamChatParsed.optString("finish_reason"));
         summary.put("normalStream", new JSONObject()
             .put("model", primary)
             .put("finish_reason", streamChatParsed.optString("finish_reason"))
@@ -749,6 +755,23 @@ public final class OfflineProbe extends Instrumentation {
             .put("reasoning_len", streamChatParsed.optString("reasoning").length())
             .put("has_usage", streamChatParsed.has("usage"))
             .put("usage", streamChatParsed.optJSONObject("usage")));
+
+        // 2b. Explicit length-truncation check (max_tokens=16 -> finish_reason="length").
+        JSONObject truncReq = new JSONObject();
+        truncReq.put("model", primary);
+        truncReq.put("stream", true);
+        truncReq.put("max_tokens", 16);
+        truncReq.put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "请从1数到200，每个数字用逗号分隔，详细写出不要省略。")));
+        String truncRaw = readRawOnlinePaced("/v1/chat/completions", key, truncReq.toString(), 90000);
+        JSONObject truncParsed = parseSSE(truncRaw);
+        check(truncParsed.optBoolean("done"), "length truncation stream missing [DONE]: " + snippet(truncRaw));
+        check("length".equals(truncParsed.optString("finish_reason")), "expected finish_reason=length under max_tokens=16, got " + truncParsed.optString("finish_reason"));
+        summary.put("lengthTruncationStream", new JSONObject()
+            .put("model", primary)
+            .put("max_tokens", 16)
+            .put("finish_reason", truncParsed.optString("finish_reason"))
+            .put("content_len", truncParsed.optString("content").length())
+            .put("reasoning_len", truncParsed.optString("reasoning").length()));
 
         // 3. Forced & ST-style complex tool call (streaming) + multi-turn tool result round-trip!
         JSONObject tavernToolParams = new JSONObject()
@@ -1098,5 +1121,128 @@ public final class OfflineProbe extends Instrumentation {
             for (String line; (line = reader.readLine()) != null; ) data.append(line).append('\n');
             return data.toString();
         }
+    }
+
+    private void testV054Stability(Bundle result) throws Exception {
+        JSONObject summary = new JSONObject();
+        startActivitySync(new Intent(app, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        command(CompanionService.START);
+        check(waitForHealth(true).contains("ais-companion"), "service failed to start");
+
+        // 1. Idempotent duplicate START must preserve running service without disruption.
+        command(CompanionService.START);
+        command(CompanionService.START);
+        SystemClock.sleep(300);
+        check(waitForHealth(true).contains("\"service_state\":\"running\"") || waitForHealth(true).contains("ais-companion"),
+            "service broken after duplicate START");
+        summary.put("idempotentStart", true);
+
+        // 2. Layered health check must never claim upstream_verified_live=true.
+        JSONObject healthReply = sendCtrl("service.health_check", new JSONObject().put("probe_network", false));
+        check(healthReply.optBoolean("ok"), "service.health_check failed: " + healthReply);
+        JSONObject h = healthReply.getJSONObject("result");
+        check("ok".equals(h.optString("local_listener")), "local_listener not ok: " + h);
+        check("ok".equals(h.optString("go_core")) || "recovering".equals(h.optString("go_core")), "go_core unexpected: " + h);
+        check("ok".equals(h.optString("control_channel")), "control_channel not ok: " + h);
+        check(!h.optBoolean("upstream_verified_live", true), "local health must not claim upstream_verified_live");
+        summary.put("healthCheck", h);
+
+        // 3. JNI concurrent control stress (6 threads x 10 ops = 60 concurrent calls).
+        final int threads = 6;
+        final int perThread = 10;
+        final CountDownLatch latch = new CountDownLatch(threads);
+        final AtomicReference<Throwable> jniErr = new AtomicReference<>();
+        for (int t = 0; t < threads; t++) {
+            final int tid = t;
+            new Thread(() -> {
+                try {
+                    for (int i = 0; i < perThread; i++) {
+                        JSONObject r1 = CompanionService.sendControlSync("service.status", null);
+                        if (!r1.optBoolean("ok")) throw new AssertionError("service.status failed: " + r1);
+                        JSONObject r2 = CompanionService.sendControlSync("events.status", null);
+                        if (!r2.optBoolean("ok")) throw new AssertionError("events.status failed: " + r2);
+                        if ((tid + i) % 3 == 0) {
+                            JSONObject r3 = CompanionService.sendControlSync("queue.status", null);
+                            if (!r3.optBoolean("ok")) throw new AssertionError("queue.status failed: " + r3);
+                        }
+                    }
+                } catch (Throwable ex) {
+                    jniErr.compareAndSet(null, ex);
+                } finally {
+                    latch.countDown();
+                }
+            }, "jni-stress-" + t).start();
+        }
+        check(latch.await(20, TimeUnit.SECONDS), "JNI concurrent control timed out (possible deadlock)");
+        if (jniErr.get() != null) throw new AssertionError("JNI concurrent control failed", jniErr.get());
+        summary.put("jniConcurrentOps", threads * perThread * 2);
+
+        // 4. Debounced network offline -> online recovery check via control RPC.
+        JSONObject netOff = sendCtrl("network.changed", new JSONObject().put("available", false).put("reason", "probe_offline"));
+        check(netOff.optBoolean("ok"), "network.changed offline failed");
+        SystemClock.sleep(150);
+        JSONObject netOn = sendCtrl("network.changed", new JSONObject().put("available", true).put("reason", "probe_online"));
+        check(netOn.optBoolean("ok"), "network.changed online failed");
+        SystemClock.sleep(800);
+        summary.put("networkRecoveryTrigger", netOn.optJSONObject("result"));
+
+        // 5. Event stream status & update status check.
+        JSONObject evtStatus = sendCtrl("events.status", null);
+        check(evtStatus.optBoolean("ok") && evtStatus.getJSONObject("result").optLong("latest_seq", 0) > 0,
+            "events.status invalid: " + evtStatus);
+        summary.put("eventsStatus", evtStatus.getJSONObject("result"));
+
+        JSONObject updStatus = sendCtrl("update.status", null);
+        check(updStatus.optBoolean("ok") && "0.5.4".equals(updStatus.getJSONObject("result").optString("current_version")),
+            "update.status version mismatch: " + updStatus);
+        summary.put("updateStatus", updStatus.getJSONObject("result"));
+
+        // 6. APK validator negative checks (missing file + self APK downgrade rejection).
+        JSONObject badApk = UpdateApkValidator.validateApk(app, "/nonexistent/fake.apk", "");
+        check(!badApk.optBoolean("ok") && "update_verify_failed".equals(badApk.optString("error_code")),
+            "expected missing APK rejection: " + badApk);
+        String selfApk = app.getApplicationInfo().sourceDir;
+        JSONObject selfCheck = UpdateApkValidator.validateApk(app, selfApk, "");
+        check(!selfCheck.optBoolean("ok") && "update_verify_failed".equals(selfCheck.optString("error_code")),
+            "expected same/lower versionCode rejection: " + selfCheck);
+        summary.put("apkValidatorNegativeChecks", "PASS");
+
+        // 7. Resource & WakeLock verification (idle WakeLock must be inactive).
+        JSONObject diag = fetchDiagnostics();
+        check(diag != null, "diagnostics null");
+        check(!diag.optBoolean("android_wakelock_active", true), "WakeLock must not remain held while idle");
+        summary.put("resources", new JSONObject()
+            .put("pss_kib", diag.optLong("android_process_pss_kib"))
+            .put("java_heap_kib", diag.optLong("android_java_heap_used_kib"))
+            .put("native_heap_kib", diag.optLong("android_native_heap_kib"))
+            .put("threads", diag.optInt("android_thread_count"))
+            .put("fds", diag.optInt("android_fd_count"))
+            .put("wakelock_active", diag.optBoolean("android_wakelock_active"))
+            .put("wakelock_acquires", diag.optInt("android_wakelock_acquires")));
+
+        // 8. Offline generation still healthy after all stress/recovery checks.
+        String key = PairingVault.getOrCreate(app);
+        String offlineRaw = readRawOnline("/v1/chat/completions", key,
+            "{\"model\":\"ais-offline\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"v054稳定性检查\"}]}", 15000);
+        check(offlineRaw.contains(" 200 ") && offlineRaw.contains("[DONE]"), "offline check failed after stability test");
+        summary.put("postRecoveryOfflineChat", "PASS");
+        result.putString("v054Stability", summary.toString());
+    }
+
+    private JSONObject fetchDiagnostics() throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<JSONObject> ref = new AtomicReference<>();
+        CompanionService.diagnostics(app, r -> { ref.set(r); latch.countDown(); });
+        check(latch.await(10, TimeUnit.SECONDS), "diagnostics timed out");
+        return ref.get();
+    }
+
+    private JSONObject sendCtrl(String method, JSONObject params) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<JSONObject> ref = new AtomicReference<>();
+        CompanionService.sendControl(method, params, r -> { ref.set(r); latch.countDown(); });
+        check(latch.await(10, TimeUnit.SECONDS), "control RPC timed out: " + method);
+        return ref.get();
     }
 }

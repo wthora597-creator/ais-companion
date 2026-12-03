@@ -153,7 +153,7 @@ public final class CompanionController {
 
     public void testProxyConfig(ConfigVault.ProxySettings proxy, Consumer<JSONObject> callback) {
         try {
-            JSONObject p = new JSONObject().put("proxy", proxy.toCoreJson(CompanionService.detectSystemProxy()));
+            JSONObject p = new JSONObject().put("proxy", proxy.toCoreJson(CompanionService.detectSystemProxy(app)));
             CompanionService.sendControl("config.test_proxy", p, callback);
         } catch (JSONException ignored) {}
     }
@@ -182,5 +182,94 @@ public final class CompanionController {
 
     public void pollEvents(Consumer<JSONArray> callback) {
         CompanionService.pollControlEvents(callback);
+    }
+
+    // v0.5.4 backward-compatible stability, health, recovery, event sync, and update APIs.
+    public void healthCheck(boolean probeNetwork, Consumer<JSONObject> callback) {
+        try {
+            CompanionService.sendControl("service.health_check",
+                new JSONObject().put("probe_network", probeNetwork), callback);
+        } catch (JSONException ignored) {}
+    }
+
+    public void recoverService(String reason, boolean forceRebuild, Consumer<JSONObject> callback) {
+        try {
+            JSONObject p = new JSONObject();
+            p.put("reason", reason != null ? reason : "manual_recover");
+            p.put("force_rebuild", forceRebuild);
+            CompanionService.sendControl("service.recover", p, callback);
+        } catch (JSONException ignored) {}
+    }
+
+    public void notifyNetworkChanged(boolean available, String reason, Consumer<JSONObject> callback) {
+        try {
+            JSONObject p = new JSONObject();
+            p.put("available", available);
+            p.put("reason", reason != null ? reason : "network_changed");
+            p.put("system_proxy_hint", CompanionService.detectSystemProxy(app));
+            CompanionService.sendControl("network.changed", p, callback);
+        } catch (JSONException ignored) {}
+    }
+
+    public void getEventStreamStatus(Consumer<JSONObject> callback) {
+        CompanionService.sendControl("events.status", null, callback);
+    }
+
+    public void getUpdateStatus(Consumer<JSONObject> callback) {
+        CompanionService.sendControl("update.status", null, callback);
+    }
+
+    public void configureUpdates(String channel, boolean autoCheckEnabled, int checkIntervalHours, Consumer<JSONObject> callback) {
+        try {
+            ConfigVault.ServiceConfig cfg = ConfigVault.loadServiceConfig(app);
+            cfg.updateChannel = "prerelease".equals(channel) ? "prerelease" : "stable";
+            cfg.autoCheckUpdates = autoCheckEnabled;
+            cfg.updateCheckIntervalHours = checkIntervalHours;
+            ConfigVault.saveServiceConfig(app, cfg);
+            JSONObject p = new JSONObject();
+            p.put("channel", cfg.updateChannel);
+            p.put("auto_check_enabled", cfg.autoCheckUpdates);
+            p.put("check_interval_hours", cfg.updateCheckIntervalHours);
+            CompanionService.sendControl("update.config", p, callback);
+        } catch (Exception ignored) {}
+    }
+
+    public void checkForUpdates(String channel, Consumer<JSONObject> callback) {
+        try {
+            JSONObject p = new JSONObject();
+            p.put("channel", channel != null ? channel : "");
+            p.put("platform", "android-arm64");
+            CompanionService.sendControl("update.check", p, callback);
+        } catch (JSONException ignored) {}
+    }
+
+    public void downloadUpdate(String url, String assetName, String expectedSha256, Consumer<JSONObject> callback) {
+        try {
+            java.io.File destDir = new java.io.File(app.getNoBackupFilesDir(), "updates");
+            JSONObject p = new JSONObject();
+            p.put("dest_dir", destDir.getAbsolutePath());
+            p.put("url", url != null ? url : "");
+            p.put("asset_name", assetName != null ? assetName : "");
+            p.put("expected_sha256", expectedSha256 != null ? expectedSha256 : "");
+            CompanionService.sendControl("update.download", p, callback);
+        } catch (JSONException ignored) {}
+    }
+
+    public void cancelUpdateDownload(Consumer<JSONObject> callback) {
+        CompanionService.sendControl("update.cancel", null, callback);
+    }
+
+    public void validateDownloadedApk(String apkPath, String expectedSha256, Consumer<JSONObject> callback) {
+        new Thread(() -> {
+            JSONObject res = UpdateApkValidator.validateApk(app, apkPath, expectedSha256);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> callback.accept(res));
+        }, "ais-apk-validate").start();
+    }
+
+    public void installDownloadedApk(String apkPath, String expectedSha256, Consumer<JSONObject> callback) {
+        new Thread(() -> {
+            JSONObject res = UpdateApkValidator.launchSystemInstaller(app, apkPath, expectedSha256);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> callback.accept(res));
+        }, "ais-apk-install").start();
     }
 }

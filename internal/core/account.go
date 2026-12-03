@@ -70,53 +70,47 @@ type SessionCacheClearer interface {
 	ClearSessionCache()
 }
 
-var transientPermissionBackoffs = []time.Duration{
-	500 * time.Millisecond,
-	1000 * time.Millisecond,
-	1600 * time.Millisecond,
+// IdleConnectionCloser is optionally implemented by an AccountRuntime to drop
+// stale keep-alive HTTP/TLS connections after sleep, Doze, or network switches.
+type IdleConnectionCloser interface {
+	CloseIdleConnections()
 }
 
-// retryTransientPermissionDenied retries a single-account generation when upstream
-// Google AI Studio returns a transient HTTP 403 / RPC code 7 (ErrModelPermissionDenied)
-// BEFORE any stream output has been emitted. It never switches accounts, never retries
-// after partial output, and honors ctx cancellation immediately.
+// RuntimeHealthReporter is optionally implemented by an AccountRuntime to
+// report whether its local worker/SpiderMonkey runtime is healthy without
+// sending any upstream generation request.
+type RuntimeHealthReporter interface {
+	RuntimeHealthy() (bool, string)
+}
+
+var transientPermissionBackoffs = []time.Duration{
+	500 * time.Millisecond,
+}
+
+// retryTransientPermissionDenied keeps backward compatibility for existing tests
+// by delegating to the unified bounded retry engine.
 func retryTransientPermissionDenied(
 	ctx context.Context,
 	backoffs []time.Duration,
 	emit func(StreamChunk) error,
 	attempt func(func(StreamChunk) error) (GenerateResult, error),
 ) (GenerateResult, error) {
-	var (
-		res GenerateResult
-		err error
-	)
-	for i := 0; i <= len(backoffs); i++ {
-		emitted := false
-		wrappedEmit := func(chunk StreamChunk) error {
-			emitted = true
-			if emit == nil {
-				return nil
-			}
-			return emit(chunk)
+	policy := RetryPolicy{
+		MaxTransientPermissionRetries: len(backoffs),
+		MaxTransientNetworkRetries:    0,
+		Backoffs:                      backoffs,
+	}
+	var lastOrigErr error
+	res, _, err := ExecuteWithBoundedRetry(ctx, policy, nil, emit, func(wrapped func(StreamChunk) error) (GenerateResult, error) {
+		r, aerr := attempt(wrapped)
+		lastOrigErr = aerr
+		if errors.Is(aerr, ErrModelPermissionDenied) {
+			return r, ErrTransientPermissionDenied
 		}
-		res, err = attempt(wrappedEmit)
-		if err == nil || emitted || !errors.Is(err, ErrModelPermissionDenied) || i == len(backoffs) {
-			return res, err
-		}
-		delay := backoffs[i]
-		if delay <= 0 {
-			if ctx.Err() != nil {
-				return GenerateResult{}, ctx.Err()
-			}
-			continue
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return GenerateResult{}, ctx.Err()
-		case <-timer.C:
-		}
+		return r, aerr
+	})
+	if errors.Is(err, ErrTransientPermissionDenied) && lastOrigErr != nil {
+		return res, lastOrigErr
 	}
 	return res, err
 }

@@ -91,12 +91,34 @@ func main() {
 	var readyEmitted atomic.Bool
 	var eventCh chan string
 	var eventDone chan struct{}
+	var pendingDrops atomic.Uint64
+	var srvRef atomic.Pointer[localapi.Service]
 	if settings.EventsSubscribe {
-		eventCh = make(chan string, 64)
+		eventCh = make(chan string, 128)
 		eventDone = make(chan struct{})
 		go func() {
 			defer close(eventDone)
 			for msg := range eventCh {
+				if dropped := pendingDrops.Swap(0); dropped > 0 {
+					var latestSeq uint64
+					if sv := srvRef.Load(); sv != nil {
+						if v, ok := sv.EventStreamStatus()["latest_seq"].(uint64); ok {
+							latestSeq = v
+						}
+					}
+					overflowEvt := localapi.ControlEvent{
+						Type:        localapi.EventOverflowResync,
+						TimestampMs: time.Now().UnixMilli(),
+						Payload: map[string]any{
+							"dropped_count":   dropped,
+							"resync_required": true,
+							"latest_seq":      latestSeq,
+						},
+					}
+					if body, merr := json.Marshal(overflowEvt); merr == nil {
+						emitLine("ctrl_event %s", body)
+					}
+				}
 				emitLine("%s", msg)
 			}
 		}()
@@ -108,7 +130,12 @@ func main() {
 		select {
 		case eventCh <- line:
 		default:
-			// Drop oldest-style overflow rather than ever blocking request scheduling.
+			// Never block request scheduling or core state transitions when UI
+			// is slow or unsubscribed; track drops and trigger resync notice.
+			pendingDrops.Add(1)
+			if sv := srvRef.Load(); sv != nil {
+				sv.RecordDroppedEvents(1)
+			}
 		}
 	}
 
@@ -139,6 +166,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "start_error", localapi.StartErrorCode(err))
 		os.Exit(1)
 	}
+	srvRef.Store(server)
 	emitLine("ready %s", server.BaseURL())
 	readyEmitted.Store(true)
 	emitDiagnostic := func() {

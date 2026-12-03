@@ -11,16 +11,21 @@ import (
 )
 
 const (
-	EventAccountStateChanged = "account_state_changed"
-	EventModelStateChanged   = "model_state_changed"
-	EventQueueStateChanged   = "queue_state_changed"
-	EventServiceStateChanged = "service_state_changed"
-	EventConfigChanged       = "config_changed"
+	EventAccountStateChanged  = "account_state_changed"
+	EventModelStateChanged    = "model_state_changed"
+	EventQueueStateChanged    = "queue_state_changed"
+	EventServiceStateChanged  = "service_state_changed"
+	EventConfigChanged        = "config_changed"
+	EventRecoveryStateChanged = "recovery_state_changed"
+	EventUpdateStateChanged   = "update_state_changed"
+	EventHealthChanged        = "health_changed"
+	EventOverflowResync       = "events_overflow"
 )
 
 // ControlEvent is pushed over the private owner IPC / JNI channel (never over
 // the public OpenAI HTTP API) so UI layers can react to state transitions.
 type ControlEvent struct {
+	Seq         uint64 `json:"seq,omitempty"`
 	Type        string `json:"type"`
 	TimestampMs int64  `json:"timestamp_ms"`
 	Payload     any    `json:"payload"`
@@ -45,6 +50,9 @@ type ControlResponse struct {
 }
 
 func (s *Service) emitEvent(evt ControlEvent) {
+	if evt.Seq == 0 {
+		evt.Seq = s.eventSeq.Add(1)
+	}
 	if s.onEvent != nil {
 		s.onEvent(evt)
 	}
@@ -62,16 +70,115 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 	case "service.status":
 		diag := s.Diagnostics()
 		return ctrlOK(req.ID, map[string]any{
-			"state":       diag.State,
-			"version":     diag.Version,
-			"base_url":    diag.BaseURL,
-			"listen_port": diag.ListenPort,
-			"mode":        diag.Mode,
-			"engine":      diag.Engine,
-			"account":     s.AccountInfo(),
-			"queue":       s.SchedulerSnapshot(),
-			"proxy":       s.ProxySnapshot(),
+			"state":            diag.State,
+			"service_state":    string(diag.ServiceState),
+			"version":          diag.Version,
+			"base_url":         diag.BaseURL,
+			"listen_port":      diag.ListenPort,
+			"mode":             diag.Mode,
+			"engine":           diag.Engine,
+			"uptime_ms":        diag.UptimeMs,
+			"account":          s.AccountInfo(),
+			"queue":            s.SchedulerSnapshot(),
+			"proxy":            s.ProxySnapshot(),
+			"recovery":         s.RecoverySnapshot(),
+			"update":           s.UpdateStatus(),
+			"latest_event_seq": s.eventSeq.Load(),
+			"dropped_events":   s.droppedEvents.Load(),
 		})
+
+	case "service.health_check":
+		var p struct {
+			ProbeNetwork bool `json:"probe_network"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		ctx, cancel := context.WithTimeout(s.lifetime, 5*time.Second)
+		defer cancel()
+		return ctrlOK(req.ID, s.HealthCheck(ctx, p.ProbeNetwork))
+
+	case "service.recover":
+		var p struct {
+			Reason       string `json:"reason"`
+			ForceRebuild bool   `json:"force_rebuild"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Reason == "" {
+			p.Reason = "manual_recover"
+		}
+		return ctrlOK(req.ID, s.RecoverNow(p.Reason, p.ForceRebuild))
+
+	case "network.changed":
+		var p struct {
+			Available       *bool   `json:"available"`
+			Reason          string  `json:"reason"`
+			SystemProxyHint *string `json:"system_proxy_hint"`
+			ForceRebuild    bool    `json:"force_rebuild"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		if p.Reason == "" {
+			p.Reason = "network_changed"
+		}
+		return ctrlOK(req.ID, s.NotifyNetworkChange(p.Reason, p.Available, p.SystemProxyHint, p.ForceRebuild))
+
+	case "events.status":
+		return ctrlOK(req.ID, s.EventStreamStatus())
+
+	case "update.status":
+		return ctrlOK(req.ID, s.UpdateStatus())
+
+	case "update.config":
+		var p struct {
+			Channel            string `json:"channel"`
+			AutoCheckEnabled   bool   `json:"auto_check_enabled"`
+			CheckIntervalHours int    `json:"check_interval_hours"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return ctrlError(req.ID, "invalid_input", "Invalid update config JSON.")
+		}
+		return ctrlOK(req.ID, s.ConfigureUpdates(UpdateConfig{
+			Channel:            UpdateChannel(p.Channel),
+			AutoCheckEnabled:   p.AutoCheckEnabled,
+			CheckIntervalHours: p.CheckIntervalHours,
+		}))
+
+	case "update.check":
+		var p struct {
+			Channel  string `json:"channel"`
+			Platform string `json:"platform"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		ctx, cancel := context.WithTimeout(s.lifetime, 25*time.Second)
+		defer cancel()
+		snap, err := s.CheckForUpdates(ctx, UpdateChannel(p.Channel), p.Platform)
+		if err != nil {
+			code := snap.ErrorCode
+			if code == "" {
+				code = "update_check_failed"
+			}
+			return ctrlError(req.ID, code, snap.Error)
+		}
+		return ctrlOK(req.ID, snap)
+
+	case "update.download":
+		var p struct {
+			DestDir        string `json:"dest_dir"`
+			URL            string `json:"url"`
+			AssetName      string `json:"asset_name"`
+			ExpectedSHA256 string `json:"expected_sha256"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		snap, err := s.StartUpdateDownload(p.DestDir, p.URL, p.AssetName, p.ExpectedSHA256)
+		if err != nil {
+			code := snap.ErrorCode
+			if code == "" {
+				code = "update_download_failed"
+			}
+			return ctrlError(req.ID, code, snap.Error)
+		}
+		return ctrlOK(req.ID, snap)
+
+	case "update.cancel":
+		return ctrlOK(req.ID, s.CancelUpdateDownload())
 
 	case "config.get":
 		return ctrlOK(req.ID, map[string]any{

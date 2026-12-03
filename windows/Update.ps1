@@ -1,13 +1,65 @@
 param(
     [Parameter(Mandatory)][string]$PackageDirectory,
-    [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$SignerSha256,
-    [string]$ProgramsDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs')
+    [Parameter(Mandatory)][string]$SignerSha256,
+    [string]$ProgramsDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'),
+    [switch]$CleanupRollback
 )
 $ErrorActionPreference = 'Stop'
 try { Add-Type -AssemblyName System.Security.Cryptography.Pkcs }
 catch { Add-Type -AssemblyName System.Security }
+$trustedPins = @($SignerSha256 -split ',' | ForEach-Object { $_.Trim().ToUpperInvariant() } | Where-Object { $_ -ne '' })
+if ($trustedPins.Count -eq 0) { throw 'At least one trusted SHA-256 signer pin is required.' }
+foreach ($pinEntry in $trustedPins) {
+    if ($pinEntry -notmatch '^[A-F0-9]{64}$') {
+        throw 'Each trusted signer pin must be a 64-character SHA-256 hex digest.'
+    }
+}
 $parent = (Resolve-Path -LiteralPath $ProgramsDirectory).Path
 $target = Join-Path $parent 'AIS Companion Prototype'
+$journalPath = Join-Path $parent 'AIS Companion Update Journal.json'
+
+function Write-UpdateJournal([string]$phase, [string]$stageDir, [string]$priorDir, [string]$targetVersion) {
+    $tmp = $journalPath + '.tmp'
+    $obj = [ordered]@{
+        phase = $phase
+        stage = $stageDir
+        prior = $priorDir
+        target_version = $targetVersion
+        updated_utc = [DateTime]::UtcNow.ToString('o')
+    }
+    [IO.File]::WriteAllText($tmp, ($obj | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+    Move-Item -LiteralPath $tmp -Destination $journalPath -Force
+}
+
+function Recover-InterruptedUpdate {
+    if (!(Test-Path -LiteralPath $journalPath -PathType Leaf)) { return }
+    try {
+        $j = Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json
+        if ($j.phase -in @('swapping', 'verifying') -and
+            !(Test-Path -LiteralPath $target) -and
+            $j.prior -and (Test-Path -LiteralPath $j.prior -PathType Container)) {
+            Move-Item -LiteralPath $j.prior -Destination $target
+        }
+        if ($j.stage -and (Test-Path -LiteralPath $j.stage -PathType Container) -and
+            (Split-Path -Leaf $j.stage) -like 'AIS Companion Stage *') {
+            Remove-Item -LiteralPath $j.stage -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } finally {
+        Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
+$commit = [Threading.Mutex]::new($false, 'Local\AisCompanionUpdate')
+$ownsCommit = $false
+try {
+    try { $ownsCommit = $commit.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $ownsCommit = $true }
+    if (!$ownsCommit) { throw 'Another companion update is in progress.' }
+    Recover-InterruptedUpdate
+} finally {
+    if ($ownsCommit) { $commit.ReleaseMutex(); $ownsCommit = $false }
+}
+
 $installed = Get-Item -LiteralPath $target
 if (!$installed.PSIsContainer -or ($installed.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'The companion installation must be a local directory.'
@@ -26,9 +78,9 @@ if (!$signer.Certificate -or $signer.DigestAlgorithm.Value -notin @('2.16.840.1.
 }
 $sha = [Security.Cryptography.SHA256]::Create()
 try {
-    $thumbprint = [BitConverter]::ToString($sha.ComputeHash($signer.Certificate.RawData)).Replace('-', '')
+    $thumbprint = [BitConverter]::ToString($sha.ComputeHash($signer.Certificate.RawData)).Replace('-', '').ToUpperInvariant()
 } finally { $sha.Dispose() }
-if ($thumbprint -ne $SignerSha256) { throw 'Update signer does not match the trusted SHA-256 pin.' }
+if ($thumbprint -notin $trustedPins) { throw 'Update signer does not match the trusted SHA-256 pin.' }
 $now = Get-Date
 if ($now -lt $signer.Certificate.NotBefore -or $now -gt $signer.Certificate.NotAfter) {
     throw 'The trusted update certificate is outside its validity period.'
@@ -55,8 +107,6 @@ $suffix = [Guid]::NewGuid().ToString('N')
 $stage = Join-Path $parent ('AIS Companion Stage ' + $suffix)
 $prior = Join-Path $parent ('AIS Companion Rollback ' + $suffix)
 New-Item -ItemType Directory -Path $stage | Out-Null
-$commit = [Threading.Mutex]::new($false, 'Local\AisCompanionUpdate')
-$ownsCommit = $false
 $restartApp = $false
 $restartService = $false
 $reopened = $false
@@ -134,9 +184,16 @@ try {
     }
     Test-StagedWorker
     $running = @(Get-InstallProcesses)
-    $window = $running | Where-Object ProcessName -eq 'AIS Companion'
+    $window = @($running | Where-Object ProcessName -eq 'AIS Companion')
     $hadWorker = [bool]($running | Where-Object ProcessName -eq 'ais-service')
-    foreach ($process in $window) { $restartApp = $process.CloseMainWindow() -or $restartApp }
+    if ($window.Count -gt 0) {
+        $restartApp = $true
+        try {
+            $sig = [Threading.EventWaitHandle]::OpenExisting('Local\AisCompanionShutdown')
+            try { $null = $sig.Set() } finally { $sig.Dispose() }
+        } catch {}
+        foreach ($process in $window) { $null = $process.CloseMainWindow() }
+    }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ((Get-InstallProcesses) -and $clock.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 150 }
     if (Get-InstallProcesses) { throw 'Close the companion and its worker before updating.' }
@@ -147,12 +204,14 @@ try {
         throw 'The installation or staging path changed.'
     }
     Set-OutsideWorkingDirectory
+    Write-UpdateJournal 'swapping' $stage $prior $manifest.version
     Move-Item -LiteralPath $target -Destination $prior
     $promoted = $false
     try {
         if (Test-Path -LiteralPath $target) { throw 'The installation path became occupied during the update.' }
         Move-Item -LiteralPath $stage -Destination $target
         $promoted = $true
+        Write-UpdateJournal 'verifying' $stage $prior $manifest.version
         foreach ($name in $payload) {
             if ((Get-FileHash -LiteralPath (Join-Path $target $name)).Hash -ne $manifest.files.$name) {
                 throw "Installed update verification failed for $name."
@@ -160,10 +219,16 @@ try {
         }
         if ((Get-InstalledVersion) -ne [version]$manifest.version) { throw 'Installed update version verification failed.' }
         $installedVersion = $manifest.version
+        Write-UpdateJournal 'committed' $stage $prior $manifest.version
+        Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
+        if ($CleanupRollback -and (Test-Path -LiteralPath $prior)) {
+            Remove-Item -LiteralPath $prior -Recurse -Force -ErrorAction SilentlyContinue
+        }
     } catch {
         if ($promoted) { Move-Item -LiteralPath $target -Destination $stage }
         if (Test-Path -LiteralPath $target) { throw "Update could not restore the installation. Previous version remains at $prior." }
         Move-Item -LiteralPath $prior -Destination $target
+        Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
         throw
     }
 } finally {

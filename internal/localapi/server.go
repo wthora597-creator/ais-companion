@@ -40,6 +40,8 @@ type Options struct {
 	Runtime              core.RuntimeConfig
 	Scheduler            SchedulerConfig
 	HistoryLimit         int
+	RecoveryDebounce     time.Duration
+	Update               UpdateConfig
 	OnAccountChange      func(AccountSnapshot)
 	OnEvent              func(ControlEvent)
 }
@@ -52,21 +54,29 @@ type Service struct {
 	listenPort  int
 	serveDone   chan struct{}
 
-	engine      core.Generator
-	lifetime    context.Context
-	cancel      context.CancelFunc
-	stop        func()
-	key         [sha256.Size]byte
-	scheduler   *requestScheduler
-	history     *requestHistoryStore
-	models      *modelRegistry
-	diagMu      sync.Mutex
-	diag        Diagnostic
-	session     fixtureSession
-	account     managedAccount
-	configMu    sync.RWMutex
-	runtimeCfg  core.RuntimeConfig
-	onEvent     func(ControlEvent)
+	engine          core.Generator
+	startedAt       time.Time
+	lifetime        context.Context
+	cancel          context.CancelFunc
+	stop            func()
+	key             [sha256.Size]byte
+	scheduler       *requestScheduler
+	history         *requestHistoryStore
+	models          *modelRegistry
+	recovery        *recoveryCoordinator
+	updater         *updateManager
+	stateMu         sync.RWMutex
+	lifecycleState  ServiceState
+	lifecycleReason string
+	eventSeq        atomic.Uint64
+	droppedEvents   atomic.Uint64
+	diagMu          sync.Mutex
+	diag            Diagnostic
+	session         fixtureSession
+	account         managedAccount
+	configMu        sync.RWMutex
+	runtimeCfg      core.RuntimeConfig
+	onEvent         func(ControlEvent)
 }
 
 func Start(address, token string) (*Service, error) {
@@ -142,19 +152,23 @@ func startWithOptions(address, token string, factory func() (core.Generator, err
 	}
 
 	s := &Service{
-		listener:   listener,
-		listenAddr: boundAddr,
-		listenPort: boundPort,
-		serveDone:  make(chan struct{}),
-		engine:     engine,
-		lifetime:   ctx,
-		cancel:     cancel,
-		key:        sha256.Sum256([]byte(token)),
-		diag:       diag,
-		runtimeCfg: opts.Runtime,
-		onEvent:    opts.OnEvent,
-		history:    newRequestHistoryStore(opts.HistoryLimit),
+		listener:       listener,
+		listenAddr:     boundAddr,
+		listenPort:     boundPort,
+		serveDone:      make(chan struct{}),
+		engine:         engine,
+		startedAt:      time.Now(),
+		lifetime:       ctx,
+		cancel:         cancel,
+		key:            sha256.Sum256([]byte(token)),
+		lifecycleState: StateRunning,
+		diag:           diag,
+		runtimeCfg:     opts.Runtime,
+		onEvent:        opts.OnEvent,
+		history:        newRequestHistoryStore(opts.HistoryLimit),
 	}
+	s.recovery = newRecoveryCoordinator(s, opts.RecoveryDebounce)
+	s.updater = newUpdateManager(s, opts.Update)
 	s.scheduler = newRequestScheduler(schedCfg, func(q QueueSnapshot) {
 		s.emitEvent(ControlEvent{
 			Type:        EventQueueStateChanged,
@@ -220,6 +234,113 @@ func (s *Service) BaseURL() string {
 }
 
 func (s *Service) Stop() { s.stop() }
+
+func (s *Service) LifecycleState() ServiceState {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	if s.lifecycleState == "" {
+		return StateNotStarted
+	}
+	return s.lifecycleState
+}
+
+func (s *Service) setLifecycleState(next ServiceState, reason string) {
+	s.stateMu.Lock()
+	prev := s.lifecycleState
+	prevReason := s.lifecycleReason
+	s.lifecycleState = next
+	s.lifecycleReason = reason
+	s.stateMu.Unlock()
+
+	s.diagMu.Lock()
+	s.diag.State = string(next)
+	s.diag.ServiceState = next
+	s.diagMu.Unlock()
+	if s.recovery != nil {
+		s.recovery.SetServiceState(next)
+	}
+	if prev != next || prevReason != reason {
+		s.emitEvent(ControlEvent{
+			Type:        EventServiceStateChanged,
+			TimestampMs: time.Now().UnixMilli(),
+			Payload: map[string]any{
+				"state":       string(next),
+				"reason":      reason,
+				"base_url":    s.BaseURL(),
+				"listen_port": s.Port(),
+			},
+		})
+	}
+}
+
+func (s *Service) NotifyNetworkChange(reason string, available *bool, systemProxyHint *string, forceRebuild bool) RecoverySnapshot {
+	if s.recovery == nil {
+		return RecoverySnapshot{State: s.LifecycleState(), NetworkAvailable: true}
+	}
+	return s.recovery.Trigger(reason, available, systemProxyHint, forceRebuild)
+}
+
+func (s *Service) RecoverNow(reason string, forceRebuild bool) RecoverySnapshot {
+	avail := true
+	return s.NotifyNetworkChange(reason, &avail, nil, forceRebuild)
+}
+
+func (s *Service) RecoverySnapshot() RecoverySnapshot {
+	if s.recovery == nil {
+		return RecoverySnapshot{State: s.LifecycleState(), NetworkAvailable: true}
+	}
+	return s.recovery.Snapshot()
+}
+
+func (s *Service) RecordDroppedEvents(n uint64) {
+	if n > 0 {
+		s.droppedEvents.Add(n)
+	}
+}
+
+func (s *Service) EventStreamStatus() map[string]any {
+	dropped := s.droppedEvents.Load()
+	return map[string]any{
+		"latest_seq":      s.eventSeq.Load(),
+		"dropped_events":  dropped,
+		"resync_required": dropped > 0,
+	}
+}
+
+func (s *Service) UpdateStatus() UpdateStatusSnapshot {
+	if s.updater == nil {
+		return UpdateStatusSnapshot{State: UpdateStateIdle, CurrentVersion: core.Version}
+	}
+	return s.updater.Snapshot()
+}
+
+func (s *Service) CheckForUpdates(ctx context.Context, channel UpdateChannel, platform string) (UpdateStatusSnapshot, error) {
+	if s.updater == nil {
+		return UpdateStatusSnapshot{State: UpdateStateFailed, ErrorCode: "update_check_failed"}, errors.New("updater unavailable")
+	}
+	return s.updater.Check(ctx, channel, platform)
+}
+
+func (s *Service) StartUpdateDownload(destDir, url, assetName, expectedSHA256 string) (UpdateStatusSnapshot, error) {
+	if s.updater == nil {
+		return UpdateStatusSnapshot{State: UpdateStateFailed, ErrorCode: "update_download_failed"}, errors.New("updater unavailable")
+	}
+	return s.updater.StartDownload(destDir, url, assetName, expectedSHA256)
+}
+
+func (s *Service) CancelUpdateDownload() UpdateStatusSnapshot {
+	if s.updater == nil {
+		return UpdateStatusSnapshot{State: UpdateStateIdle}
+	}
+	return s.updater.CancelDownload()
+}
+
+func (s *Service) ConfigureUpdates(cfg UpdateConfig) UpdateStatusSnapshot {
+	if s.updater == nil {
+		return UpdateStatusSnapshot{State: UpdateStateIdle}
+	}
+	return s.updater.UpdateConfig(cfg)
+}
 
 // RebindPort atomically moves the loopback HTTP listener to 127.0.0.1:port.
 // If the target port is invalid or occupied, the existing listener continues
@@ -410,12 +531,24 @@ func (s *Service) ClearRequestHistory() {
 }
 
 func (s *Service) stopAndDrain() {
+	s.stateMu.Lock()
+	s.lifecycleState = StateStopping
+	s.lifecycleReason = "user_stop"
+	s.stateMu.Unlock()
+
 	s.diagMu.Lock()
 	s.diag.State = "stopping"
+	s.diag.ServiceState = StateStopping
 	s.diag.Cleanup = "stopping"
 	s.diagMu.Unlock()
 
 	s.cancel()
+	if s.updater != nil {
+		s.updater.Shutdown()
+	}
+	if s.recovery != nil {
+		s.recovery.Shutdown()
+	}
 	// Shutdown scheduler first: rejects queued requests, cancels active, waits for drain.
 	if s.scheduler != nil {
 		s.scheduler.Shutdown()
@@ -437,8 +570,14 @@ func (s *Service) stopAndDrain() {
 	}
 	<-done
 
+	s.stateMu.Lock()
+	s.lifecycleState = StateStopped
+	s.lifecycleReason = ""
+	s.stateMu.Unlock()
+
 	s.diagMu.Lock()
 	s.diag.State = "stopped"
+	s.diag.ServiceState = StateStopped
 	s.diag.Cleanup = "engine_released"
 	s.diag.Active = false
 	if s.diag.SpiderMonkey == "initialized" {
@@ -541,6 +680,7 @@ func (s *Service) health(w http.ResponseWriter, r *http.Request) {
 		"service":              "ais-companion",
 		"version":              core.Version,
 		"mode":                 mode,
+		"service_state":        string(s.LifecycleState()),
 		"protocol":             1,
 		"engine":               s.engine.Name(),
 		"base_url":             s.BaseURL(),
@@ -590,6 +730,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		queueWaitMs int64
 		firstByteMs int64 = -1
 		usage       *core.Usage
+		retryInfo   *core.RetryTelemetry
 	)
 
 	defer func() {
@@ -603,6 +744,13 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 				releaseStatus = "cancelled"
 			}
 			lease.Release(releaseStatus)
+		}
+		if retryInfo != nil {
+			retryInfo.FinalErrorCode = code
+			s.diagMu.Lock()
+			rCopy := *retryInfo
+			s.diag.LastRetry = &rCopy
+			s.diagMu.Unlock()
 		}
 		s.recordCompletion(code, hadLease)
 		if s.history != nil {
@@ -619,6 +767,12 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 				FinishReason: finishReason,
 				ErrorCode:    code,
 				UsageSource:  string(core.UsageSourceUnavailable),
+			}
+			if retryInfo != nil {
+				entry.RawErrorCategory = retryInfo.RawErrorCategory
+				entry.Retried = retryInfo.Retried
+				entry.Attempts = retryInfo.Attempts
+				entry.RecoveryOutcome = retryInfo.RecoveryOutcome
 			}
 			if code == "" {
 				entry.Status = "completed"
@@ -827,6 +981,25 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 
 	usage = res.Usage
 	finishReason = res.FinishReason
+	if res.Retry != nil {
+		rCopy := *res.Retry
+		retryInfo = &rCopy
+	} else if err != nil {
+		cat, _ := core.ClassifyError(err)
+		retryInfo = &core.RetryTelemetry{
+			RawErrorCategory: string(cat),
+			Retried:          false,
+			Attempts:         1,
+			RecoveryOutcome:  string(core.RetryOutcomeNonRetryable),
+		}
+	} else {
+		retryInfo = &core.RetryTelemetry{
+			RawErrorCategory: string(core.CategoryNone),
+			Retried:          false,
+			Attempts:         1,
+			RecoveryOutcome:  string(core.RetryOutcomeNone),
+		}
+	}
 
 	endedStatus := http.StatusForbidden
 	endedMessage := ""
@@ -993,6 +1166,24 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusBadGateway
 			modelFailStatus = ModelStatusTemporarilyUnavailable
 			msg = "上游模型异常结束（例如工具调用或响应格式异常），请重试。"
+		case errors.Is(err, core.ErrUpstreamRuntime):
+			clientCode = "core_initialization_failed"
+			code = "core_initialization_failed"
+			if detail := core.UpstreamDiagnosticCode(err); detail != "" {
+				code = "core_initialization_failed:" + detail
+			}
+			status = http.StatusBadGateway
+			modelFailStatus = ModelStatusTemporarilyUnavailable
+			msg = "上游运行时会话状态异常，伴侣将自动尝试恢复，请稍后重试。"
+		case errors.Is(err, core.ErrTransientServer):
+			clientCode = "network_error"
+			code = "network_error"
+			if detail := core.UpstreamDiagnosticCode(err); detail != "" {
+				code = "network_error:" + detail
+			}
+			status = http.StatusBadGateway
+			modelFailStatus = ModelStatusTemporarilyUnavailable
+			msg = "Google AI Studio 上游服务暂时异常（5xx），请稍后重试。"
 		case errors.Is(err, core.ErrNetwork):
 			clientCode = "network_error"
 			code = "network_error"

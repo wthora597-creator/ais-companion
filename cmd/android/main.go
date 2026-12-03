@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 	_ "time/tzdata"
 	"unsafe"
@@ -26,7 +27,7 @@ func init() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
-const maxBufferedEvents = 64
+const maxBufferedEvents = 128
 
 var owner struct {
 	sync.Mutex
@@ -34,26 +35,20 @@ var owner struct {
 	lastReport localapi.Diagnostic
 }
 
+var activeServicePtr atomic.Pointer[localapi.Service]
+
 var eventBuf struct {
 	sync.Mutex
-	events []localapi.ControlEvent
-}
-
-func pushEvent(evt localapi.ControlEvent) {
-	eventBuf.Lock()
-	defer eventBuf.Unlock()
-	if len(eventBuf.events) >= maxBufferedEvents {
-		copy(eventBuf.events, eventBuf.events[1:])
-		eventBuf.events[len(eventBuf.events)-1] = evt
-		return
-	}
-	eventBuf.events = append(eventBuf.events, evt)
+	events       []localapi.ControlEvent
+	droppedCount uint64
+	lastSeq      uint64
 }
 
 func startServiceInternal(key string, expiresAtMillis int64, cachePath, proxyURL string, port int, proxyCfg core.ProxyConfig, maxQueue int, queueTimeoutMs int64) C.int {
 	owner.Lock()
 	defer owner.Unlock()
 	if owner.service != nil {
+		// Idempotent start: preserve active service & in-flight requests, update fixture session only.
 		owner.service.SetFixtureSession(expiresAtMillis)
 		return 0
 	}
@@ -68,6 +63,12 @@ func startServiceInternal(key string, expiresAtMillis int64, cachePath, proxyURL
 	if queueTimeoutMs > 0 {
 		sched.QueueTimeout = time.Duration(queueTimeoutMs) * time.Millisecond
 	}
+	eventBuf.Lock()
+	eventBuf.events = nil
+	eventBuf.droppedCount = 0
+	eventBuf.lastSeq = 0
+	eventBuf.Unlock()
+
 	service, err := localapi.StartWithOptions(listenAddr, key, localapi.Options{
 		FixtureSessionExpiry: expiresAtMillis,
 		Runtime: core.RuntimeConfig{
@@ -76,11 +77,32 @@ func startServiceInternal(key string, expiresAtMillis int64, cachePath, proxyURL
 			ProxyConfig: proxyCfg,
 		},
 		Scheduler: sched,
-		OnEvent:   pushEvent,
+		OnEvent: func(evt localapi.ControlEvent) {
+			eventBuf.Lock()
+			if evt.Seq > eventBuf.lastSeq {
+				eventBuf.lastSeq = evt.Seq
+			}
+			overflowed := false
+			if len(eventBuf.events) >= maxBufferedEvents {
+				copy(eventBuf.events, eventBuf.events[1:])
+				eventBuf.events[len(eventBuf.events)-1] = evt
+				eventBuf.droppedCount++
+				overflowed = true
+			} else {
+				eventBuf.events = append(eventBuf.events, evt)
+			}
+			eventBuf.Unlock()
+			if overflowed {
+				if sv := activeServicePtr.Load(); sv != nil {
+					sv.RecordDroppedEvents(1)
+				}
+			}
+		},
 	})
 	if err != nil {
 		owner.lastReport = localapi.IdleDiagnostics()
 		owner.lastReport.State = "failed"
+		owner.lastReport.ServiceState = localapi.StateFatalError
 		owner.lastReport.LastError = localapi.StartErrorCode(err)
 		if owner.lastReport.LastError == "core_initialization_failed" {
 			owner.lastReport.SpiderMonkey = "initialization_failed"
@@ -88,6 +110,7 @@ func startServiceInternal(key string, expiresAtMillis int64, cachePath, proxyURL
 		return 1
 	}
 	owner.service = service
+	activeServicePtr.Store(service)
 	return 0
 }
 
@@ -149,11 +172,16 @@ func aisSetFixtureSession(expiresAtMillis C.longlong) {
 //export aisStop
 func aisStop() {
 	owner.Lock()
-	defer owner.Unlock()
-	if owner.service != nil {
-		owner.service.Stop()
-		owner.lastReport = owner.service.Diagnostics()
-		owner.service = nil
+	service := owner.service
+	owner.service = nil
+	activeServicePtr.Store(nil)
+	owner.Unlock()
+	if service != nil {
+		service.Stop()
+		report := service.Diagnostics()
+		owner.Lock()
+		owner.lastReport = report
+		owner.Unlock()
 	}
 }
 
@@ -214,7 +242,23 @@ func aisPollEvents() *C.char {
 	eventBuf.Lock()
 	events := eventBuf.events
 	eventBuf.events = nil
+	dropped := eventBuf.droppedCount
+	eventBuf.droppedCount = 0
+	latestSeq := eventBuf.lastSeq
 	eventBuf.Unlock()
+
+	if dropped > 0 {
+		resyncEvt := localapi.ControlEvent{
+			Type:        localapi.EventOverflowResync,
+			TimestampMs: time.Now().UnixMilli(),
+			Payload: map[string]any{
+				"dropped_count":   dropped,
+				"resync_required": true,
+				"latest_seq":      latestSeq,
+			},
+		}
+		events = append([]localapi.ControlEvent{resyncEvt}, events...)
+	}
 	if events == nil {
 		events = []localapi.ControlEvent{}
 	}

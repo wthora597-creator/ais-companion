@@ -1,9 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.ais.local.companion">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application android:label="AIS 本地伴侣" android:theme="@android:style/Theme.Material.Light.NoActionBar"
                  android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="false">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
@@ -23,5 +27,15 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                       android:value="User-enabled on-device companion endpoint for local tavern clients" />
         </service>
+        <receiver android:name=".BootRecoveryReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <provider android:name=".UpdateApkProvider"
+                  android:authorities="app.ais.local.companion.updateprovider"
+                  android:exported="false"
+                  android:grantUriPermissions="true" />
     </application>
 </manifest>

@@ -630,6 +630,16 @@ func (s *Service) AccountInfo() AccountSnapshot {
 
 func (s *Service) notifyAccountChange() {
 	snap := s.AccountInfo()
+	if s.lifetime.Err() == nil {
+		switch snap.State {
+		case core.AccountExpired, core.AccountRestricted:
+			s.setLifecycleState(StateReauthRequired, snap.LastError)
+		case core.AccountOnlineReady, core.AccountMockReady, core.AccountEmpty:
+			if s.LifecycleState() == StateReauthRequired {
+				s.setLifecycleState(StateRunning, "")
+			}
+		}
+	}
 	if cb := s.account.onChange; cb != nil {
 		cb(snap)
 	}
@@ -638,6 +648,33 @@ func (s *Service) notifyAccountChange() {
 		TimestampMs: time.Now().UnixMilli(),
 		Payload:     snap,
 	})
+}
+
+func (s *Service) closeIdleAccountConnections() {
+	s.account.mu.Lock()
+	bound := s.account.bound
+	s.account.mu.Unlock()
+	if bound != nil && bound.ctx.Err() == nil {
+		if closer, ok := bound.runtime.(core.IdleConnectionCloser); ok {
+			closer.CloseIdleConnections()
+		}
+	}
+}
+
+func (s *Service) waitForAccountSettled(ctx context.Context) core.AccountState {
+	s.account.mu.Lock()
+	done := s.account.verifyDone
+	state := s.account.state
+	s.account.mu.Unlock()
+	if done == nil {
+		return state
+	}
+	select {
+	case <-done:
+		return s.AccountStatus()
+	case <-ctx.Done():
+		return s.AccountStatus()
+	}
 }
 
 func (s *Service) accountModels() []core.ModelInfo {

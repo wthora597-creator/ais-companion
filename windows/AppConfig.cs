@@ -16,6 +16,9 @@ namespace AisCompanion {
         public bool AutoStartService = false;
         public int QueueMaxSize = 4;
         public int QueueTimeoutSec = 60;
+        public string UpdateChannel = "stable";
+        public bool AutoCheckUpdates = false;
+        public int UpdateCheckIntervalHours = 24;
 
         public AppSettings Clone() {
             return new AppSettings {
@@ -26,7 +29,10 @@ namespace AisCompanion {
                 AutoStartEnabled = AutoStartEnabled,
                 AutoStartService = AutoStartService,
                 QueueMaxSize = QueueMaxSize,
-                QueueTimeoutSec = QueueTimeoutSec
+                QueueTimeoutSec = QueueTimeoutSec,
+                UpdateChannel = UpdateChannel ?? "stable",
+                AutoCheckUpdates = AutoCheckUpdates,
+                UpdateCheckIntervalHours = UpdateCheckIntervalHours
             };
         }
 
@@ -36,6 +42,9 @@ namespace AisCompanion {
             if (QueueMaxSize > 32) QueueMaxSize = 32;
             if (QueueTimeoutSec < 1) QueueTimeoutSec = 60;
             if (QueueTimeoutSec > 300) QueueTimeoutSec = 300;
+            if (UpdateChannel != "prerelease") UpdateChannel = "stable";
+            if (UpdateCheckIntervalHours < 1) UpdateCheckIntervalHours = 24;
+            if (UpdateCheckIntervalHours > 168) UpdateCheckIntervalHours = 168;
         }
     }
 
@@ -104,6 +113,9 @@ namespace AisCompanion {
                     settings.AutoStartService = ReadBool(data, "autoStartService", false);
                     settings.QueueMaxSize = ReadInt(data, "queueMaxSize", 4);
                     settings.QueueTimeoutSec = ReadInt(data, "queueTimeoutSec", 60);
+                    settings.UpdateChannel = ReadString(data, "updateChannel", "stable");
+                    settings.AutoCheckUpdates = ReadBool(data, "autoCheckUpdates", false);
+                    settings.UpdateCheckIntervalHours = ReadInt(data, "updateCheckIntervalHours", 24);
                 }
             } catch (Exception) {
                 return new AppSettings();
@@ -123,7 +135,10 @@ namespace AisCompanion {
                 { "autoStartEnabled", settings.AutoStartEnabled },
                 { "autoStartService", settings.AutoStartService },
                 { "queueMaxSize", settings.QueueMaxSize },
-                { "queueTimeoutSec", settings.QueueTimeoutSec }
+                { "queueTimeoutSec", settings.QueueTimeoutSec },
+                { "updateChannel", settings.UpdateChannel },
+                { "autoCheckUpdates", settings.AutoCheckUpdates },
+                { "updateCheckIntervalHours", settings.UpdateCheckIntervalHours }
             };
             AtomicWriteBytes(file, Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(payload)));
         }

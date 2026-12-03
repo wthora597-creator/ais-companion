@@ -30,31 +30,37 @@ type Diagnostic struct {
 	CoreVersion          string                   `json:"core_version"`
 	ABI                  string                   `json:"abi"`
 	Engine               string                   `json:"engine"`
-	Mode                 string                   `json:"mode"`
-	State                string                   `json:"state"`
-	BaseURL              string                   `json:"base_url,omitempty"`
-	ListenPort           int                      `json:"listen_port,omitempty"`
-	SpiderMonkey         string                   `json:"spidermonkey"`
-	RequestPath          string                   `json:"request_path"`
-	Successful           uint64                   `json:"successful"`
-	Failed               uint64                   `json:"failed"`
-	Cancelled            uint64                   `json:"cancelled"`
-	Active               bool                     `json:"active"`
-	LastError            string                   `json:"last_error"`
-	LastErrorExplanation *ErrorExplanation        `json:"last_error_explanation,omitempty"`
-	LastUsageSource      string                   `json:"last_usage_source,omitempty"`
-	LastSchemaMode       string                   `json:"last_schema_mode,omitempty"`
-	Cleanup              string                   `json:"cleanup"`
-	FixtureSessionActive bool                     `json:"fixture_session_active"`
-	AccountID            string                   `json:"account_id,omitempty"`
-	AccountState         string                   `json:"account_state"`
-	AccountDeviceBound   bool                     `json:"account_device_bound"`
-	SessionRiskHint      string                   `json:"session_risk_hint,omitempty"`
-	OnlineModels         int                      `json:"online_models"`
-	Queue                *QueueSnapshot           `json:"queue,omitempty"`
+	Mode                 string                    `json:"mode"`
+	State                string                    `json:"state"`
+	ServiceState         ServiceState              `json:"service_state,omitempty"`
+	UptimeMs             int64                     `json:"uptime_ms,omitempty"`
+	BaseURL              string                    `json:"base_url,omitempty"`
+	ListenPort           int                       `json:"listen_port,omitempty"`
+	SpiderMonkey         string                    `json:"spidermonkey"`
+	RequestPath          string                    `json:"request_path"`
+	Successful           uint64                    `json:"successful"`
+	Failed               uint64                    `json:"failed"`
+	Cancelled            uint64                    `json:"cancelled"`
+	Active               bool                      `json:"active"`
+	LastError            string                    `json:"last_error"`
+	LastErrorExplanation *ErrorExplanation         `json:"last_error_explanation,omitempty"`
+	LastRetry            *core.RetryTelemetry      `json:"last_retry,omitempty"`
+	LastUsageSource      string                    `json:"last_usage_source,omitempty"`
+	LastSchemaMode       string                    `json:"last_schema_mode,omitempty"`
+	Cleanup              string                    `json:"cleanup"`
+	FixtureSessionActive bool                      `json:"fixture_session_active"`
+	AccountID            string                    `json:"account_id,omitempty"`
+	AccountState         string                    `json:"account_state"`
+	AccountDeviceBound   bool                      `json:"account_device_bound"`
+	SessionRiskHint      string                    `json:"session_risk_hint,omitempty"`
+	OnlineModels         int                       `json:"online_models"`
+	Queue                *QueueSnapshot            `json:"queue,omitempty"`
 	Proxy                *core.RedactedProxyConfig `json:"proxy,omitempty"`
-	HistoryCount         int                      `json:"history_count"`
-	Memory               map[string]uint64        `json:"memory,omitempty"`
+	Recovery             *RecoverySnapshot         `json:"recovery,omitempty"`
+	Health               *HealthSnapshot           `json:"health,omitempty"`
+	DroppedEvents        uint64                    `json:"dropped_events,omitempty"`
+	HistoryCount         int                       `json:"history_count"`
+	Memory               map[string]uint64         `json:"memory,omitempty"`
 }
 
 // DiagnosticExport is the full redacted payload returned for user diagnostic
@@ -83,7 +89,7 @@ func IdleDiagnostics() Diagnostic {
 	}
 	return Diagnostic{
 		Service: "ais-companion", Version: core.Version, CoreVersion: core.VersionDescription,
-		ABI: abi, Engine: core.EngineName, Mode: "offline-fixture", State: "stopped", SpiderMonkey: spiderMonkey,
+		ABI: abi, Engine: core.EngineName, Mode: "offline-fixture", State: "stopped", ServiceState: StateStopped, SpiderMonkey: spiderMonkey,
 		RequestPath: "none", Cleanup: "not_started", AccountState: string(core.AccountEmpty),
 		ListenPort: core.DefaultPort, BaseURL: "http://" + core.Address + "/v1",
 	}
@@ -92,8 +98,17 @@ func IdleDiagnostics() Diagnostic {
 func (s *Service) Diagnostics() Diagnostic {
 	s.diagMu.Lock()
 	snapshot := s.diag
+	if s.diag.LastRetry != nil {
+		rCopy := *s.diag.LastRetry
+		snapshot.LastRetry = &rCopy
+	}
 	s.diagMu.Unlock()
 
+	snapshot.ServiceState = s.LifecycleState()
+	if !s.startedAt.IsZero() {
+		snapshot.UptimeMs = time.Since(s.startedAt).Milliseconds()
+	}
+	snapshot.DroppedEvents = s.droppedEvents.Load()
 	snapshot.BaseURL = s.BaseURL()
 	snapshot.ListenPort = s.Port()
 	snapshot.FixtureSessionActive = s.fixtureSessionContext() != nil
@@ -117,6 +132,10 @@ func (s *Service) Diagnostics() Diagnostic {
 	rtCfg := s.currentRuntimeConfig()
 	proxySnap := core.RedactProxyConfig(effectiveProxyConfig(rtCfg))
 	snapshot.Proxy = &proxySnap
+	if s.recovery != nil {
+		rSnap := s.recovery.Snapshot()
+		snapshot.Recovery = &rSnap
+	}
 	if s.history != nil {
 		snapshot.HistoryCount = s.history.Count()
 	}

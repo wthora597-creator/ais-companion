@@ -131,6 +131,52 @@ namespace AisCompanion {
         }
         public ControlRpcReply ExportDiagnostics() { return host.ControllerSendControl("diagnostics.export", null); }
 
+        // v0.5.4 backward-compatible stability, health, recovery, event sync, and update APIs.
+        public ControlRpcReply HealthCheck(bool probeNetwork) {
+            return host.ControllerSendControl("service.health_check", new Dictionary<string, object> { { "probe_network", probeNetwork } });
+        }
+        public ControlRpcReply RecoverService(string reason, bool forceRebuild) {
+            return host.ControllerSendControl("service.recover", new Dictionary<string, object> {
+                { "reason", reason ?? "manual_recover" },
+                { "force_rebuild", forceRebuild }
+            });
+        }
+        public ControlRpcReply NotifyNetworkChanged(bool available, string reason) {
+            return host.ControllerSendControl("network.changed", new Dictionary<string, object> {
+                { "available", available },
+                { "reason", reason ?? "network_changed" }
+            });
+        }
+        public ControlRpcReply GetEventStreamStatus() {
+            return host.ControllerSendControl("events.status", null);
+        }
+        public ControlRpcReply GetUpdateStatus() {
+            return host.ControllerSendControl("update.status", null);
+        }
+        public ControlRpcReply ConfigureUpdates(string channel, bool autoCheckEnabled, int checkIntervalHours) {
+            return host.ControllerConfigureUpdates(channel, autoCheckEnabled, checkIntervalHours);
+        }
+        public ControlRpcReply CheckForUpdates(string channel) {
+            return host.ControllerSendControl("update.check", new Dictionary<string, object> {
+                { "channel", channel ?? "" },
+                { "platform", "windows-x64" }
+            });
+        }
+        public ControlRpcReply DownloadUpdate(string destDir, string url, string assetName, string expectedSha256) {
+            return host.ControllerSendControl("update.download", new Dictionary<string, object> {
+                { "dest_dir", destDir ?? "" },
+                { "url", url ?? "" },
+                { "asset_name", assetName ?? "" },
+                { "expected_sha256", expectedSha256 ?? "" }
+            });
+        }
+        public ControlRpcReply CancelUpdateDownload() {
+            return host.ControllerSendControl("update.cancel", null);
+        }
+        public ControlRpcReply ApplyDownloadedUpdate(string packageDirectory, string trustedSignerSha256, bool forceDuringGeneration) {
+            return host.ControllerApplyDownloadedUpdate(packageDirectory, trustedSignerSha256, forceDuringGeneration);
+        }
+
         internal static ControlRpcReply ParseReply(string json) {
             if (String.IsNullOrEmpty(json)) return null;
             try {

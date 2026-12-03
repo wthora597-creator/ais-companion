@@ -1,17 +1,31 @@
-# 安装、更新和卸载
+# 安装、更新和卸载（v0.5.4）
 
-## Windows
+## 一、应用内更新检测与下载（双端共享核心）
 
-初次安装从 Windows ZIP 执行 `Install.ps1`。脚本把核对过 SHA-256 的文件暂存于同一卷，整体切换到当前用户的程序目录，再注册开始菜单和打开链接。解包后也可直接启动 `AIS Companion.exe`。Windows ZIP 为开发构建，正式分发还需要可信发行入口和 Authenticode 签名。
+v0.5.4 在共享 Go 核心（`internal/localapi/update.go`）与双端 `CompanionController` 中补齐完整的应用内更新业务接口（无视觉耦合）：
 
-离线更新由已安装的 `Update.ps1` 执行。它接收解包目录和从独立可信渠道取得的签名证书 SHA-256 指纹。目录中的 `update.p7m` 必须是内容内嵌的 CMS，内容是 UTF-8 JSON，包含 `product` 为 `ais-companion-windows-x64`、`protocol` 为 `1`、递增的版本和五个固定文件的 SHA-256。签名验证将证书指纹与调用时提供的可信值匹配，随后验证实际 CMS 签名与文件哈希。 [Microsoft SignedCms 文档](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.pkcs.signedcms.checksignature?view=netframework-4.8.1)
+- **能力范围**：当前版本查询、最新可用版本查询、稳定版（`stable`）与测试版（`prerelease`）通道区分、语义化版本比较、更新日志读取、平台发行资产识别（Windows x64 ZIP / Android ARM64 Mag APK）、带进度与可取消的流式下载、网络中断清理恢复、手动检查与可配置的低频自动检查（默认关闭，周期 1–168 小时）。
+- **安全约束**：
+  - 默认**不强制更新**；
+  - 存在正在执行的生成请求（`queue.running > 0`）时，拒绝自动重启或安装（返回 `update_busy_generating`）；
+  - 同源获取的 `SHA256SUMS` 仅用于传输完整性校验，**绝不宣称等价于发行者身份验证**，安装前必须通过独立可信签名验证。
 
-验证通过后，更新脚本先在临时环回端口预检新工作进程的启动和正常退出，再等待当前伴侣和工作进程退出，切换目录并复验安装文件。切换失败时恢复上个目录。更新前应用处于运行态时尝试重新打开，之前运行的服务也会恢复。版本在交换前重新检查，配对密钥和测试账户数据独立保存。断电恢复、启动器自身故障、自动更新入口、证书轮转和正式证书仍需发行测试。
+## 二、Windows 安装、更新、中断恢复与卸载
 
-`Uninstall.ps1` 会退出安装目录、关闭该安装下的伴侣进程并重试短时 EXE 锁。它清除已知安装文件、更新留存目录、当前用户开机自启注册表项（`HKCU\...\Run\AISCompanion`）以及 v1/v2 账户与网络配置数据，默认也清除配对。可用 `-KeepPairing` 仅保留配对以备重装。v0.5.3 已通过 `scripts/windows-update-test.ps1` 验证 v0.5.2 → v0.5.3 签名升级、配对/账户保留、回滚及卸载流程，以及 DPAPI v1 → v2 自动迁移。 [更新与锁文件数据](../evidence/windows-update-0.2.0.json) · [运行中更新数据](../evidence/windows-update-live-0.2.0.json) · [0.5.3 验收报告](0.5.3.md)
+- **初次安装（`Install.ps1`）**：核对 `payload.json` SHA-256 后暂存同卷目录原子切换至 `%LocalAppData%\Programs\AIS Companion Prototype`，写入 `version.txt`（`0.5.4`），注册开始菜单与 `ais-companion://` 协议。
+- **签名更新与中断恢复（`Update.ps1`）**：
+  - 接收解包目录与独立可信签名证书 SHA-256 指纹 Pin（v0.5.4 支持逗号分隔多指纹以实现证书轮转）。
+  - 校验内嵌 CMS 签名（`update.p7m`）、证书有效期、产品标识、协议版本、防降级版本比较及全部 5 个核心文件的 SHA-256。
+  - 在临时环回端口预检新 `ais-service.exe` 启动与正常退出后，优雅关闭当前伴侣与工作进程、原子切换安装目录、复验安装文件哈希与版本。
+  - **断电 / 异常中断恢复**：在同卷维护原子更新日志 `AIS Companion Update Journal.json`（阶段 `swapping → verifying → committed`）；若在目录交换窗口内遭遇断电或进程强杀导致安装目录缺失，下次运行自动从 `prior` 回滚恢复并清理残留 staging 目录。
+  - **数据完整保留**：更新与回滚全程保留 v2 加密多账户库、活动账户选择、配对密钥、代理加密配置、监听端口、调度器参数与托盘/开机自启设置。
+- **卸载（`Uninstall.ps1`）**：优雅退出该安装目录的伴侣及工作进程，清除安装文件、回滚/暂存目录、更新日志、快捷方式、URL 协议、当前用户开机自启注册表项（`HKCU\...\Run\AISCompanion`）以及 v1/v2 账户和配置数据；传 `-KeepPairing` 可仅保留配对密钥。
 
-## Android
+## 三、Android 覆盖升级与应用内安装验证
 
-APK 依赖 Android 系统的签名更新规则。0.5.3 使用与 0.2.0–0.5.2 同一开发证书和 `versionCode=9`，已在实体 ARM64 Android 13 真机（Sony XQ-BQ52）验证从 0.5.2（`versionCode=8`）直接覆盖升级后 Keystore 配对密钥指纹（`00bad03b...`）完全不变，且旧版单账户加密库自动无损迁移为 v2 多账户库（`accounts-v2.json` + Android Keystore AES-GCM）。开发签名只供测试，正式发行使用受信的发行渠道和发行密钥。 [Android 应用签名](https://developer.android.com/studio/publish/app-signing) · [0.5.3 真机证据](../evidence/android-device-smoke-0.5.3.json) · [0.5.3 版本报告](0.5.3.md)
+- **同签名覆盖升级**：v0.5.4 使用与 v0.2.0–v0.5.3 相同的开发签名证书，并将 `versionName` 升级至 `0.5.4`、`versionCode` 由 `9` 递增至 `10`，支持无损同签名覆盖安装，完整保留 Android Keystore 配对密钥与多账户加密数据。
+- **应用内 APK 预检与合规安装（`UpdateApkValidator` + `UpdateApkProvider`）**：
+  - 核对文件 SHA-256、包名（`app.ais.local.companion`）、版本号、`versionCode` 严格递增、APK 签名证书与当前已安装证书完全一致、CPU ABI 兼容；
+  - 校验通过后仅通过只读 `ContentProvider` 临时授权 `content://` URI 唤起 Android 系统安装确认界面，**绝不绕过系统安装确认及系统签名校验**。
 
-`dist/ais-companion-android-arm64-v2-debug.apk` 是更新验证包，无需单独安装体验常规功能。复验用 `pwsh -File scripts/android-update-test.ps1`，仅对指定的隔离模拟器运行。该测试会卸载伴侣测试包并删除其中的测试数据。
+详细正式签名资质现状与未来正式密钥迁移方案见 [正式发行签名与密钥迁移方案](signing-and-migration.md)。

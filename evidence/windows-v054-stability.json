@@ -1,0 +1,24 @@
+{
+  "version": "0.5.4",
+  "powerLossJournalRecovery": true,
+  "multiPinCertRotationAccepted": true,
+  "staleStageCleaned": true,
+  "rollbackCleaned": true,
+  "liveWorkerHealthCheck": {
+    "service_state": "running",
+    "local_listener": "ok",
+    "go_core": "ok",
+    "control_channel": "ok",
+    "upstream_network": "unknown",
+    "active_account_auth": "empty",
+    "generation_runtime": "inactive",
+    "upstream_verified_live": false,
+    "network_available": true,
+    "uptime_ms": 11,
+    "checked_at_ms": 1796297285393
+  },
+  "liveWorkerNetworkRecovery": true,
+  "liveWorkerEventSeq": 3,
+  "liveWorkerUpdateVersion": "0.5.4",
+  "cleanUninstall": true
+}

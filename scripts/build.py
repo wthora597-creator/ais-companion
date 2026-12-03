@@ -13,7 +13,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".work"
 DIST = ROOT / "dist"
-VERSION = "0.5.3"
+VERSION = "0.5.4"
 MAG = "3a85bded75697e23025a9ac7875b27005d7732e2"
 SPIDERMONKEY = "v158.0.1-aistudio2api.2"
 WEBP = "v1.6.0-aistudio2api.1"
@@ -251,9 +251,56 @@ def probe_android_runtime(args):
         "-ljs_static", "-ljsrust", "-o", WORK / "libais_musl_bionic_probe.so", check=False)
     return result.returncode
 
+def audit_release():
+    import re
+    issues = []
+    # 1. Verify upstream license files exist.
+    for rel in ("internal/receive/LICENSE-upstream.txt",):
+        if not (ROOT / rel).is_file():
+            issues.append(f"Missing required license file: {rel}")
+    # 2. Scan source and docs/evidence for accidental Google cookie or private key leaks.
+    secret_patterns = [
+        ("google_sid_value", re.compile(r"__Secure-1PSID[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9._-]{25,}")),
+        ("google_sapisid_value", re.compile(r"SAPISID[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/_-]{20,}")),
+        ("private_key_block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+        ("github_pat", re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}")),
+    ]
+    scan_roots = ("android", "cmd", "docs", "evidence", "extension", "internal", "native", "scripts", "windows")
+    scanned = 0
+    for d in scan_roots:
+        for p in (ROOT / d).rglob("*"):
+            if not p.is_file() or "__pycache__" in p.parts or p.suffix.lower() in (".png", ".jpg", ".zip", ".apk", ".exe", ".so", ".pyc"):
+                continue
+            scanned += 1
+            try:
+                text = p.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                continue
+            for label, pat in secret_patterns:
+                if pat.search(text):
+                    issues.append(f"Potential secret ({label}) in {p.relative_to(ROOT).as_posix()}")
+    # 3. Verify version consistency across core, Windows, extension, and build script.
+    core_text = (ROOT / "internal/core/core.go").read_text(encoding="utf-8")
+    win_text = (ROOT / "windows/Companion.cs").read_text(encoding="utf-8")
+    ext_manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
+    if f'const Version = "{VERSION}"' not in core_text:
+        issues.append("internal/core/core.go version mismatch")
+    if f'private const string Version = "{VERSION}";' not in win_text:
+        issues.append("windows/Companion.cs version mismatch")
+    if ext_manifest.get("version") != VERSION:
+        issues.append("extension/manifest.json version mismatch")
+    report = {
+        "version": VERSION,
+        "scanned_files": scanned,
+        "issues": issues,
+        "passed": len(issues) == 0,
+    }
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if not issues else 1
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("target", choices=("windows", "windows-service", "android", "android-test", "extension", "source", "probe-android-runtime", "checksums"))
+    parser.add_argument("target", choices=("windows", "windows-service", "android", "android-test", "extension", "source", "probe-android-runtime", "checksums", "audit-release"))
     parser.add_argument("--go", type=Path, default=Path.home() / "go-sdk/go/bin/go.exe")
     parser.add_argument("--sdk", type=Path, default=Path("D:/android-sdk"))
     parser.add_argument("--java", type=Path, default=Path("D:/airi-toolchain/jdk21/jdk-21.0.12.1+1"))
@@ -263,7 +310,7 @@ def main():
     parser.add_argument("--mag-library", type=Path, help="Shared library output from build-android-mag.sh")
     parser.add_argument("--mag-abi", choices=("arm64-v8a","x86_64"), default="arm64-v8a")
     parser.add_argument("--mag-cxx-runtime", type=Path, help="Matching r30 NDK libc++_shared.so")
-    parser.add_argument("--version-code", type=int, default=9)
+    parser.add_argument("--version-code", type=int, default=10)
     parser.add_argument("--version-name", default=VERSION)
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True)
@@ -287,6 +334,8 @@ def main():
     elif args.target == "checksums":
         files = [p for p in sorted(DIST.iterdir()) if p.suffix in (".apk", ".zip")]
         (DIST / "SHA256SUMS").write_text("".join(f"{sha(path)}  {path.name}\n" for path in files), encoding="ascii")
+    elif args.target == "audit-release":
+        return audit_release()
     else:
         return probe_android_runtime(args)
     return 0

@@ -1,5 +1,7 @@
 # AIS 本地伴侣
 
+0.5.4 为 v0.6.0 完整产品发行前的核心功能冻结版，重点补齐长期运行稳定性、异常恢复与发行工程：统一 9 态可观测服务生命周期状态机与双端幂等启停/受控恢复；Android 合规后台保活、Deep Doze/网络切换去抖动恢复与零探活 6 层健康检查；精细化 HTTP 403 / RPC 7 错误分类与单点有界重试策略及脱敏重试遥测；双端应用内更新检查/下载/SHA-256 校验、Windows 多指纹证书轮转与断电恢复日志（`Update Journal`）、Android APK 签名与版本强检；以及冻结版 UI 业务契约与长期签名/上游维护规范。详见 [0.5.4 版本报告与验收记录](docs/0.5.4.md)、[独立 UI 业务接口对接文档](docs/ui-contract.md)、[正式发行签名与密钥迁移方案](docs/signing-and-migration.md) 与 [上游适配层与长期维护指南](docs/upstream-maintenance.md)。
+
 0.5.3 在保留 0.5.2 全部 OpenAI 工具调用、结构化输出、思考签名与 Token 统计协议的基础上，升级为具备完整多账户独立管理与 v0.5.2→v0.5.3 自动加密迁移、有界 FIFO 请求调度器、动态模型可用性管理、统一代理配置（跟随系统/直连/HTTP/HTTPS/SOCKS5）、自定义本地监听端口热切换与回滚、统一 22 项中文错误目录与有界请求历史、Windows 系统托盘/当前用户开机自启，以及面向独立 UI 开发人员的双端统一业务接口的本地伴侣服务。详见 [0.5.3 版本报告与验收记录](docs/0.5.3.md) 与 [独立 UI 业务接口对接文档](docs/ui-contract.md)。
 
 0.5.2 补齐 OpenAI 核心协议层以提升 SillyTavern / TauriTavern 实际预设兼容性：双端共享完整函数工具调用（`tools`、`tool_choice`、`parallel_tool_calls`、旧式 `functions`/`function_call`、UTF-8 安全流式参数分片、多轮工具结果合并与思考签名/轮次恢复）、结构化输出（`response_format` 含 `json_object` 与 `$defs`/`$ref` `json_schema`）、真实上游 Token `usage`（含 `stream_options.include_usage`）及准确的 `finish_reason`/异常终态映射。详见 [0.5.2 协议补全与兼容性报告](docs/0.5.2.md)。

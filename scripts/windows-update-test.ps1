@@ -1,4 +1,4 @@
-param([string]$PackageDirectory, [string]$BaselineDirectory, [string]$WorkDirectory, [switch]$Live,
+﻿param([string]$PackageDirectory, [string]$BaselineDirectory, [string]$WorkDirectory, [switch]$Live,
     [string]$CandidateVersion='0.3.0', [string]$BaselineVersion='0.2.0')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security.Cryptography.Pkcs
@@ -147,7 +147,7 @@ internal class LiveUpdateMain {
         $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
         & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 /main:LiveUpdateMain `
             /reference:System.Security.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
-            ('/out:' + $bundleLauncher) (Join-Path $root 'windows/Companion.cs') $source
+            ('/out:' + $bundleLauncher) (Join-Path $root 'windows/AppConfig.cs') (Join-Path $root 'windows/Companion.cs') (Join-Path $root 'windows/CompanionController.cs') (Join-Path $root 'windows/ManagedAccount.cs') $source
         if ($LASTEXITCODE) { throw 'Running-update fixture build failed' }
         Copy-Item -LiteralPath $bundleLauncher -Destination $launcher -Force
         $files['AIS Companion.exe'] = (Get-FileHash -LiteralPath $bundleLauncher).Hash
