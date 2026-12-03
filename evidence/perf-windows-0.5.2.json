@@ -1,0 +1,1023 @@
+{
+  "schema": 1,
+  "platform": "windows-worker",
+  "startedUtc": "2026-12-03T05:44:17.707676+00:00",
+  "samples": [
+    {
+      "stage": "worker_waiting_for_owner",
+      "elapsedMs": 427.903,
+      "workingSetMiB": 19.898,
+      "privateUsageMiB": 56.016,
+      "cpuMs": 15.625
+    },
+    {
+      "stage": "engine_ready_before_generation",
+      "elapsedMs": 486.868,
+      "workingSetMiB": 27.297,
+      "privateUsageMiB": 65.18,
+      "cpuMs": 31.25,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "spidermonkey": "initialized",
+        "request_path": "none",
+        "successful": 0,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "cleanup": "ready",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 2,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 802816,
+          "go_heap_objects_bytes": 2680816,
+          "go_heap_released_bytes": 2408448,
+          "go_heap_unused_bytes": 1939472,
+          "go_last_gc_live_bytes": 2657536,
+          "go_mapped_bytes": 14315520
+        }
+      }
+    },
+    {
+      "stage": "after_session_first_request",
+      "elapsedMs": 543.264,
+      "workingSetMiB": 28.086,
+      "privateUsageMiB": 65.297,
+      "cpuMs": 31.25,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 1,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 2,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 761856,
+          "go_heap_objects_bytes": 2765664,
+          "go_heap_released_bytes": 2367488,
+          "go_heap_unused_bytes": 1936544,
+          "go_last_gc_live_bytes": 2657536,
+          "go_mapped_bytes": 14315520
+        }
+      }
+    },
+    {
+      "stage": "after_small",
+      "elapsedMs": 1013.269,
+      "workingSetMiB": 29.43,
+      "privateUsageMiB": 66.75,
+      "cpuMs": 31.25,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 11,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 2,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 475136,
+          "go_heap_objects_bytes": 3820736,
+          "go_heap_released_bytes": 1105920,
+          "go_heap_unused_bytes": 2364224,
+          "go_last_gc_live_bytes": 2657536,
+          "go_mapped_bytes": 14577664
+        }
+      }
+    },
+    {
+      "stage": "after_one_mib",
+      "elapsedMs": 1594.39,
+      "workingSetMiB": 38.863,
+      "privateUsageMiB": 76.023,
+      "cpuMs": 156.25,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 21,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 16,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 3538944,
+          "go_heap_objects_bytes": 10246096,
+          "go_heap_released_bytes": 4767744,
+          "go_heap_unused_bytes": 1861680,
+          "go_last_gc_live_bytes": 5938640,
+          "go_mapped_bytes": 27766784
+        }
+      }
+    },
+    {
+      "stage": "after_large_history",
+      "elapsedMs": 1961.906,
+      "workingSetMiB": 54.512,
+      "privateUsageMiB": 91.875,
+      "cpuMs": 234.375,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 26,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 32,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 8601600,
+          "go_heap_objects_bytes": 21542648,
+          "go_heap_released_bytes": 5275648,
+          "go_heap_unused_bytes": 1771784,
+          "go_last_gc_live_bytes": 18354360,
+          "go_mapped_bytes": 44806144
+        }
+      }
+    },
+    {
+      "stage": "after_continuous",
+      "elapsedMs": 3980.166,
+      "workingSetMiB": 54.926,
+      "privateUsageMiB": 92.195,
+      "cpuMs": 328.125,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 76,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 32,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 1818624,
+          "go_heap_objects_bytes": 28129936,
+          "go_heap_released_bytes": 4939776,
+          "go_heap_unused_bytes": 2205040,
+          "go_last_gc_live_bytes": 18354360,
+          "go_mapped_bytes": 44806144
+        }
+      }
+    },
+    {
+      "stage": "after_cancellations",
+      "elapsedMs": 4227.59,
+      "workingSetMiB": 55.027,
+      "privateUsageMiB": 92.195,
+      "cpuMs": 328.125,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 81,
+        "failed": 0,
+        "cancelled": 5,
+        "active": false,
+        "last_error": "",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 32,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 761856,
+          "go_heap_objects_bytes": 29083744,
+          "go_heap_released_bytes": 4939776,
+          "go_heap_unused_bytes": 2275232,
+          "go_last_gc_live_bytes": 18354360,
+          "go_mapped_bytes": 44806144
+        }
+      }
+    },
+    {
+      "stage": "idle_10s",
+      "elapsedMs": 14233.458,
+      "workingSetMiB": 55.027,
+      "privateUsageMiB": 92.195,
+      "cpuMs": 328.125,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 81,
+        "failed": 0,
+        "cancelled": 5,
+        "active": false,
+        "last_error": "",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 32,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 745472,
+          "go_heap_objects_bytes": 29099568,
+          "go_heap_released_bytes": 4939776,
+          "go_heap_unused_bytes": 2275792,
+          "go_last_gc_live_bytes": 18354360,
+          "go_mapped_bytes": 44806144
+        }
+      }
+    },
+    {
+      "stage": "after_after_idle_recovery",
+      "elapsedMs": 14287.193,
+      "workingSetMiB": 55.027,
+      "privateUsageMiB": 92.195,
+      "cpuMs": 328.125,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 82,
+        "failed": 0,
+        "cancelled": 5,
+        "active": false,
+        "last_error": "",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 32,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 606208,
+          "go_heap_objects_bytes": 29237392,
+          "go_heap_released_bytes": 4939776,
+          "go_heap_unused_bytes": 2277232,
+          "go_last_gc_live_bytes": 18354360,
+          "go_mapped_bytes": 44806144
+        }
+      }
+    }
+  ],
+  "runs": {
+    "session_first_request": {
+      "samples": [
+        {
+          "firstDeltaMs": 13.36,
+          "totalMs": 38.632,
+          "requestBytes": 130
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 13.36,
+          "p95": 13.36
+        },
+        "totalMs": {
+          "p50": 38.632,
+          "p95": 38.632
+        }
+      }
+    },
+    "small": {
+      "samples": [
+        {
+          "firstDeltaMs": 18.325,
+          "totalMs": 43.647,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.489,
+          "totalMs": 46.194,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.028,
+          "totalMs": 45.663,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.957,
+          "totalMs": 46.073,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 22.796,
+          "totalMs": 48.364,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.305,
+          "totalMs": 46.536,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 22.134,
+          "totalMs": 47.649,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.04,
+          "totalMs": 46.366,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.84,
+          "totalMs": 47.134,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 22.087,
+          "totalMs": 47.696,
+          "requestBytes": 6231
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 21.1725,
+          "p95": 22.796
+        },
+        "totalMs": {
+          "p50": 46.451,
+          "p95": 48.364
+        }
+      }
+    },
+    "one_mib": {
+      "samples": [
+        {
+          "firstDeltaMs": 8.732,
+          "totalMs": 34.301,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 21.981,
+          "totalMs": 47.415,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 26.55,
+          "totalMs": 52.352,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 31.165,
+          "totalMs": 56.413,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 36.02,
+          "totalMs": 61.142,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 14.68,
+          "totalMs": 39.641,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 24.948,
+          "totalMs": 50.678,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 18.713,
+          "totalMs": 43.918,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 44.483,
+          "totalMs": 69.519,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 31.1,
+          "totalMs": 56.32,
+          "requestBytes": 1048663
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 25.749000000000002,
+          "p95": 44.483
+        },
+        "totalMs": {
+          "p50": 51.515,
+          "p95": 69.519
+        }
+      }
+    },
+    "large_history": {
+      "samples": [
+        {
+          "firstDeltaMs": 30.445,
+          "totalMs": 56.151,
+          "requestBytes": 3081912
+        },
+        {
+          "firstDeltaMs": 40.465,
+          "totalMs": 66.429,
+          "requestBytes": 3081912
+        },
+        {
+          "firstDeltaMs": 13.024,
+          "totalMs": 38.336,
+          "requestBytes": 3081912
+        },
+        {
+          "firstDeltaMs": 15.743,
+          "totalMs": 40.764,
+          "requestBytes": 3081912
+        },
+        {
+          "firstDeltaMs": 42.021,
+          "totalMs": 67.313,
+          "requestBytes": 3081912
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 30.445,
+          "p95": 42.021
+        },
+        "totalMs": {
+          "p50": 56.151,
+          "p95": 67.313
+        }
+      }
+    },
+    "continuous": {
+      "samples": [
+        {
+          "firstDeltaMs": 13.158,
+          "totalMs": 37.946,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.743,
+          "totalMs": 47.153,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.986,
+          "totalMs": 46.454,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 0.921,
+          "totalMs": 26.559,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 23.663,
+          "totalMs": 48.873,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 0.719,
+          "totalMs": 26.535,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 11.779,
+          "totalMs": 37.316,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.233,
+          "totalMs": 46.613,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.317,
+          "totalMs": 46.754,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.778,
+          "totalMs": 27.444,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 24.413,
+          "totalMs": 50.228,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.893,
+          "totalMs": 47.453,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 19.524,
+          "totalMs": 45.156,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.253,
+          "totalMs": 46.649,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.753,
+          "totalMs": 27.031,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 24.662,
+          "totalMs": 49.706,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.483,
+          "totalMs": 46.062,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.816,
+          "totalMs": 45.703,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.482,
+          "totalMs": 46.948,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 22.046,
+          "totalMs": 47.965,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.2,
+          "totalMs": 46.489,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.688,
+          "totalMs": 46.175,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.076,
+          "totalMs": 46.741,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.811,
+          "totalMs": 46.562,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.519,
+          "totalMs": 27.236,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 25.03,
+          "totalMs": 50.681,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.544,
+          "totalMs": 45.675,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 0.8,
+          "totalMs": 26.258,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 11.948,
+          "totalMs": 37.344,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.588,
+          "totalMs": 46.006,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.333,
+          "totalMs": 46.964,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 19.919,
+          "totalMs": 45.085,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.228,
+          "totalMs": 27.122,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.475,
+          "totalMs": 27.001,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 0.842,
+          "totalMs": 26.14,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.048,
+          "totalMs": 26.775,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 22.321,
+          "totalMs": 47.363,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 0.802,
+          "totalMs": 26.361,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 24.082,
+          "totalMs": 49.791,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.06,
+          "totalMs": 45.862,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 2.534,
+          "totalMs": 27.85,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 0.998,
+          "totalMs": 26.605,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 12.764,
+          "totalMs": 37.441,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 0.617,
+          "totalMs": 26.47,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 0.894,
+          "totalMs": 26.207,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 16.066,
+          "totalMs": 41.7,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 2.148,
+          "totalMs": 27.908,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 23.563,
+          "totalMs": 48.84,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.59,
+          "totalMs": 47.151,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 22.892,
+          "totalMs": 48.046,
+          "requestBytes": 6231
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 20.5135,
+          "p95": 24.413
+        },
+        "totalMs": {
+          "p50": 45.7825,
+          "p95": 49.791
+        }
+      }
+    },
+    "after_idle_recovery": {
+      "samples": [
+        {
+          "firstDeltaMs": 25.293,
+          "totalMs": 50.478,
+          "requestBytes": 6231
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 25.293,
+          "p95": 25.293
+        },
+        "totalMs": {
+          "p50": 50.478,
+          "p95": 50.478
+        }
+      }
+    }
+  },
+  "completed": true,
+  "environment": {
+    "serviceSha256": "5f4b6e5b6dd5aa1e624d8e521d819edaf19037a10be8bf167bde1bcb3b53b8aa",
+    "gomemlimit": "default",
+    "logicalProcessors": 32
+  },
+  "identity": {
+    "account_device_bound": false,
+    "account_state": "empty",
+    "engine": "mag-client-spidermonkey-fixture",
+    "mode": "offline-fixture",
+    "online_models": 0,
+    "protocol": 1,
+    "service": "ais-companion",
+    "version": "0.5.2"
+  },
+  "firstEngineInitMs": 17.008,
+  "cancellationPairs": [
+    {
+      "cancel": {
+        "firstDeltaMs": 0.806,
+        "requestBytes": 102
+      },
+      "recovery": {
+        "firstDeltaMs": 0.853,
+        "totalMs": 26.503,
+        "requestBytes": 1111
+      },
+      "busyRetries": 0,
+      "cancelToCompletionMs": 26.636
+    },
+    {
+      "cancel": {
+        "firstDeltaMs": 21.021,
+        "requestBytes": 102
+      },
+      "recovery": {
+        "firstDeltaMs": 1.444,
+        "totalMs": 27.023,
+        "requestBytes": 1111
+      },
+      "busyRetries": 0,
+      "cancelToCompletionMs": 27.214
+    },
+    {
+      "cancel": {
+        "firstDeltaMs": 19.509,
+        "requestBytes": 102
+      },
+      "recovery": {
+        "firstDeltaMs": 15.232,
+        "totalMs": 40.812,
+        "requestBytes": 1111
+      },
+      "busyRetries": 0,
+      "cancelToCompletionMs": 40.964
+    },
+    {
+      "cancel": {
+        "firstDeltaMs": 21.35,
+        "requestBytes": 102
+      },
+      "recovery": {
+        "firstDeltaMs": 1.277,
+        "totalMs": 26.964,
+        "requestBytes": 1111
+      },
+      "busyRetries": 0,
+      "cancelToCompletionMs": 27.116
+    },
+    {
+      "cancel": {
+        "firstDeltaMs": 18.729,
+        "requestBytes": 102
+      },
+      "recovery": {
+        "firstDeltaMs": 14.799,
+        "totalMs": 40.661,
+        "requestBytes": 1111
+      },
+      "busyRetries": 0,
+      "cancelToCompletionMs": 40.896
+    }
+  ],
+  "cycleSamples": [
+    {
+      "cycle": 1,
+      "stopMs": 12.745,
+      "exit": 0,
+      "finalDiagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "stopped",
+        "spidermonkey": "context_closed",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 82,
+        "failed": 0,
+        "cancelled": 5,
+        "active": false,
+        "last_error": "",
+        "cleanup": "engine_released",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 32,
+          "go_goroutines": 42,
+          "go_heap_free_bytes": 606208,
+          "go_heap_objects_bytes": 29237392,
+          "go_heap_released_bytes": 4939776,
+          "go_heap_unused_bytes": 2277232,
+          "go_last_gc_live_bytes": 18354360,
+          "go_mapped_bytes": 44806144
+        }
+      }
+    },
+    {
+      "cycle": 2,
+      "readyMs": 26.953,
+      "stopMs": 7.092,
+      "exit": 0,
+      "finalDiagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "stopped",
+        "spidermonkey": "context_closed",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 1,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "cleanup": "engine_released",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 2,
+          "go_goroutines": 41,
+          "go_heap_free_bytes": 671744,
+          "go_heap_objects_bytes": 2750904,
+          "go_heap_released_bytes": 6602752,
+          "go_heap_unused_bytes": 1934920,
+          "go_last_gc_live_bytes": 2648648,
+          "go_mapped_bytes": 18010112
+        }
+      }
+    },
+    {
+      "cycle": 3,
+      "readyMs": 29.008,
+      "stopMs": 7.831,
+      "exit": 0,
+      "finalDiagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.2",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "stopped",
+        "spidermonkey": "context_closed",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 1,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "cleanup": "engine_released",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "memory": {
+          "go_gc_cycles": 2,
+          "go_goroutines": 41,
+          "go_heap_free_bytes": 499712,
+          "go_heap_objects_bytes": 2778936,
+          "go_heap_released_bytes": 6782976,
+          "go_heap_unused_bytes": 1997000,
+          "go_last_gc_live_bytes": 2688536,
+          "go_mapped_bytes": 18255872
+        }
+      }
+    }
+  ]
+}

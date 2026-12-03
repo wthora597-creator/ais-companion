@@ -12,21 +12,36 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("AIS 本地伴侣")]
-[assembly: AssemblyVersion("0.5.2.0")]
+[assembly: AssemblyVersion("0.5.3.0")]
 
 namespace AisCompanion {
     internal static class Program {
+        private const string InstanceMutexName = "Local\\AisCompanionPrototype";
+        private const string ShowWindowEventName = "Local\\AisCompanionShowWindow";
+
         [STAThread]
         private static void Main(string[] args) {
             bool first;
-            using (var instance = new Mutex(true, "Local\\AisCompanionPrototype", out first)) {
+            using (var instance = new Mutex(true, InstanceMutexName, out first)) {
                 if (!first) {
-                    MessageBox.Show("AIS 本地伴侣已打开。", "AIS 本地伴侣");
+                    try {
+                        using (var showSignal = EventWaitHandle.OpenExisting(ShowWindowEventName)) {
+                            showSignal.Set();
+                        }
+                    } catch (Exception) {
+                        MessageBox.Show("AIS 本地伴侣已在运行。", "AIS 本地伴侣");
+                    }
                     return;
+                }
+                bool resumeService = false;
+                bool autostart = false;
+                for (int i = 0; i < args.Length; i++) {
+                    if (args[i] == "--resume-service") resumeService = true;
+                    else if (args[i] == "--autostart") autostart = true;
                 }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new CompanionForm(args.Length == 1 && args[0] == "--resume-service"));
+                Application.Run(new CompanionForm(resumeService, null, null, autostart, true));
             }
         }
     }
@@ -91,27 +106,45 @@ namespace AisCompanion {
     }
 
     internal sealed partial class CompanionForm : Form {
-        private const string Version = "0.5.2";
-        private const string Endpoint = "http://127.0.0.1:41891/v1";
+        private const string Version = "0.5.3";
         private const string DiagnosticsPrefix = "diagnostics ";
+        private const string CtrlReplyPrefix = "ctrl_reply ";
+        private const string CtrlEventPrefix = "ctrl_event ";
         private static readonly string[] DiagnosticFields = {
-            "service", "version", "core_version", "abi", "engine", "mode", "state", "spidermonkey",
-            "request_path", "successful", "failed", "cancelled", "active", "last_error", "cleanup",
-            "fixture_session_active", "account_state", "account_device_bound", "online_models", "memory"
+            "service", "version", "core_version", "abi", "engine", "mode", "state", "base_url", "listen_port",
+            "spidermonkey", "request_path", "successful", "failed", "cancelled", "active", "last_error",
+            "last_error_explanation", "last_usage_source", "last_schema_mode", "cleanup",
+            "fixture_session_active", "account_id", "account_state", "account_device_bound", "session_risk_hint",
+            "online_models", "queue", "proxy", "history_count", "memory"
         };
         private static readonly string[] MemoryFields = {
             "go_heap_objects_bytes", "go_heap_free_bytes", "go_heap_unused_bytes", "go_heap_released_bytes",
             "go_mapped_bytes", "go_last_gc_live_bytes", "go_gc_cycles", "go_goroutines"
         };
+
+        private readonly string dataDirectory;
         private readonly string pairingStore;
         private readonly string runtimeCacheDirectory;
         private readonly OfflineAccount account;
+        private readonly AppSettingsStore configStore;
         private readonly string reportDirectory;
         private readonly Label status, accountStatus, diagnosticSummary;
+        private readonly TextBox endpointBox;
         private readonly Button start, stop, refresh, export;
         private readonly System.Windows.Forms.Timer clearClipboard;
         private readonly System.Windows.Forms.Timer diagnosticTimeout;
         private readonly System.Windows.Forms.Timer accountExpiry;
+        private readonly CompanionController controller;
+        private AppSettings appSettings;
+        private NetworkProxyConfig proxyConfig;
+        private NotifyIcon trayIcon;
+        private ToolStripMenuItem trayStatusItem;
+        private ToolStripMenuItem trayStartItem;
+        private ToolStripMenuItem trayStopItem;
+        private EventWaitHandle showWindowSignal;
+        private RegisteredWaitHandle showWindowWaitHandle;
+        private bool explicitExit;
+        private readonly bool autostartLaunch;
         private string copiedPairingKey;
         private WorkerSession worker;
         private Dictionary<string, object> lastDiagnostic;
@@ -119,6 +152,13 @@ namespace AisCompanion {
         private string serviceError = "";
         private bool exportPending;
         private long fixtureSessionExpiry;
+        private long ctrlSeq;
+
+        internal CompanionController Controller { get { return controller; } }
+        internal int CurrentPort { get { return appSettings != null ? appSettings.ListenPort : 41891; } }
+        internal string CurrentEndpoint {
+            get { return "http://127.0.0.1:" + CurrentPort.ToString(CultureInfo.InvariantCulture) + "/v1"; }
+        }
 
         private sealed class WorkerSession {
             internal readonly Process Process;
@@ -126,21 +166,32 @@ namespace AisCompanion {
             internal volatile string StartError;
             internal readonly object AccountReplyLock = new object();
             internal string AccountReply;
+            internal readonly object CtrlLock = new object();
+            internal readonly Dictionary<string, string> CtrlReplies = new Dictionary<string, string>();
             internal WorkerSession(Process process) { Process = process; }
         }
 
-        internal CompanionForm(bool resumeService, string accountDirectory = null, string diagnosticsDirectory = null) {
-            string dataDirectory = accountDirectory ?? Path.Combine(
+        internal CompanionForm(bool resumeService, string accountDirectory = null, string diagnosticsDirectory = null)
+            : this(resumeService, accountDirectory, diagnosticsDirectory, false, false) {}
+
+        internal CompanionForm(bool resumeService, string accountDirectory, string diagnosticsDirectory, bool autostart, bool registerSingleInstanceSignal) {
+            autostartLaunch = autostart;
+            dataDirectory = accountDirectory ?? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AIS Companion Prototype");
             pairingStore = Path.Combine(dataDirectory, "pairing.dpapi");
             runtimeCacheDirectory = Path.Combine(dataDirectory, "runtime-cache");
             account = new OfflineAccount(Path.Combine(dataDirectory, "offline-account.dpapi"));
+            configStore = new AppSettingsStore(dataDirectory);
+            appSettings = configStore.LoadSettings();
+            proxyConfig = configStore.LoadProxy();
             reportDirectory = diagnosticsDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AIS Companion");
+            controller = new CompanionController(this);
+
             Text = "AIS 本地伴侣";
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(510, 460);
+            MinimumSize = new Size(540, 500);
             Font = new Font("Microsoft YaHei UI", 10);
-            Size = new Size(620, 690);
+            Size = new Size(640, 740);
             var layout = new FlowLayoutPanel {
                 Dock = DockStyle.Fill, Padding = new Padding(24), AutoScroll = true,
                 FlowDirection = FlowDirection.TopDown, WrapContents = false
@@ -160,7 +211,8 @@ namespace AisCompanion {
             AddButton(accountControls, "清除账户数据", delegate { ChangeAccount(account.Clear); });
             status = new Label { Text = "服务已停止", AutoSize = true, Margin = new Padding(3, 16, 3, 8) };
             layout.Controls.Add(status);
-            layout.Controls.Add(new TextBox { Text = Endpoint, ReadOnly = true, Width = 420 });
+            endpointBox = new TextBox { Text = CurrentEndpoint, ReadOnly = true, Width = 420 };
+            layout.Controls.Add(endpointBox);
             layout.Controls.Add(new Label {
                 Text = "在本机酒馆选择 Custom (OpenAI-compatible)，填入端点和配对密钥，刷新后选择真实 Gemini 模型（离线验证可选 ais-offline）。",
                 AutoSize = true, MaximumSize = new Size(500, 0), Margin = new Padding(3, 6, 3, 10)
@@ -168,8 +220,8 @@ namespace AisCompanion {
             var controls = new FlowLayoutPanel { AutoSize = true, Width = 515, WrapContents = true };
             layout.Controls.Add(controls);
             start = AddButton(controls, "启动服务", StartWorker);
-            stop = AddButton(controls, "停止服务", delegate { StopWorker(); status.Text = "服务已停止"; });
-            AddButton(controls, "复制端点", delegate { Copy(Endpoint); });
+            stop = AddButton(controls, "停止服务", delegate { StopWorker(); status.Text = "服务已停止"; UpdateTrayState(); });
+            AddButton(controls, "复制端点", delegate { Copy(CurrentEndpoint); });
             AddButton(controls, "复制配对密钥", delegate {
                 try {
                     copiedPairingKey = PairingKey();
@@ -179,6 +231,7 @@ namespace AisCompanion {
                 } catch (Exception) { status.Text = "无法读取配对密钥。"; }
             });
             AddButton(controls, "删除密钥并停止", Forget);
+            AddButton(controls, "服务与网络配置", OpenSettingsDialog);
             stop.Enabled = false;
             var diagnosticControls = new FlowLayoutPanel { AutoSize = true, Width = 515, WrapContents = true, Margin = new Padding(3, 12, 3, 2) };
             layout.Controls.Add(diagnosticControls);
@@ -186,6 +239,10 @@ namespace AisCompanion {
             export = AddButton(diagnosticControls, "导出诊断报告", delegate { ReadDiagnostics(true); });
             diagnosticSummary = new Label { AutoSize = true, MaximumSize = new Size(515, 0), Margin = new Padding(3, 4, 3, 8) };
             layout.Controls.Add(diagnosticSummary);
+
+            InitializeTray();
+            if (registerSingleInstanceSignal) RegisterShowWindowSignal();
+
             clearClipboard = new System.Windows.Forms.Timer { Interval = 60000 };
             clearClipboard.Tick += delegate { ClearPairingClipboard(); };
             diagnosticTimeout = new System.Windows.Forms.Timer { Interval = 3000 };
@@ -196,10 +253,251 @@ namespace AisCompanion {
             accountExpiry = new System.Windows.Forms.Timer { Interval = 24 * 60 * 60 * 1000 };
             accountExpiry.Tick += delegate { accountExpiry.Stop(); RefreshAccount(); };
             Activated += delegate { RefreshAccount(); };
-            FormClosing += delegate { managedAccountPoll.Stop(); ClearPairingClipboard(); CompleteDiagnosticRequest(); StopWorker(); };
-            if (resumeService) Shown += delegate { StartWorker(); };
+            Resize += delegate {
+                if (WindowState == FormWindowState.Minimized && appSettings.MinimizeToTray && trayIcon != null) {
+                    HideToTray();
+                }
+            };
+            FormClosing += OnFormClosingHandler;
+            FormClosed += delegate { CleanupTrayAndSignals(); };
+            Shown += delegate {
+                if (resumeService || (autostartLaunch && appSettings.AutoStartService)) {
+                    StartWorker();
+                }
+                if (autostartLaunch && appSettings.MinimizeToTray) {
+                    HideToTray();
+                }
+            };
             RefreshAccount();
             ShowDiagnostics();
+            UpdateTrayState();
+        }
+
+        private void InitializeTray() {
+            var menu = new ContextMenuStrip();
+            var showItem = new ToolStripMenuItem("显示主窗口");
+            showItem.Click += delegate { RestoreFromTray(); };
+            trayStatusItem = new ToolStripMenuItem("状态：服务已停止") { Enabled = false };
+            trayStartItem = new ToolStripMenuItem("启动服务");
+            trayStartItem.Click += delegate { StartWorker(); };
+            trayStopItem = new ToolStripMenuItem("停止服务") { Enabled = false };
+            trayStopItem.Click += delegate { StopWorker(); status.Text = "服务已停止"; UpdateTrayState(); };
+            var exitItem = new ToolStripMenuItem("退出程序");
+            exitItem.Click += delegate { ExplicitExit(); };
+            menu.Items.AddRange(new ToolStripItem[] {
+                showItem,
+                new ToolStripSeparator(),
+                trayStatusItem,
+                trayStartItem,
+                trayStopItem,
+                new ToolStripSeparator(),
+                exitItem
+            });
+            trayIcon = new NotifyIcon {
+                Icon = SystemIcons.Application,
+                Text = "AIS 本地伴侣",
+                ContextMenuStrip = menu,
+                Visible = true
+            };
+            trayIcon.DoubleClick += delegate { RestoreFromTray(); };
+        }
+
+        private void RegisterShowWindowSignal() {
+            try {
+                bool created;
+                showWindowSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\AisCompanionShowWindow", out created);
+                showWindowWaitHandle = ThreadPool.RegisterWaitForSingleObject(
+                    showWindowSignal,
+                    delegate {
+                        try { BeginInvoke((Action)RestoreFromTray); }
+                        catch (InvalidOperationException) {}
+                    },
+                    null,
+                    -1,
+                    false);
+            } catch (Exception) {}
+        }
+
+        internal void HideToTray() {
+            Hide();
+            ShowInTaskbar = false;
+            UpdateTrayState();
+        }
+
+        internal void RestoreFromTray() {
+            ShowInTaskbar = true;
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+            BringToFront();
+        }
+
+        internal void ExplicitExit() {
+            explicitExit = true;
+            Close();
+        }
+
+        private void OnFormClosingHandler(object sender, FormClosingEventArgs e) {
+            if (!explicitExit && appSettings != null && appSettings.CloseToTray && e.CloseReason == CloseReason.UserClosing) {
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+            managedAccountPoll.Stop();
+            ClearPairingClipboard();
+            CompleteDiagnosticRequest();
+            StopWorker();
+        }
+
+        private void CleanupTrayAndSignals() {
+            if (showWindowWaitHandle != null) {
+                try { showWindowWaitHandle.Unregister(null); } catch (Exception) {}
+                showWindowWaitHandle = null;
+            }
+            if (showWindowSignal != null) {
+                try { showWindowSignal.Dispose(); } catch (Exception) {}
+                showWindowSignal = null;
+            }
+            if (trayIcon != null) {
+                try {
+                    trayIcon.Visible = false;
+                    trayIcon.Dispose();
+                } catch (Exception) {}
+                trayIcon = null;
+            }
+        }
+
+        private void UpdateTrayState() {
+            if (trayIcon == null) return;
+            string label = serviceState == "running"
+                ? ("运行中 (127.0.0.1:" + CurrentPort.ToString(CultureInfo.InvariantCulture) + ")")
+                : (serviceState == "starting" ? "启动中…" : "已停止");
+            trayStatusItem.Text = "状态：" + label;
+            trayStartItem.Enabled = serviceState != "running" && serviceState != "starting";
+            trayStopItem.Enabled = serviceState == "running" || serviceState == "starting";
+            string tip = "AIS 本地伴侣 - " + label;
+            trayIcon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+        }
+
+        private void OpenSettingsDialog() {
+            using (var dialog = new Form {
+                Text = "服务与网络配置", StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(460, 410), FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false
+            }) {
+                int y = 14;
+                dialog.Controls.Add(new Label { Text = "监听端口 (127.0.0.1, 1024-65535)：", Left = 14, Top = y + 3, AutoSize = true });
+                var portBox = new TextBox { Left = 260, Top = y, Width = 175, Text = appSettings.ListenPort.ToString(CultureInfo.InvariantCulture) };
+                dialog.Controls.Add(portBox);
+                y += 34;
+
+                dialog.Controls.Add(new Label { Text = "队列容量 (0-32) / 超时秒数：", Left = 14, Top = y + 3, AutoSize = true });
+                var queueSizeBox = new TextBox { Left = 260, Top = y, Width = 80, Text = appSettings.QueueMaxSize.ToString(CultureInfo.InvariantCulture) };
+                var queueTimeoutBox = new TextBox { Left = 350, Top = y, Width = 85, Text = appSettings.QueueTimeoutSec.ToString(CultureInfo.InvariantCulture) };
+                dialog.Controls.AddRange(new Control[] { queueSizeBox, queueTimeoutBox });
+                y += 38;
+
+                dialog.Controls.Add(new Label { Text = "代理模式：", Left = 14, Top = y + 3, AutoSize = true });
+                var proxyModeBox = new ComboBox { Left = 120, Top = y, Width = 150, DropDownStyle = ComboBoxStyle.DropDownList };
+                proxyModeBox.Items.AddRange(new object[] { "system", "direct", "http", "socks5" });
+                proxyModeBox.SelectedItem = proxyConfig.Mode ?? "system";
+                if (proxyModeBox.SelectedIndex < 0) proxyModeBox.SelectedIndex = 0;
+                var proxySchemeBox = new ComboBox { Left = 280, Top = y, Width = 155, DropDownStyle = ComboBoxStyle.DropDownList };
+                proxySchemeBox.Items.AddRange(new object[] { "http", "https", "socks5" });
+                proxySchemeBox.SelectedItem = String.IsNullOrEmpty(proxyConfig.Scheme) ? "http" : proxyConfig.Scheme;
+                if (proxySchemeBox.SelectedIndex < 0) proxySchemeBox.SelectedIndex = 0;
+                dialog.Controls.AddRange(new Control[] { proxyModeBox, proxySchemeBox });
+                y += 34;
+
+                dialog.Controls.Add(new Label { Text = "代理主机 / 端口：", Left = 14, Top = y + 3, AutoSize = true });
+                var proxyHostBox = new TextBox { Left = 140, Top = y, Width = 195, Text = proxyConfig.Host ?? "" };
+                var proxyPortBox = new TextBox { Left = 345, Top = y, Width = 90, Text = proxyConfig.Port > 0 ? proxyConfig.Port.ToString(CultureInfo.InvariantCulture) : "" };
+                dialog.Controls.AddRange(new Control[] { proxyHostBox, proxyPortBox });
+                y += 34;
+
+                dialog.Controls.Add(new Label { Text = "代理用户 / 密码：", Left = 14, Top = y + 3, AutoSize = true });
+                var proxyUserBox = new TextBox { Left = 140, Top = y, Width = 135, Text = proxyConfig.Username ?? "" };
+                var proxyPassBox = new TextBox { Left = 285, Top = y, Width = 150, Text = proxyConfig.Password ?? "", UseSystemPasswordChar = true };
+                dialog.Controls.AddRange(new Control[] { proxyUserBox, proxyPassBox });
+                y += 40;
+
+                var minTrayCheck = new CheckBox { Text = "最小化时隐藏到系统托盘", Left = 14, Top = y, AutoSize = true, Checked = appSettings.MinimizeToTray };
+                dialog.Controls.Add(minTrayCheck);
+                y += 28;
+                var closeTrayCheck = new CheckBox { Text = "关闭窗口时隐藏到系统托盘而不停止服务", Left = 14, Top = y, AutoSize = true, Checked = appSettings.CloseToTray };
+                dialog.Controls.Add(closeTrayCheck);
+                y += 28;
+                var autoStartCheck = new CheckBox { Text = "开机自动启动（当前用户）", Left = 14, Top = y, AutoSize = true, Checked = appSettings.AutoStartEnabled };
+                dialog.Controls.Add(autoStartCheck);
+                y += 28;
+                var autoServiceCheck = new CheckBox { Text = "开机启动后自动运行本地服务", Left = 14, Top = y, AutoSize = true, Checked = appSettings.AutoStartService };
+                dialog.Controls.Add(autoServiceCheck);
+                y += 40;
+
+                var testProxyBtn = new Button { Text = "测试代理", Left = 14, Top = y, Width = 96 };
+                var resetProxyBtn = new Button { Text = "恢复默认代理", Left = 118, Top = y, Width = 110 };
+                var saveBtn = new Button { Text = "保存并应用", Left = 248, Top = y, Width = 96, DialogResult = DialogResult.OK };
+                var cancelBtn = new Button { Text = "取消", Left = 352, Top = y, Width = 84, DialogResult = DialogResult.Cancel };
+
+                Func<NetworkProxyConfig> readProxyFromDialog = delegate {
+                    int pPort = 0;
+                    Int32.TryParse(proxyPortBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out pPort);
+                    return new NetworkProxyConfig {
+                        Mode = Convert.ToString(proxyModeBox.SelectedItem) ?? "system",
+                        Scheme = Convert.ToString(proxySchemeBox.SelectedItem) ?? "http",
+                        Host = proxyHostBox.Text.Trim(),
+                        Port = pPort,
+                        Username = proxyUserBox.Text,
+                        Password = proxyPassBox.Text
+                    };
+                };
+
+                testProxyBtn.Click += delegate {
+                    var reply = ControllerTestProxy(readProxyFromDialog());
+                    string msg = reply != null && reply.Ok ? ExtractResultString(reply, "message", "代理测试完成。")
+                        : (reply != null && !String.IsNullOrEmpty(reply.Error) ? reply.Error : "请先启动本地服务后测试代理连接。");
+                    MessageBox.Show(dialog, msg, "代理连接检测", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                };
+                resetProxyBtn.Click += delegate {
+                    proxyModeBox.SelectedItem = "system";
+                    proxySchemeBox.SelectedItem = "http";
+                    proxyHostBox.Text = "";
+                    proxyPortBox.Text = "";
+                    proxyUserBox.Text = "";
+                    proxyPassBox.Text = "";
+                };
+
+                dialog.Controls.AddRange(new Control[] { testProxyBtn, resetProxyBtn, saveBtn, cancelBtn });
+                dialog.AcceptButton = saveBtn;
+                dialog.CancelButton = cancelBtn;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+                int nextPort;
+                if (!Int32.TryParse(portBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out nextPort) || nextPort < 1024 || nextPort > 65535) {
+                    MessageBox.Show(this, "监听端口必须是 1024 到 65535 之间的整数。", "配置错误", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                int nextQueueSize = appSettings.QueueMaxSize;
+                Int32.TryParse(queueSizeBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out nextQueueSize);
+                int nextQueueTimeout = appSettings.QueueTimeoutSec;
+                Int32.TryParse(queueTimeoutBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out nextQueueTimeout);
+
+                if (nextPort != appSettings.ListenPort) {
+                    var portReply = ControllerUpdateListenPort(nextPort);
+                    if (portReply != null && !portReply.Ok) {
+                        MessageBox.Show(this, "端口变更失败（可能已被占用），已恢复原端口 " + appSettings.ListenPort + "。", "端口配置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    MessageBox.Show(this, "本地端点已更新为 " + CurrentEndpoint + "。\n请在酒馆（SillyTavern / TauriTavern）中更新 API 地址配置。", "端口已更新", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+
+                ControllerUpdateSchedulerConfig(nextQueueSize, nextQueueTimeout);
+                var proxyReply = ControllerUpdateProxy(readProxyFromDialog(), false);
+                if (proxyReply != null && !proxyReply.Ok) {
+                    MessageBox.Show(this, "代理配置无效或无法应用：" + proxyReply.Error, "代理配置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                ControllerUpdateBackgroundSettings(minTrayCheck.Checked, closeTrayCheck.Checked, autoStartCheck.Checked, autoServiceCheck.Checked);
+            }
         }
 
         private static Button AddButton(Control parent, string text, Action action) {
@@ -318,16 +616,31 @@ namespace AisCompanion {
                 var session = new WorkerSession(process);
                 process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args) {
                     if (args.Data == null) return;
-                    if (args.Data == "ready " + Endpoint) {
+                    if (args.Data.StartsWith("ready ", StringComparison.Ordinal)) {
+                        string announced = args.Data.Substring("ready ".Length).Trim();
                         OnWorker(session, delegate {
                             serviceState = "running";
+                            if (!String.IsNullOrEmpty(announced)) endpointBox.Text = announced;
                             status.Text = "本地服务运行中";
+                            UpdateTrayState();
                             SetFixtureSession(fixtureSessionExpiry);
                             if (worker == session) {
                                 RestoreManagedAccount();
                                 ReadDiagnostics(false);
                             }
                         });
+                    } else if (args.Data.StartsWith(CtrlReplyPrefix, StringComparison.Ordinal)) {
+                        string body = args.Data.Substring(CtrlReplyPrefix.Length);
+                        var parsed = CompanionController.ParseReply(body);
+                        if (parsed != null && !String.IsNullOrEmpty(parsed.Id)) {
+                            lock (session.CtrlLock) {
+                                session.CtrlReplies[parsed.Id] = body;
+                                Monitor.PulseAll(session.CtrlLock);
+                            }
+                        }
+                    } else if (args.Data.StartsWith(CtrlEventPrefix, StringComparison.Ordinal)) {
+                        string body = args.Data.Substring(CtrlEventPrefix.Length);
+                        OnWorker(session, delegate { DispatchControlEvent(body); });
                     } else if (args.Data.StartsWith("account_result ", StringComparison.Ordinal)) {
                         lock (session.AccountReplyLock) {
                             session.AccountReply = args.Data.Substring("account_result ".Length);
@@ -354,6 +667,8 @@ namespace AisCompanion {
                         session.StartError = "port_unavailable";
                     else if (args.Data == "start_error core_initialization_failed")
                         session.StartError = "core_initialization_failed";
+                    else if (args.Data == "start_error proxy_config_error")
+                        session.StartError = "proxy_config_error";
                 };
                 process.Exited += delegate { OnWorker(session, WorkerExited); };
                 worker = session;
@@ -363,14 +678,20 @@ namespace AisCompanion {
                 status.Text = "正在启动伴侣核心…";
                 start.Enabled = false;
                 stop.Enabled = true;
+                UpdateTrayState();
                 ShowDiagnostics();
                 process.Start();
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
-                process.StandardInput.WriteLine(new JavaScriptSerializer().Serialize(new {
-                    pairingKey = key,
-                    fixtureSessionExpiry = fixtureSessionExpiry,
-                    cacheDir = runtimeCacheDirectory
+                process.StandardInput.WriteLine(new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
+                    { "pairingKey", key },
+                    { "listen", "127.0.0.1:" + CurrentPort.ToString(CultureInfo.InvariantCulture) },
+                    { "fixtureSessionExpiry", fixtureSessionExpiry },
+                    { "cacheDir", runtimeCacheDirectory },
+                    { "proxyConfig", proxyConfig.ToCoreObject() },
+                    { "maxQueueSize", appSettings.QueueMaxSize },
+                    { "queueTimeoutMs", (long)appSettings.QueueTimeoutSec * 1000L },
+                    { "eventsSubscribe", true }
                 }));
                 process.StandardInput.Flush();
             } catch (Exception) {
@@ -378,7 +699,253 @@ namespace AisCompanion {
                 serviceState = "failed";
                 serviceError = "worker_start_failed";
                 status.Text = "无法启动工作进程或读取配对密钥。";
+                UpdateTrayState();
                 ShowDiagnostics();
+            }
+        }
+
+        private void DispatchControlEvent(string json) {
+            try {
+                var map = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+                if (map == null) return;
+                string type = DiagnosticValue(map, "type", "");
+                long ts = 0;
+                object tsObj;
+                if (map.TryGetValue("timestamp_ms", out tsObj) && tsObj != null) {
+                    try { ts = Convert.ToInt64(tsObj, CultureInfo.InvariantCulture); } catch (Exception) {}
+                }
+                object payload = null;
+                map.TryGetValue("payload", out payload);
+                controller.RaiseControlEvent(type, ts, payload);
+            } catch (Exception) {}
+        }
+
+        internal ControlRpcReply SendControlRequest(string method, Dictionary<string, object> parameters) {
+            WorkerSession current = worker;
+            if (current == null || serviceState != "running") {
+                return new ControlRpcReply { Ok = false, ErrorCode = "service_not_running", Error = "本地服务未启动。" };
+            }
+            string id = "c" + Interlocked.Increment(ref ctrlSeq).ToString(CultureInfo.InvariantCulture);
+            var envelope = new Dictionary<string, object> {
+                { "id", id },
+                { "method", method }
+            };
+            if (parameters != null) envelope["params"] = parameters;
+            string line = "ctrl " + new JavaScriptSerializer().Serialize(envelope);
+            try {
+                lock (current.CtrlLock) {
+                    current.CtrlReplies.Remove(id);
+                    current.Process.StandardInput.WriteLine(line);
+                    current.Process.StandardInput.Flush();
+                    long deadline = Environment.TickCount + 8000;
+                    string replyJson;
+                    while (!current.CtrlReplies.TryGetValue(id, out replyJson)) {
+                        int remaining = (int)(deadline - Environment.TickCount);
+                        if (remaining <= 0) return new ControlRpcReply { Id = id, Ok = false, ErrorCode = "request_timeout", Error = "控制请求超时。" };
+                        Monitor.Wait(current.CtrlLock, remaining);
+                    }
+                    current.CtrlReplies.Remove(id);
+                    return CompanionController.ParseReply(replyJson);
+                }
+            } catch (Exception) {
+                return new ControlRpcReply { Id = id, Ok = false, ErrorCode = "service_not_running", Error = "工作进程通信中断。" };
+            }
+        }
+
+        private static string ExtractResultString(ControlRpcReply reply, string key, string fallback) {
+            if (reply == null || reply.Result == null) return fallback;
+            var map = reply.Result as Dictionary<string, object>;
+            if (map == null) return fallback;
+            return DiagnosticValue(map, key, fallback);
+        }
+
+        // CompanionController bridge methods
+        internal string GetServiceState() { return serviceState; }
+        internal void ControllerStartService() { StartWorker(); }
+        internal void ControllerStopService() { StopWorker(); status.Text = "服务已停止"; UpdateTrayState(); }
+        internal AppSettings ControllerGetAppSettings() { return appSettings.Clone(); }
+        internal Dictionary<string, object> ControllerGetProxyRedacted() { return proxyConfig.ToRedactedObject(); }
+        internal List<AccountRecord> ControllerListAccounts() { return managedAccount.ListAccounts(); }
+        internal AccountRecord ControllerGetActiveAccount() { return managedAccount.GetActiveAccount(); }
+        internal ControlRpcReply ControllerSendControl(string method, Dictionary<string, object> parameters) { return SendControlRequest(method, parameters); }
+
+        internal void ControllerUpdateBackgroundSettings(bool minimizeToTray, bool closeToTray, bool autoStartEnabled, bool autoStartService) {
+            appSettings.MinimizeToTray = minimizeToTray;
+            appSettings.CloseToTray = closeToTray;
+            appSettings.AutoStartEnabled = autoStartEnabled;
+            appSettings.AutoStartService = autoStartService;
+            configStore.SaveSettings(appSettings);
+            try {
+                AutoStartManager.SetEnabled(autoStartEnabled, Application.ExecutablePath);
+            } catch (Exception) {}
+        }
+
+        internal ControlRpcReply ControllerUpdateListenPort(int port) {
+            if (port < 1024 || port > 65535) {
+                return new ControlRpcReply { Ok = false, ErrorCode = "invalid_input", Error = "端口范围必须在 1024-65535 之间。" };
+            }
+            if (port == appSettings.ListenPort) {
+                return new ControlRpcReply { Ok = true, Result = new Dictionary<string, object> { { "listen_port", port }, { "base_url", CurrentEndpoint } } };
+            }
+            if (serviceState == "running") {
+                var reply = SendControlRequest("config.update_port", new Dictionary<string, object> { { "port", port } });
+                if (reply == null || !reply.Ok) return reply ?? new ControlRpcReply { Ok = false, ErrorCode = "port_unavailable" };
+            }
+            appSettings.ListenPort = port;
+            configStore.SaveSettings(appSettings);
+            endpointBox.Text = CurrentEndpoint;
+            UpdateTrayState();
+            ShowDiagnostics();
+            return new ControlRpcReply { Ok = true, Result = new Dictionary<string, object> { { "listen_port", port }, { "base_url", CurrentEndpoint }, { "reconfigure_client_hint", true } } };
+        }
+
+        internal ControlRpcReply ControllerUpdateSchedulerConfig(int maxQueueSize, int queueTimeoutSec) {
+            appSettings.QueueMaxSize = maxQueueSize;
+            appSettings.QueueTimeoutSec = queueTimeoutSec;
+            appSettings.Normalize();
+            configStore.SaveSettings(appSettings);
+            if (serviceState == "running") {
+                return SendControlRequest("config.update_scheduler", new Dictionary<string, object> {
+                    { "max_queue_size", appSettings.QueueMaxSize },
+                    { "queue_timeout_ms", (long)appSettings.QueueTimeoutSec * 1000L }
+                });
+            }
+            return new ControlRpcReply { Ok = true };
+        }
+
+        internal ControlRpcReply ControllerUpdateProxy(NetworkProxyConfig cfg, bool forceCancel) {
+            if (cfg == null) cfg = new NetworkProxyConfig();
+            if (serviceState == "running") {
+                var parameters = new Dictionary<string, object> {
+                    { "proxy", cfg.ToCoreObject() },
+                    { "force_cancel", forceCancel }
+                };
+                var active = managedAccount.GetActiveAccount();
+                byte[] creds = null;
+                try {
+                    if (active != null) {
+                        creds = managedAccount.LoadCredentials(active.Id);
+                        parameters["credentials_base64"] = Convert.ToBase64String(creds);
+                    }
+                    var reply = SendControlRequest("config.update_proxy", parameters);
+                    if (reply != null && reply.Ok) {
+                        proxyConfig = cfg.Clone();
+                        configStore.SaveProxy(proxyConfig);
+                    }
+                    return reply;
+                } finally {
+                    if (creds != null) Array.Clear(creds, 0, creds.Length);
+                }
+            }
+            proxyConfig = cfg.Clone();
+            configStore.SaveProxy(proxyConfig);
+            return new ControlRpcReply { Ok = true, Result = proxyConfig.ToRedactedObject() };
+        }
+
+        internal ControlRpcReply ControllerTestProxy(NetworkProxyConfig cfg) {
+            return SendControlRequest("config.test_proxy", new Dictionary<string, object> { { "proxy", (cfg ?? new NetworkProxyConfig()).ToCoreObject() } });
+        }
+
+        internal ControlRpcReply ControllerResetProxy() {
+            return ControllerUpdateProxy(new NetworkProxyConfig(), false);
+        }
+
+        internal AccountRecord ControllerAddAccount(string displayName, byte[] credentials, bool setActive) {
+            string checkRaw = CheckManagedAccount(credentials) ?? "invalid";
+            bool bound = checkRaw.EndsWith(" bound", StringComparison.Ordinal);
+            string result = bound ? checkRaw.Substring(0, checkRaw.Length - " bound".Length) : checkRaw;
+            if (result != "stored_offline" && result != "mock_ready") throw new InvalidDataException("Invalid account credentials.");
+            var rec = managedAccount.AddAccount(displayName, credentials, bound, setActive);
+            RefreshAccountSelector();
+            if (setActive && serviceState == "running") {
+                SendControlRequest("account.set_active", new Dictionary<string, object> {
+                    { "account_id", rec.Id },
+                    { "display_name", rec.DisplayName },
+                    { "credentials_base64", Convert.ToBase64String(credentials) },
+                    { "force_cancel", true }
+                });
+            }
+            return rec;
+        }
+
+        internal AccountRecord ControllerUpdateAccountCredentials(string accountId, byte[] credentials) {
+            string checkRaw = CheckManagedAccount(credentials) ?? "invalid";
+            bool bound = checkRaw.EndsWith(" bound", StringComparison.Ordinal);
+            string result = bound ? checkRaw.Substring(0, checkRaw.Length - " bound".Length) : checkRaw;
+            if (result != "stored_offline" && result != "mock_ready") throw new InvalidDataException("Invalid account credentials.");
+            var rec = managedAccount.UpdateCredentials(accountId, credentials, bound);
+            RefreshAccountSelector();
+            if (rec.Active && serviceState == "running") {
+                SendControlRequest("account.set_active", new Dictionary<string, object> {
+                    { "account_id", rec.Id },
+                    { "display_name", rec.DisplayName },
+                    { "credentials_base64", Convert.ToBase64String(credentials) },
+                    { "force_cancel", true }
+                });
+            }
+            return rec;
+        }
+
+        internal AccountRecord ControllerRenameAccount(string accountId, string displayName) {
+            var rec = managedAccount.RenameAccount(accountId, displayName);
+            RefreshAccountSelector();
+            return rec;
+        }
+
+        internal ControlRpcReply ControllerSwitchActiveAccount(string accountId, bool forceCancel) {
+            var target = managedAccount.GetAccount(accountId);
+            if (target == null) return new ControlRpcReply { Ok = false, ErrorCode = "not_found", Error = "Account not found." };
+            byte[] creds = null;
+            try {
+                creds = managedAccount.LoadCredentials(accountId);
+                if (serviceState == "running") {
+                    var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
+                        { "account_id", target.Id },
+                        { "display_name", target.DisplayName },
+                        { "credentials_base64", Convert.ToBase64String(creds) },
+                        { "force_cancel", forceCancel }
+                    });
+                    if (reply != null && reply.Ok) {
+                        managedAccount.SetActiveAccount(accountId);
+                        RefreshAccountSelector();
+                    }
+                    return reply;
+                }
+                managedAccount.SetActiveAccount(accountId);
+                RefreshAccountSelector();
+                return new ControlRpcReply { Ok = true };
+            } finally {
+                if (creds != null) Array.Clear(creds, 0, creds.Length);
+            }
+        }
+
+        internal bool ControllerDeleteAccount(string accountId, bool forceCancel) {
+            var target = managedAccount.GetAccount(accountId);
+            if (target == null) return false;
+            if (target.Active && serviceState == "running") {
+                var reply = SendControlRequest("account.clear_active", new Dictionary<string, object> { { "force_cancel", forceCancel } });
+                if (reply != null && !reply.Ok && reply.ErrorCode == "busy") return false;
+            }
+            bool wasActive;
+            string nextActiveId;
+            bool ok = managedAccount.DeleteAccount(accountId, out wasActive, out nextActiveId);
+            RefreshAccountSelector();
+            if (ok && wasActive && !String.IsNullOrEmpty(nextActiveId)) {
+                ControllerSwitchActiveAccount(nextActiveId, true);
+            }
+            return ok;
+        }
+
+        internal ControlRpcReply ControllerVerifyAccount(string accountId) {
+            byte[] creds = null;
+            try {
+                creds = managedAccount.LoadCredentials(accountId);
+                return SendControlRequest("account.verify", new Dictionary<string, object> {
+                    { "account_id", accountId },
+                    { "credentials_base64", Convert.ToBase64String(creds) }
+                });
+            } finally {
+                if (creds != null) Array.Clear(creds, 0, creds.Length);
             }
         }
 
@@ -394,10 +961,12 @@ namespace AisCompanion {
             serviceState = "failed";
             serviceError = session.StartError ?? (starting ? "worker_start_failed" : "worker_exited");
             switch (serviceError) {
-            case "port_unavailable": status.Text = "启动失败，本地端口 41891 被占用。"; break;
+            case "port_unavailable": status.Text = "启动失败，本地端口 " + CurrentPort.ToString(CultureInfo.InvariantCulture) + " 被占用。"; break;
+            case "proxy_config_error": status.Text = "启动失败，代理配置无效，请检查服务与网络配置。"; break;
             case "core_initialization_failed": status.Text = "核心初始化失败，请导出诊断报告。"; break;
             default: status.Text = "工作进程已退出，可重新启动。"; break;
             }
+            UpdateTrayState();
             ShowDiagnostics();
         }
 
@@ -405,6 +974,7 @@ namespace AisCompanion {
             WorkerSession session = worker;
             worker = null;
             if (session != null) {
+                lock (session.CtrlLock) { Monitor.PulseAll(session.CtrlLock); }
                 Process process = session.Process;
                 try {
                     if (!process.HasExited) {
@@ -426,13 +996,14 @@ namespace AisCompanion {
             serviceState = "stopped";
             managedAccountPoll.Stop();
             if (managedAccountState == "mock_ready" || managedAccountState == "online_ready" ||
-                managedAccountState == "verifying" || managedAccountState == "network_error") {
+                managedAccountState == "verifying" || managedAccountState == "network_error" || managedAccountState == "rate_limited") {
                 SetManagedAccountStatus(managedAccount.Exists ? "saved" : "empty", 0);
             }
             CompleteDiagnosticRequest();
             ShowDiagnostics();
             start.Enabled = true;
             stop.Enabled = false;
+            UpdateTrayState();
         }
 
         private void ReadDiagnostics(bool save) {
@@ -463,7 +1034,7 @@ namespace AisCompanion {
         }
 
         private void TakeDiagnostic(string json) {
-            if (String.IsNullOrEmpty(json) || json.Length > 16000) return;
+            if (String.IsNullOrEmpty(json) || json.Length > 32000) return;
             try { lastDiagnostic = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json); }
             catch (ArgumentException) {}
         }
@@ -490,6 +1061,9 @@ namespace AisCompanion {
             if (!values.ContainsKey("abi")) values["abi"] = Environment.Is64BitProcess ? "amd64" : "386";
             values["service"] = "ais-companion";
             values["version"] = Version;
+            values["listen_port"] = CurrentPort;
+            values["base_url"] = CurrentEndpoint;
+            if (!values.ContainsKey("proxy")) values["proxy"] = proxyConfig.ToRedactedObject();
             if (!values.ContainsKey("mode")) values["mode"] = managedAccountState == "online_ready" ? "online" : "offline-fixture";
             values["state"] = serviceState;
             if (serviceError != "") values["last_error"] = serviceError;
@@ -509,8 +1083,19 @@ namespace AisCompanion {
             var values = Report();
             string boundLabel = DiagnosticValue(values, "account_device_bound", "False").Equals("True", StringComparison.OrdinalIgnoreCase)
                 ? " · 设备绑定" : "";
+            string queueLabel = "—";
+            object qObj;
+            if (values.TryGetValue("queue", out qObj)) {
+                var q = qObj as Dictionary<string, object>;
+                if (q != null) {
+                    queueLabel = String.Format(CultureInfo.InvariantCulture, "执行 {0} / 排队 {1}/{2}",
+                        DiagnosticValue(q, "running", "0"),
+                        DiagnosticValue(q, "queued", "0"),
+                        DiagnosticValue(q, "max_queue_size", "4"));
+                }
+            }
             diagnosticSummary.Text = String.Format(CultureInfo.InvariantCulture,
-                "ABI {0} · 核心 {1}\n运行模式 {2} · 服务 {3} · 账户 {4}（在线模型 {5}{14}）\nSpiderMonkey {6}\n请求链 {7}\n成功 {8} · 失败 {9} · 已取消 {10} · 进行中 {11}\n最近错误 {12} · 资源回收 {13}",
+                "ABI {0} · 核心 {1} · 端口 {15}\n运行模式 {2} · 服务 {3} · 账户 {4}（在线模型 {5}{14}）\nSpiderMonkey {6} · 队列 {16}\n请求链 {7}\n成功 {8} · 失败 {9} · 已取消 {10} · 进行中 {11}\n最近错误 {12} · 资源回收 {13}",
                 DiagnosticValue(values, "abi", "未知"), DiagnosticValue(values, "core_version", "待启动"),
                 DiagnosticValue(values, "mode", "未知"), DiagnosticValue(values, "state", "未知"),
                 DiagnosticValue(values, "account_state", managedAccountState ?? "empty"),
@@ -519,7 +1104,7 @@ namespace AisCompanion {
                 DiagnosticValue(values, "successful", "—"), DiagnosticValue(values, "failed", "—"),
                 DiagnosticValue(values, "cancelled", "—"), DiagnosticValue(values, "active", "—"),
                 DiagnosticValue(values, "last_error", "无"), DiagnosticValue(values, "cleanup", "待启动"),
-                boundLabel);
+                boundLabel, CurrentPort, queueLabel);
         }
 
         private void SaveReport() {

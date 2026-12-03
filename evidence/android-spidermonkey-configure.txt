@@ -6,7 +6,7 @@ checking for host system type... x86_64-pc-linux-gnu
 checking for target system type... aarch64-unknown-linux-android
 checking if configuration file confvars.sh exists... no
 checking whether cross compiling... yes
-checking for Python 3... /home/developer/.mozbuild/srcdirs/firefox-3f2fa8c37656/_virtualenvs/build/bin/python (3.12.3)
+checking for Python 3... /home/aka/.mozbuild/srcdirs/firefox-3f2fa8c37656/_virtualenvs/build/bin/python (3.12.3)
 checking for git... /usr/bin/git
 checking for Git version... 2.43.0
 ERROR: The only supported version of the NDK is r30 (have r28c)

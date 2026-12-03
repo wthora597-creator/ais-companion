@@ -1,12 +1,12 @@
 # AIS 本地伴侣
 
-[0.1.0 原型工件](https://github.com/wthora597-creator/ais-companion/releases/tag/v0.1.0-prototype) · [研究归档](research/研究结果索引.md) · [第三方许可及对应源码](THIRD_PARTY_NOTICES.md)
+0.5.3 在保留 0.5.2 全部 OpenAI 工具调用、结构化输出、思考签名与 Token 统计协议的基础上，升级为具备完整多账户独立管理与 v0.5.2→v0.5.3 自动加密迁移、有界 FIFO 请求调度器、动态模型可用性管理、统一代理配置（跟随系统/直连/HTTP/HTTPS/SOCKS5）、自定义本地监听端口热切换与回滚、统一 22 项中文错误目录与有界请求历史、Windows 系统托盘/当前用户开机自启，以及面向独立 UI 开发人员的双端统一业务接口的本地伴侣服务。详见 [0.5.3 版本报告与验收记录](docs/0.5.3.md) 与 [独立 UI 业务接口对接文档](docs/ui-contract.md)。
 
-0.5.2 补齐 OpenAI 核心协议层以提升 SillyTavern / TauriTavern 实际预设兼容性：双端共享完整函数工具调用（`tools`、`tool_choice`、`parallel_tool_calls`、旧式 `functions`/`function_call`、UTF-8 安全流式参数分片、多轮工具结果合并与思考签名/轮次恢复）、结构化输出（`response_format` 含 `json_object` 与 `$defs`/`$ref` `json_schema`）、真实上游 Token `usage`（含 `stream_options.include_usage`）及准确的 `finish_reason`/异常终态映射。[下载 0.5.2 候选测试版](https://github.com/wthora597-creator/ais-companion/releases/tag/v0.5.2) · [协议兼容性与验收报告](docs/0.5.2.md) · [使用教程](docs/GUIDE.md)
+0.5.2 补齐 OpenAI 核心协议层以提升 SillyTavern / TauriTavern 实际预设兼容性：双端共享完整函数工具调用（`tools`、`tool_choice`、`parallel_tool_calls`、旧式 `functions`/`function_call`、UTF-8 安全流式参数分片、多轮工具结果合并与思考签名/轮次恢复）、结构化输出（`response_format` 含 `json_object` 与 `$defs`/`$ref` `json_schema`）、真实上游 Token `usage`（含 `stream_options.include_usage`）及准确的 `finish_reason`/异常终态映射。详见 [0.5.2 协议补全与兼容性报告](docs/0.5.2.md)。
 
-0.5.1 在 0.5.0 真机实测基础上，放行现代 Chrome 导出的设备绑定 Cookie（含 `__Secure-1PSIDRTS`）并在导入弹窗、账户状态栏与诊断中给出醒目的短期失效提醒；同时修复 Android 10+ 后台 60 秒剪贴板自动清理被系统拒绝的问题，并为上游生成失败补充脱敏 RPC/HTTP 诊断码。[下载 0.5.1 公开测试版](https://github.com/wthora597-creator/ais-companion/releases/tag/v0.5.1) · [更新说明](docs/0.5.1.md) · [使用教程](docs/GUIDE.md)
+0.5.1 在 0.5.0 真机实测基础上，放行现代 Chrome 导出的设备绑定 Cookie（含 `__Secure-1PSIDRTS`）并在导入弹窗、账户状态栏与诊断中给出醒目的短期失效提醒；同时修复 Android 10+ 后台 60 秒剪贴板自动清理被系统拒绝的问题，并为上游生成失败补充脱敏 RPC/HTTP 诊断码。详见 [0.5.1 更新说明与真机复验](docs/0.5.1.md)。
 
-0.5.0 接通 Mag1cFall/AIStudio2API v0.3.16 的完整 SpiderMonkey WAA 在线链路，支持本机导入本人 Google AI Studio Cookie/会话文件、在线验证账户、拉取真实模型目录并在 SillyTavern / TauriTavern 中进行流式多轮对话。[下载 0.5.0 公开测试版](https://github.com/wthora597-creator/ais-companion/releases/tag/v0.5.0) · [完整验收步骤](docs/0.5.0.md)
+0.5.0 接通 Mag1cFall/AIStudio2API v0.3.16 的完整 SpiderMonkey WAA 在线链路，支持本机导入本人 Google AI Studio Cookie/会话文件、在线验证账户、拉取真实模型目录并在 SillyTavern / TauriTavern 中进行流式多轮对话。详见 [0.5.0 完整在线版说明与验收步骤](docs/0.5.0.md)。
 
 0.4.0 增加本机账户导入、加密保存及 Mag 账户运行时的模拟传输验证。Windows x64 与 Android ARM64 开发包、校验、适用范围和真机步骤见 [0.4.0 本地账户集成验证](docs/0.4.0.md)。
 

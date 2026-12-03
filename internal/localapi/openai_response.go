@@ -42,7 +42,7 @@ func splitUTF8Chunks(s string, maxBytes int) []string {
 }
 
 func openAIUsageObject(u *core.Usage) map[string]any {
-	if u == nil || u.Source == core.UsageSourceUnavailable {
+	if u == nil || u.Source == "" || u.Source == core.UsageSourceUnavailable {
 		return nil
 	}
 	return map[string]any{

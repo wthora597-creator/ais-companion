@@ -17,16 +17,16 @@ Program Headers:
 
  Section to Segment mapping:
   Segment Sections...
-   00
-   01     .note.android.ident .note.go.buildid .note.gnu.build-id .dynsym .gnu.version .gnu.version_r .gnu.hash .dynstr .rela.dyn .rela.plt .rodata .gopclntab .gcc_except_table .eh_frame_hdr .eh_frame .text __lcxx_override .plt
-   02     .data.rel.ro .fini_array .init_array .dynamic .got .got.plt .relro_padding
-   03     .go.buildinfo .go.fipsinfo .go.module .noptrdata .data .bss .noptrbss
-   04     .dynamic
-   05     .data.rel.ro .fini_array .init_array .dynamic .got .got.plt .relro_padding
-   06     .eh_frame_hdr
-   07
-   08     .note.android.ident .note.go.buildid .note.gnu.build-id
-   None   .comment .shstrtab
+   00     
+   01     .note.android.ident .note.go.buildid .note.gnu.build-id .dynsym .gnu.version .gnu.version_r .gnu.hash .dynstr .rela.dyn .rela.plt .rodata .gopclntab .gcc_except_table .eh_frame_hdr .eh_frame .text __lcxx_override .plt 
+   02     .data.rel.ro .fini_array .init_array .dynamic .got .got.plt .relro_padding 
+   03     .go.buildinfo .go.fipsinfo .go.module .noptrdata .data .bss .noptrbss 
+   04     .dynamic 
+   05     .data.rel.ro .fini_array .init_array .dynamic .got .got.plt .relro_padding 
+   06     .eh_frame_hdr 
+   07     
+   08     .note.android.ident .note.go.buildid .note.gnu.build-id 
+   None   .comment .shstrtab 
 Dynamic section at offset 0x38fe240 contains 28 entries:
   Tag                Type           Name/Value
   0x0000000000000001 (NEEDED)       Shared library: [liblog.so]
@@ -34,8 +34,8 @@ Dynamic section at offset 0x38fe240 contains 28 entries:
   0x0000000000000001 (NEEDED)       Shared library: [libdl.so]
   0x0000000000000001 (NEEDED)       Shared library: [libandroid.so]
   0x0000000000000001 (NEEDED)       Shared library: [libc.so]
-  0x000000000000001e (FLAGS)        SYMBOLIC BIND_NOW
-  0x000000006ffffffb (FLAGS_1)      NOW NODELETE
+  0x000000000000001e (FLAGS)        SYMBOLIC BIND_NOW 
+  0x000000006ffffffb (FLAGS_1)      NOW NODELETE 
   0x0000000000000007 (RELA)         0xd58b0
   0x0000000000000008 (RELASZ)       3097992 (bytes)
   0x0000000000000009 (RELAENT)      24 (bytes)

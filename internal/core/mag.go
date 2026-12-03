@@ -114,6 +114,20 @@ func mapUpstreamError(err error) error {
 	if aistudio.CompanionIsRestrictedError(err) {
 		return ErrAccountRestricted
 	}
+	if aistudio.CompanionIsModelPermissionError(err) {
+		return &UpstreamError{
+			Cause:   ErrModelPermissionDenied,
+			Code:    "model_permission_denied",
+			Message: "当前账户无权访问所选模型（PERMISSION_DENIED），该模型暂不可用，不影响账户其他模型。",
+		}
+	}
+	if aistudio.CompanionIsProxyError(err) {
+		return &UpstreamError{
+			Cause:   ErrProxyConnect,
+			Code:    "proxy_connect_error",
+			Message: "无法通过当前代理连接 Google AI Studio，请检查代理地址、端口及认证设置。",
+		}
+	}
 	if aistudio.CompanionIsQuotaError(err) {
 		return ErrQuota
 	}

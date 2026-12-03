@@ -37,7 +37,12 @@
 - **工具调用预设**：支持标准 `tools` / `tool_choice`（`auto` / `none` / `required` / 指定工具 / `allowed_tools`）/ `parallel_tool_calls` 与旧式 `functions` / `function_call`，流式与非流式均可返回完整 `tool_calls` 与 `finish_reason: "tool_calls"`。
 - **SillyTavern 工具调用设置**：建议在 ST 的 Chat Completion 设置中开启 Function Calling，并将 Prompt Post-Processing 设为 `None` 或带工具保留的模式（`Semi-strict (with tools)` / `Strict (with tools)`），避免历史 `tool_calls` 与 `role: tool` 消息被前端剥离。
 - **思考签名与多轮历史**：伴侣自动兼容 ST 回传的 `signature`、Google 扩展 `extra_content.google.thought_signature`，并在进程内自动恢复被客户端省略的思考签名与上游 `turnToken`。
-- **结构化输出与 Token 统计**：支持 `response_format`（`text` / `json_object` / `json_schema`）与 `stream_options.include_usage`。当前版本仅支持文本与工具协议，发送图片/音频等多模态内容块会返回明确的 HTTP 400 `unsupported_content_type`。
+- **结构化输出与 Token 统计**：支持 `response_format`（`text` / `json_object` / `json_schema`）与 `stream_options.include_usage`；诊断与历史统一区分 `upstream`、`estimated`、`unavailable`。当前版本仅支持文本与工具协议，发送图片/音频等多模态内容块会返回明确的 HTTP 400 `unsupported_content_type`。
+
+## v0.5.3 自定义端口与请求队列说明
+
+- **默认与自定义本地端口**：默认端点保持 `http://127.0.0.1:41891/v1`（旧版配置与旧版扩展零改动兼容）。若在伴侣中修改监听端口，请同步更新 ST 扩展中的「本地端口」栏位并重新点击「配置本地连接」，或在 TT 中更新 Custom Endpoint（Host 校验会自动跟随新端口）。
+- **请求队列调度**：伴侣内置有界 FIFO 等待队列（默认最多等待 4 条、超时 60 秒），短时间内连发请求会自动排队顺序执行；超出容量时返回 HTTP `429 queue_full`，超时返回 HTTP `504 queue_timeout`。
 
 ## 故障与信任边界
 

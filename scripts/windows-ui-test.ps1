@@ -1,4 +1,4 @@
-param([string]$PackageDirectory, [string]$WorkDirectory)
+﻿param([string]$PackageDirectory, [string]$WorkDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -15,13 +15,13 @@ $trial = Join-Path $testRoot ('windows-ui-test-' + [Guid]::NewGuid().ToString('N
 $dataDirectory = Join-Path $trial 'data'
 $data = Join-Path $dataDirectory 'pairing.dpapi'
 $account = Join-Path $dataDirectory 'offline-account.dpapi'
-$managed = Join-Path $dataDirectory 'managed-account.dpapi'
+$managedIndex = Join-Path $dataDirectory 'accounts-v2.json'
 $launcher = Join-Path $trial 'AIS Companion.exe'
 $source = Join-Path $trial 'UiTestMain.cs'
 New-Item -ItemType Directory -Path $trial | Out-Null
 $package = if ($PackageDirectory) { (Resolve-Path -LiteralPath $PackageDirectory).Path } else {
     $unpacked = Join-Path $trial 'package'
-    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-0.5.2.zip') -DestinationPath $unpacked
+    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-0.5.3.zip') -DestinationPath $unpacked
     $unpacked
 }
 Copy-Item -LiteralPath (Join-Path $package 'ais-service.exe') -Destination $trial
@@ -45,7 +45,7 @@ internal class UiTestMain {
         if (args.Length == 1 && args[0] == "--seed-managed") {
             window.Shown += delegate {
                 const string sample = "{\"cookies\":[{\"name\":\"ais_mock_session\",\"value\":\"valid\",\"domain\":\"ais-companion.invalid\",\"path\":\"/\",\"expires\":-1}],\"origins\":[]}";
-                var import = typeof(CompanionForm).GetMethod("ImportManagedBytes", BindingFlags.NonPublic | BindingFlags.Instance);
+                var import = typeof(CompanionForm).GetMethod("ImportManagedBytes", BindingFlags.NonPublic | BindingFlags.Instance, null, new[] { typeof(byte[]) }, null);
                 import.Invoke(window, new object[] { Encoding.UTF8.GetBytes(sample) });
             };
         }
@@ -56,7 +56,7 @@ internal class UiTestMain {
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 /main:UiTestMain `
     /reference:System.Security.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
-    ('/out:' + $launcher) (Join-Path $root 'windows/Companion.cs') (Join-Path $root 'windows/ManagedAccount.cs') $source
+    ('/out:' + $launcher) (Join-Path $root 'windows/AppConfig.cs') (Join-Path $root 'windows/Companion.cs') (Join-Path $root 'windows/ManagedAccount.cs') (Join-Path $root 'windows/CompanionController.cs') $source
 if ($LASTEXITCODE) { throw 'Companion UI test build failed' }
 $endpoint = 'http://127.0.0.1:41891'
 if (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 41891 -State Listen -ErrorAction SilentlyContinue) { throw 'Local port 41891 is in use.' }
@@ -120,7 +120,7 @@ $activeAccountText = '本地测试会话有效。启动服务后在酒馆刷新�
 try {
     $uiMs = Open-UI -SeedManaged
     $null = Wait-Probe { Test-Text '尚未创建本地测试会话。无需录入真实账户。' }
-    $null = Wait-Probe { (Test-Path -LiteralPath $managed) -and (Test-Text '账户材料已加密保存，启动服务后读取。') }
+    $null = Wait-Probe { (Test-Path -LiteralPath $managedIndex) -and (Test-Text '账户材料已加密保存，启动服务后读取。') }
     Invoke-Button '创建测试会话'
     $null = Wait-Probe { (Test-Path -LiteralPath $account) -and (Test-Text $activeAccountText) }
     Close-UI
@@ -143,10 +143,13 @@ try {
         [IO.File]::ReadAllBytes($data), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
     $key = [Convert]::ToBase64String($raw).TrimEnd('=').Replace('+', '-').Replace('/', '_')
     [Array]::Clear($raw, 0, $raw.Length)
+    $indexJson = Get-Content -LiteralPath $managedIndex -Raw | ConvertFrom-Json
+    $acctId = $indexJson.activeAccountId
+    $managed = Join-Path $dataDirectory ("accounts\" + $acctId + ".dpapi")
     $ciphertext = [IO.File]::ReadAllBytes($managed)
     if ([Text.Encoding]::UTF8.GetString($ciphertext).Contains('ais_mock_session')) { throw 'Mock session was saved in plaintext' }
     $cleartext = [Security.Cryptography.ProtectedData]::Unprotect($ciphertext,
-        [Text.Encoding]::UTF8.GetBytes('AIS Companion Managed Account v1'), [Security.Cryptography.DataProtectionScope]::CurrentUser)
+        [Text.Encoding]::UTF8.GetBytes('AIS Companion Managed Account v2:' + $acctId), [Security.Cryptography.DataProtectionScope]::CurrentUser)
     try {
         if (![Text.Encoding]::UTF8.GetString($cleartext).Contains('ais_mock_session')) { throw 'Managed DPAPI record was not restored' }
     } finally { [Array]::Clear($cleartext, 0, $cleartext.Length) }

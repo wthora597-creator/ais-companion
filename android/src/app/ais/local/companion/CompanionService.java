@@ -8,15 +8,18 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.Build;
 import android.os.Debug;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.Base64;
 import java.io.File;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -43,11 +46,19 @@ public final class CompanionService extends Service {
     private static volatile int managedModels = 0;
     private static volatile boolean managedDeviceBound = false;
     private volatile boolean destroyed;
+    private final IBinder localBinder = new LocalBinder();
+
+    public final class LocalBinder extends Binder {
+        public CompanionService getService() { return CompanionService.this; }
+    }
 
     private static native int startNative(String key, long expiresAtMillis, String cacheDir, String proxy);
+    private static native int startConfigNative(String configJson);
     private static native void setFixtureSessionNative(long expiresAtMillis);
     private static native void stopNative();
     private static native byte[] diagnosticsNative();
+    private static native byte[] controlNative(byte[] input);
+    private static native byte[] pollEventsNative();
     private static native String managedAccountNative(int action, byte[] data);
     private static final int ACCOUNT_CHECK = 0, ACCOUNT_LOAD = 1, ACCOUNT_CLEAR = 2, ACCOUNT_STATUS = 3, ACCOUNT_REFRESH = 4;
 
@@ -56,6 +67,14 @@ public final class CompanionService extends Service {
 
     static int managedModelCount() { return managedModels; }
     static boolean isManagedDeviceBound() { return managedDeviceBound; }
+
+    static int currentPort(Context context) {
+        return ConfigVault.loadServiceConfig(context.getApplicationContext()).listenPort;
+    }
+
+    static String currentEndpoint(Context context) {
+        return "http://127.0.0.1:" + currentPort(context) + "/v1";
+    }
 
     static void update(String nextState, String message) {
         state = nextState;
@@ -88,7 +107,7 @@ public final class CompanionService extends Service {
         target.delete();
     }
 
-    private static String detectSystemProxy() {
+    static String detectSystemProxy() {
         String host = System.getProperty("https.proxyHost");
         String port = System.getProperty("https.proxyPort");
         if (host == null || host.trim().isEmpty()) {
@@ -125,7 +144,69 @@ public final class CompanionService extends Service {
         return st;
     }
 
+    static JSONObject sendControlSync(String method, JSONObject params) {
+        try {
+            loadCore();
+            JSONObject req = new JSONObject();
+            req.put("method", method);
+            if (params != null) req.put("params", params);
+            byte[] payload = req.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] reply;
+            try {
+                reply = controlNative(payload);
+            } finally {
+                Arrays.fill(payload, (byte) 0);
+            }
+            if (reply == null) return new JSONObject().put("ok", false).put("error_code", "runtime_error");
+            return new JSONObject(new String(reply, StandardCharsets.UTF_8));
+        } catch (Exception | LinkageError e) {
+            try {
+                return new JSONObject().put("ok", false).put("error_code", "runtime_error").put("error", e.getMessage());
+            } catch (JSONException ignored) {
+                return new JSONObject();
+            }
+        }
+    }
+
+    static void sendControl(String method, JSONObject params, Consumer<JSONObject> callback) {
+        WORKER.execute(() -> {
+            JSONObject res = sendControlSync(method, params);
+            MAIN.post(() -> callback.accept(res));
+        });
+    }
+
+    static void pollControlEvents(Consumer<JSONArray> callback) {
+        WORKER.execute(() -> {
+            JSONArray events;
+            try {
+                if (loaded) {
+                    byte[] raw = pollEventsNative();
+                    events = raw != null ? new JSONArray(new String(raw, StandardCharsets.UTF_8)) : new JSONArray();
+                } else {
+                    events = new JSONArray();
+                }
+            } catch (Exception | LinkageError e) {
+                events = new JSONArray();
+            }
+            JSONArray out = events;
+            MAIN.post(() -> callback.accept(out));
+        });
+    }
+
+    private static JSONObject activateAccountSync(Context app, ManagedAccountVault.AccountRecord rec, byte[] creds, boolean forceCancel) throws JSONException {
+        JSONObject p = new JSONObject();
+        p.put("account_id", rec.id);
+        p.put("display_name", rec.displayName);
+        p.put("credentials_base64", Base64.encodeToString(creds, Base64.NO_WRAP));
+        p.put("force_cancel", forceCancel);
+        return sendControlSync("account.set_active", p);
+    }
+
     static void importManagedAccount(Context context, AccountInput input, Consumer<String> callback) {
+        importManagedAccount(context, null, false, input, callback);
+    }
+
+    static void importManagedAccount(Context context, String displayName, boolean addAsNew, AccountInput input, Consumer<String> callback) {
         Context app = context.getApplicationContext();
         WORKER.execute(() -> {
             byte[] bytes = null;
@@ -142,13 +223,21 @@ public final class CompanionService extends Service {
                     result = checkRaw == null ? "invalid" : checkRaw;
                 }
                 if ("stored_offline".equals(result) || "mock_ready".equals(result)) {
-                    ManagedAccountVault.save(app, bytes);
+                    ManagedAccountVault.AccountRecord saved;
+                    ManagedAccountVault.AccountRecord cur = ManagedAccountVault.getActiveAccount(app);
+                    if (addAsNew || cur == null) {
+                        saved = ManagedAccountVault.addAccount(app, displayName, bytes, deviceBound, true);
+                    } else {
+                        saved = ManagedAccountVault.updateCredentials(app, cur.id, bytes, deviceBound);
+                    }
                     managedModels = 0;
                     managedDeviceBound = deviceBound;
                     if (owner == null) {
                         managedStatus = result;
                     } else {
-                        String applied = managedAccountNative(ACCOUNT_LOAD, bytes);
+                        JSONObject reply = activateAccountSync(app, saved, bytes, true);
+                        String applied = reply.optBoolean("ok") && reply.optJSONObject("result") != null
+                            ? reply.optJSONObject("result").optString("state", "unavailable") : "unavailable";
                         boolean ok = result.equals(applied) || ("stored_offline".equals(result) && "verifying".equals(applied));
                         if (!ok) {
                             managedAccountNative(ACCOUNT_CLEAR, null);
@@ -174,12 +263,177 @@ public final class CompanionService extends Service {
         });
     }
 
+    static void switchManagedAccount(Context context, String accountId, boolean forceCancel, Consumer<JSONObject> callback) {
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            byte[] creds = null;
+            JSONObject out;
+            try {
+                ManagedAccountVault.AccountRecord target = ManagedAccountVault.getAccount(app, accountId);
+                if (target == null) {
+                    out = new JSONObject().put("ok", false).put("error_code", "not_found");
+                } else if (owner != null) {
+                    creds = ManagedAccountVault.loadCredentials(app, accountId);
+                    out = activateAccountSync(app, target, creds, forceCancel);
+                    if (out.optBoolean("ok")) {
+                        ManagedAccountVault.setActiveAccount(app, accountId);
+                        JSONObject res = out.optJSONObject("result");
+                        managedStatus = res != null ? res.optString("state", "verifying") : "verifying";
+                        managedDeviceBound = target.deviceBound;
+                    }
+                } else {
+                    ManagedAccountVault.setActiveAccount(app, accountId);
+                    managedStatus = "saved";
+                    managedDeviceBound = target.deviceBound;
+                    out = new JSONObject().put("ok", true);
+                }
+            } catch (Exception e) {
+                out = new JSONObject();
+                try { out.put("ok", false).put("error_code", "unavailable"); } catch (JSONException ignored) {}
+            } finally {
+                if (creds != null) Arrays.fill(creds, (byte) 0);
+            }
+            JSONObject report = out;
+            MAIN.post(() -> callback.accept(report));
+        });
+    }
+
+    static void deleteManagedAccount(Context context, String accountId, boolean forceCancel, Consumer<Boolean> callback) {
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            boolean ok = false;
+            try {
+                ManagedAccountVault.AccountRecord target = ManagedAccountVault.getAccount(app, accountId);
+                if (target != null) {
+                    if (target.active && owner != null) {
+                        JSONObject reply = sendControlSync("account.clear_active", new JSONObject().put("force_cancel", forceCancel));
+                        if (!reply.optBoolean("ok") && "busy".equals(reply.optString("error_code"))) {
+                            MAIN.post(() -> callback.accept(false));
+                            return;
+                        }
+                    }
+                    boolean[] wasActive = new boolean[1];
+                    String nextActive = ManagedAccountVault.deleteAccount(app, accountId, wasActive);
+                    if (wasActive[0]) {
+                        if (nextActive != null && !nextActive.isEmpty() && owner != null) {
+                            restoreManagedAccount(app);
+                        } else {
+                            managedStatus = ManagedAccountVault.exists(app) ? "saved" : "empty";
+                            managedModels = 0;
+                            managedDeviceBound = false;
+                        }
+                    }
+                    ok = true;
+                }
+            } catch (Exception ignored) {}
+            boolean report = ok;
+            MAIN.post(() -> callback.accept(report));
+        });
+    }
+
+    static void verifyManagedAccount(Context context, String accountId, Consumer<JSONObject> callback) {
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            byte[] creds = null;
+            JSONObject out;
+            try {
+                creds = ManagedAccountVault.loadCredentials(app, accountId);
+                JSONObject p = new JSONObject();
+                p.put("account_id", accountId);
+                p.put("credentials_base64", Base64.encodeToString(creds, Base64.NO_WRAP));
+                out = sendControlSync("account.verify", p);
+                if (out.optBoolean("ok") && out.optJSONObject("result") != null) {
+                    JSONObject res = out.optJSONObject("result");
+                    ManagedAccountVault.updateMetadata(app, accountId,
+                        res.optString("state", "unverified"),
+                        res.optInt("model_count", 0),
+                        res.optBoolean("device_bound", false),
+                        res.optString("last_error", ""),
+                        res.optLong("verified_at_ms", System.currentTimeMillis()),
+                        0);
+                }
+            } catch (Exception e) {
+                out = new JSONObject();
+                try { out.put("ok", false).put("error_code", "unavailable"); } catch (JSONException ignored) {}
+            } finally {
+                if (creds != null) Arrays.fill(creds, (byte) 0);
+            }
+            JSONObject report = out;
+            MAIN.post(() -> callback.accept(report));
+        });
+    }
+
+    static void updateListenPort(Context context, int port, Consumer<JSONObject> callback) {
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            JSONObject out;
+            try {
+                if (port < 1024 || port > 65535) {
+                    out = new JSONObject().put("ok", false).put("error_code", "invalid_input");
+                } else {
+                    if (owner != null) {
+                        out = sendControlSync("config.update_port", new JSONObject().put("port", port));
+                        if (!out.optBoolean("ok")) {
+                            JSONObject failed = out;
+                            MAIN.post(() -> callback.accept(failed));
+                            return;
+                        }
+                    } else {
+                        out = new JSONObject().put("ok", true);
+                    }
+                    ConfigVault.ServiceConfig cfg = ConfigVault.loadServiceConfig(app);
+                    cfg.listenPort = port;
+                    ConfigVault.saveServiceConfig(app, cfg);
+                }
+            } catch (Exception e) {
+                out = new JSONObject();
+                try { out.put("ok", false).put("error_code", "runtime_error"); } catch (JSONException ignored) {}
+            }
+            JSONObject report = out;
+            MAIN.post(() -> callback.accept(report));
+        });
+    }
+
+    static void updateProxyConfig(Context context, ConfigVault.ProxySettings proxy, boolean forceCancel, Consumer<JSONObject> callback) {
+        Context app = context.getApplicationContext();
+        WORKER.execute(() -> {
+            byte[] creds = null;
+            JSONObject out;
+            try {
+                if (owner != null) {
+                    JSONObject p = new JSONObject();
+                    p.put("proxy", proxy.toCoreJson(detectSystemProxy()));
+                    p.put("force_cancel", forceCancel);
+                    ManagedAccountVault.AccountRecord active = ManagedAccountVault.getActiveAccount(app);
+                    if (active != null) {
+                        creds = ManagedAccountVault.loadCredentials(app, active.id);
+                        p.put("credentials_base64", Base64.encodeToString(creds, Base64.NO_WRAP));
+                    }
+                    out = sendControlSync("config.update_proxy", p);
+                    if (out.optBoolean("ok")) {
+                        ConfigVault.saveProxy(app, proxy);
+                    }
+                } else {
+                    ConfigVault.saveProxy(app, proxy);
+                    out = new JSONObject().put("ok", true).put("result", proxy.toRedactedJson());
+                }
+            } catch (Exception e) {
+                out = new JSONObject();
+                try { out.put("ok", false).put("error_code", "proxy_config_error"); } catch (JSONException ignored) {}
+            } finally {
+                if (creds != null) Arrays.fill(creds, (byte) 0);
+            }
+            JSONObject report = out;
+            MAIN.post(() -> callback.accept(report));
+        });
+    }
+
     static void refreshManagedAccount(Context context, Consumer<String> callback) {
         Context app = context.getApplicationContext();
         WORKER.execute(() -> {
             String result = managedStatus;
             if (owner != null) {
-                if ("online_ready".equals(managedStatus) || "network_error".equals(managedStatus)) {
+                if ("online_ready".equals(managedStatus) || "network_error".equals(managedStatus) || "rate_limited".equals(managedStatus)) {
                     managedStatus = managedAccountNative(ACCOUNT_REFRESH, null);
                     result = managedStatus;
                 } else if (ManagedAccountVault.exists(app)) {
@@ -217,11 +471,16 @@ public final class CompanionService extends Service {
         WORKER.execute(() -> {
             if (owner != null) {
                 managedStatus = parseStatusReply(managedAccountNative(ACCOUNT_STATUS, null));
+                ManagedAccountVault.AccountRecord active = ManagedAccountVault.getActiveAccount(app);
+                if (active != null && !"empty".equals(managedStatus)) {
+                    long verifiedMs = "online_ready".equals(managedStatus) ? System.currentTimeMillis() : 0;
+                    ManagedAccountVault.updateMetadata(app, active.id, managedStatus, managedModels, managedDeviceBound, null, verifiedMs, 0);
+                }
             }
             String result = managedStatus;
             if (owner == null && ManagedAccountVault.exists(app) &&
                 ("empty".equals(result) || "mock_ready".equals(result) || "verifying".equals(result) ||
-                 "online_ready".equals(result) || "network_error".equals(result))) {
+                 "online_ready".equals(result) || "network_error".equals(result) || "rate_limited".equals(result))) {
                 result = "saved";
                 managedModels = 0;
             }
@@ -231,7 +490,8 @@ public final class CompanionService extends Service {
     }
 
     private static void restoreManagedAccount(Context app) {
-        if (!ManagedAccountVault.exists(app)) {
+        ManagedAccountVault.AccountRecord active = ManagedAccountVault.getActiveAccount(app);
+        if (active == null) {
             managedStatus = "empty";
             managedModels = 0;
             managedDeviceBound = false;
@@ -239,11 +499,16 @@ public final class CompanionService extends Service {
         }
         byte[] bytes = null;
         try {
-            bytes = ManagedAccountVault.load(app);
+            bytes = ManagedAccountVault.loadCredentials(app, active.id);
             managedModels = 0;
             String checkRaw = managedAccountNative(ACCOUNT_CHECK, bytes);
             managedDeviceBound = checkRaw != null && checkRaw.endsWith(" bound");
-            managedStatus = managedAccountNative(ACCOUNT_LOAD, bytes);
+            JSONObject reply = activateAccountSync(app, active, bytes, true);
+            if (reply.optBoolean("ok") && reply.optJSONObject("result") != null) {
+                managedStatus = reply.optJSONObject("result").optString("state", "unavailable");
+            } else {
+                managedStatus = "unavailable";
+            }
         } catch (Exception | LinkageError e) {
             managedStatus = "unavailable";
             managedModels = 0;
@@ -288,10 +553,13 @@ public final class CompanionService extends Service {
                 result.put("state", state);
                 if (!lastStartError.isEmpty()) result.put("last_error", lastStartError);
                 if (!loaded) {
+                    ConfigVault.ServiceConfig cfg = ConfigVault.loadServiceConfig(app);
                     result.put("version", app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName);
                     result.put("mode", "offline-fixture");
                     result.put("abi", "not_loaded");
                     result.put("core_version", "not_loaded");
+                    result.put("listen_port", cfg.listenPort);
+                    result.put("base_url", "http://127.0.0.1:" + cfg.listenPort + "/v1");
                     result.put("spidermonkey", "not_started");
                     result.put("request_path", "none");
                     result.put("successful", 0);
@@ -302,6 +570,7 @@ public final class CompanionService extends Service {
                     result.put("account_state", ManagedAccountVault.exists(app) ? "saved" : "empty");
                     result.put("account_device_bound", managedDeviceBound);
                     result.put("online_models", 0);
+                    result.put("proxy", ConfigVault.loadProxy(app).toRedactedJson());
                 }
                 result.put("android_sdk", Build.VERSION.SDK_INT);
                 result.put("android_supported_abis", new JSONArray(Build.SUPPORTED_ABIS));
@@ -392,13 +661,31 @@ public final class CompanionService extends Service {
         }
         AccountVault.Session session = AccountVault.inspect(this, System.currentTimeMillis());
         String cacheDir = runtimeCacheDir(this).getAbsolutePath();
-        String proxy = detectSystemProxy();
-        if (startNative(key, session.expiresAt, cacheDir, proxy) != 0) {
+        ConfigVault.ServiceConfig svcCfg = ConfigVault.loadServiceConfig(this);
+        ConfigVault.ProxySettings proxyCfg = ConfigVault.loadProxy(this);
+        String systemProxy = detectSystemProxy();
+        int startRes;
+        try {
+            JSONObject cfg = new JSONObject();
+            cfg.put("pairingKey", key);
+            cfg.put("listenPort", svcCfg.listenPort);
+            cfg.put("fixtureSessionExpiry", session.expiresAt);
+            cfg.put("cacheDir", cacheDir);
+            cfg.put("proxyConfig", proxyCfg.toCoreJson(systemProxy));
+            cfg.put("maxQueueSize", svcCfg.queueMaxSize);
+            cfg.put("queueTimeoutMs", (long) svcCfg.queueTimeoutSec * 1000L);
+            startRes = startConfigNative(cfg.toString());
+        } catch (Exception | LinkageError e) {
+            startRes = startNative(key, session.expiresAt, cacheDir, systemProxy);
+        }
+        if (startRes != 0) {
             try { lastStartError = readNativeReport().optString("last_error", "core_initialization_failed"); }
             catch (JSONException e) { lastStartError = "core_initialization_failed"; }
             update("failed", "port_unavailable".equals(lastStartError)
-                ? "本地端口 41891 已被占用，请关闭占用程序后重试。"
-                : "核心初始化失败，请导出诊断报告。");
+                ? "本地端口 " + svcCfg.listenPort + " 已被占用，请关闭占用程序或更换端口后重试。"
+                : "proxy_config_error".equals(lastStartError)
+                    ? "代理配置无效，请检查网络配置后重试。"
+                    : "核心初始化失败，请导出诊断报告。");
             return false;
         }
         owner = this;
@@ -438,5 +725,5 @@ public final class CompanionService extends Service {
         super.onDestroy();
     }
 
-    @Override public IBinder onBind(Intent intent) { return null; }
+    @Override public IBinder onBind(Intent intent) { return localBinder; }
 }

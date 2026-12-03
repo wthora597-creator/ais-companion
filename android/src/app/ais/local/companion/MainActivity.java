@@ -35,12 +35,12 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final String ENDPOINT = "http://127.0.0.1:41891/v1";
     private static final String PROBE = "Mag 接收侧夹具";
     private static final int NOTIFICATIONS = 1;
     private static final int EXPORT = 2;
     private static final int IMPORT_ACCOUNT = 3;
     private TextView statusView;
+    private TextView endpointView;
     private TextView accountView;
     private Button startButton;
     private Button stopButton;
@@ -81,11 +81,12 @@ public final class MainActivity extends Activity {
         });
         setContentView(scroll);
         addText(content, "AIS 本地伴侣", 28);
-        addText(content, "0.5.2 完整在线版 · " + PROBE, 16);
-        addText(content, "本机账户", 20);
+        addText(content, "0.5.3 完整在线版 · " + PROBE, 16);
+        addText(content, "本机账户（多账户管理）", 20);
         managedView = addText(content, "正在读取账户状态…", 16);
         importAccountFile = addButton(content, "导入会话文件", this::pickAccountFile);
         pasteAccount = addButton(content, "输入 Cookie", this::pasteAccount);
+        addButton(content, "切换 / 管理账户", this::manageAccountsDialog);
         refreshManaged = addButton(content, "验证 / 刷新模型", this::verifyManaged);
         clearManaged = addButton(content, "退出并清除本机账户", this::clearManaged);
         addText(content, "测试账户", 20);
@@ -104,12 +105,14 @@ public final class MainActivity extends Activity {
         startButton = addButton(content, "启动服务", this::requestStart);
         stopButton = addButton(content, "停止服务", () -> command(CompanionService.STOP));
         addText(content, "连接酒馆", 20);
-        addText(content, ENDPOINT, 16).setTextIsSelectable(true);
+        endpointView = addText(content, CompanionService.currentEndpoint(this), 16);
+        endpointView.setTextIsSelectable(true);
         addText(content, "在 SillyTavern 或 TauriTavern 选择 Custom (OpenAI-compatible)，填入地址和配对密钥，刷新后选择真实 Gemini 模型（离线测试可选 ais-offline）。", 15);
         addButton(content, "复制 API 地址", () -> {
-            copyToClipboard("AIS 本地端点", ENDPOINT, false);
+            copyToClipboard("AIS 本地端点", CompanionService.currentEndpoint(this), false);
             toast("已复制 API 地址");
         });
+        addButton(content, "修改监听端口 / 代理配置", this::openNetworkConfigDialog);
         addButton(content, "复制配对密钥", () -> {
             try {
                 copyToClipboard("AIS 配对密钥", PairingVault.getOrCreate(this), true);
@@ -267,6 +270,98 @@ public final class MainActivity extends Activity {
             setManagedBusy(false);
             if (resumed) showManagedAccount(result);
         });
+    }
+
+    private void manageAccountsDialog() {
+        java.util.List<ManagedAccountVault.AccountRecord> list = ManagedAccountVault.listAccounts(this);
+        if (list.isEmpty()) {
+            toast("尚未导入任何账户。");
+            return;
+        }
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            ManagedAccountVault.AccountRecord rec = list.get(i);
+            labels[i] = (rec.active ? "★ " : "") + rec.displayName + " (" + rec.state + ")";
+        }
+        new AlertDialog.Builder(this).setTitle("选择活动账户")
+            .setItems(labels, (d, idx) -> {
+                ManagedAccountVault.AccountRecord selected = list.get(idx);
+                if (!selected.active) {
+                    CompanionService.switchManagedAccount(this, selected.id, false, reply -> {
+                        if (reply != null && !reply.optBoolean("ok") && "busy".equals(reply.optString("error_code"))) {
+                            new AlertDialog.Builder(this).setTitle("账户忙碌")
+                                .setMessage("当前账户仍有进行中或排队中的请求，是否取消并切换？")
+                                .setNegativeButton("取消", null)
+                                .setPositiveButton("取消并切换", (d2, w2) ->
+                                    CompanionService.switchManagedAccount(this, selected.id, true, r2 -> refreshManagedAccount()))
+                                .show();
+                        } else {
+                            refreshManagedAccount();
+                        }
+                    });
+                }
+            })
+            .setNegativeButton("关闭", null)
+            .show();
+    }
+
+    private void openNetworkConfigDialog() {
+        ConfigVault.ServiceConfig svcCfg = ConfigVault.loadServiceConfig(this);
+        ConfigVault.ProxySettings proxyCfg = ConfigVault.loadProxy(this);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        panel.setPadding(pad, pad, pad, pad);
+        EditText portEdit = new EditText(this);
+        portEdit.setHint("监听端口 (1024-65535)");
+        portEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        portEdit.setText(String.valueOf(svcCfg.listenPort));
+        EditText modeEdit = new EditText(this);
+        modeEdit.setHint("代理模式: system / direct / http / socks5");
+        modeEdit.setText(proxyCfg.mode);
+        EditText hostEdit = new EditText(this);
+        hostEdit.setHint("代理主机 (如 127.0.0.1)");
+        hostEdit.setText(proxyCfg.host);
+        EditText proxyPortEdit = new EditText(this);
+        proxyPortEdit.setHint("代理端口");
+        proxyPortEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        if (proxyCfg.port > 0) proxyPortEdit.setText(String.valueOf(proxyCfg.port));
+        panel.addView(portEdit);
+        panel.addView(modeEdit);
+        panel.addView(hostEdit);
+        panel.addView(proxyPortEdit);
+        new AlertDialog.Builder(this).setTitle("监听端口与代理配置")
+            .setView(panel)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存", (d, w) -> {
+                try {
+                    int nextPort = Integer.parseInt(portEdit.getText().toString().trim());
+                    if (nextPort != svcCfg.listenPort) {
+                        CompanionService.updateListenPort(this, nextPort, reply -> {
+                            if (reply != null && reply.optBoolean("ok")) {
+                                endpointView.setText(CompanionService.currentEndpoint(this));
+                                toast("端口已更新为 " + nextPort + "，请在酒馆同步更新 API 地址。");
+                            } else {
+                                toast("端口更新失败（可能被占用），已保留原端口。");
+                            }
+                        });
+                    }
+                    ConfigVault.ProxySettings nextProxy = new ConfigVault.ProxySettings();
+                    nextProxy.mode = modeEdit.getText().toString().trim();
+                    if (nextProxy.mode.isEmpty()) nextProxy.mode = "system";
+                    nextProxy.scheme = "socks5".equalsIgnoreCase(nextProxy.mode) ? "socks5" : "http";
+                    nextProxy.host = hostEdit.getText().toString().trim();
+                    String pp = proxyPortEdit.getText().toString().trim();
+                    nextProxy.port = pp.isEmpty() ? 0 : Integer.parseInt(pp);
+                    CompanionService.updateProxyConfig(this, nextProxy, false, reply -> {
+                        if (reply != null && !reply.optBoolean("ok")) {
+                            toast("代理配置无效，未应用。");
+                        }
+                    });
+                } catch (NumberFormatException e) {
+                    toast("端口号格式无效。");
+                }
+            }).show();
     }
 
     private void clearManaged() {

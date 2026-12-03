@@ -111,14 +111,19 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 		_ = os.RemoveAll(accountDir)
 	}
 
-	proxyURL := resolveProxy(cfg.Proxy)
-	accCfg := aistudio.DefaultAccountConfig(onlineAccountID)
+	proxyURL, err := ResolveRuntimeProxy(cfg)
+	if err != nil {
+		cleanupPartial()
+		return AccountNetworkError, nil
+	}
+	runtimeAccountID := onlineAccountID + "-" + hex.EncodeToString(suffix[:])
+	accCfg := aistudio.DefaultAccountConfig(runtimeAccountID)
 	accCfg.Proxy = proxyURL
 	accCfg.Locale = "en-US"
 	accCfg.Timezone = "UTC"
 
 	account := &aistudio.Account{
-		ID:           onlineAccountID,
+		ID:           runtimeAccountID,
 		Config:       accCfg,
 		StoragePath:  storagePath,
 		StorageState: parsed,
@@ -127,7 +132,7 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 	pool := aistudio.NewAccountPool([]*aistudio.Account{account}, 1)
 
 	provider := &singleWorkerProvider{
-		accountID:   onlineAccountID,
+		accountID:   runtimeAccountID,
 		storagePath: storagePath,
 		proxy:       proxyURL,
 		locale:      accCfg.Locale,
@@ -220,10 +225,19 @@ func applyLiveCatalog(
 	account.Models = chatModels
 	list := make([]ModelInfo, 0, len(chatModels))
 	for _, m := range chatModels {
+		supportsTools := aistudio.CompanionModelSupportsTools(m)
+		supportsStructured := aistudio.CompanionModelSupportsStructuredOutput(m)
+		supportsThinking := aistudio.CompanionModelSupportsThinking(m)
 		list = append(list, ModelInfo{
 			ID:            m.ID,
+			DisplayName:   aistudio.CompanionModelDisplayName(m),
 			OwnedBy:       "google",
-			SupportsTools: aistudio.CompanionModelSupportsTools(m),
+			SupportsTools: supportsTools,
+			Capabilities: ModelCapabilities{
+				Tools:            supportsTools,
+				StructuredOutput: supportsStructured,
+				Thinking:         supportsThinking,
+			},
 		})
 	}
 	return list, nil
@@ -238,6 +252,9 @@ func classifyVerifyError(parentCtx context.Context, err error) AccountState {
 	}
 	if aistudio.CompanionIsRestrictedError(err) {
 		return AccountRestricted
+	}
+	if aistudio.CompanionIsQuotaError(err) {
+		return AccountRateLimited
 	}
 	return AccountNetworkError
 }
@@ -428,6 +445,17 @@ func (r *onlineAccountRuntime) modelSupportsTools(modelID string) bool {
 	return true
 }
 
+func (r *onlineAccountRuntime) modelSupportsStructuredOutput(modelID string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, m := range r.models {
+		if m.ID == modelID {
+			return m.Capabilities.StructuredOutput
+		}
+	}
+	return true
+}
+
 func (r *onlineAccountRuntime) Generate(
 	ctx context.Context,
 	model string,
@@ -442,6 +470,13 @@ func (r *onlineAccountRuntime) Generate(
 			Message: "所选模型在 Google AI Studio 中不支持函数工具调用（function_declarations），请切换支持工具调用的模型。",
 		}
 	}
+	if opts.ResponseFormat != nil && opts.ResponseFormat.Type != "" && opts.ResponseFormat.Type != "text" && !r.modelSupportsStructuredOutput(model) {
+		return GenerateResult{}, &UpstreamError{
+			Cause:   ErrStructuredOutputUnsupported,
+			Code:    "structured_output_unsupported",
+			Message: "所选模型不支持结构化输出（response_format），请切换支持结构化输出的模型。",
+		}
+	}
 	lease, err := r.pool.AcquireAccount(ctx, r.account.ID)
 	if err != nil {
 		return GenerateResult{}, mapUpstreamError(err)
@@ -451,9 +486,10 @@ func (r *onlineAccountRuntime) Generate(
 	res, err := generateMag(leaseCtx, r.client, lease.Account().ID, model, messages, opts, true, r.thoughtSigs, emit)
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
 		!errors.Is(err, ErrAccountExpired) && !errors.Is(err, ErrAccountRestricted) &&
+		!errors.Is(err, ErrModelPermissionDenied) && !errors.Is(err, ErrProxyConnect) &&
 		!errors.Is(err, ErrQuota) && !errors.Is(err, ErrContextOverflow) &&
 		!errors.Is(err, ErrInvalidInput) && !errors.Is(err, ErrUnsupportedFeature) &&
-		!errors.Is(err, ErrContentBlocked) {
+		!errors.Is(err, ErrStructuredOutputUnsupported) && !errors.Is(err, ErrContentBlocked) {
 		if worker, werr := r.provider.current(); werr == nil && worker.State().Phase == aistudio.WorkerFailed {
 			reloadCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 			_ = worker.Reload(reloadCtx)
@@ -485,15 +521,22 @@ func (r *onlineAccountRuntime) Refresh(ctx context.Context) (AccountState, error
 	return AccountOnlineReady, nil
 }
 
+func (r *onlineAccountRuntime) ClearSessionCache() {
+	if r.thoughtSigs != nil {
+		r.thoughtSigs.Clear()
+	}
+	if r.client != nil {
+		aistudio.CompanionClearModelTurns(r.client)
+	}
+}
+
 func (r *onlineAccountRuntime) Close() {
 	r.closeOnce.Do(func() {
 		r.provider.close()
 		if r.httpTransport != nil {
 			r.httpTransport.CloseIdleConnections()
 		}
-		if r.thoughtSigs != nil {
-			r.thoughtSigs.Clear()
-		}
+		r.ClearSessionCache()
 		aistudio.CompanionUnregisterMemoryStorage(r.storagePath)
 		if r.account != nil {
 			r.account.StorageState = aistudio.StorageState{}
@@ -515,7 +558,26 @@ func (s *mockAccountRuntime) Online() bool      { return false }
 func (s *mockAccountRuntime) DeviceBound() bool { return false }
 
 func (s *mockAccountRuntime) Models() []ModelInfo {
-	return []ModelInfo{{ID: s.account.Models[0].ID, OwnedBy: "local-mock", SupportsTools: true}}
+	return []ModelInfo{{
+		ID:            s.account.Models[0].ID,
+		DisplayName:   "Mock Account Model",
+		OwnedBy:       "local-mock",
+		SupportsTools: true,
+		Capabilities: ModelCapabilities{
+			Tools:            true,
+			StructuredOutput: true,
+			Thinking:         false,
+		},
+	}}
+}
+
+func (s *mockAccountRuntime) ClearSessionCache() {
+	if s.thoughtSigs != nil {
+		s.thoughtSigs.Clear()
+	}
+	if s.client != nil {
+		aistudio.CompanionClearModelTurns(s.client)
+	}
 }
 
 func (s *mockAccountRuntime) Generate(
@@ -538,9 +600,7 @@ func (s *mockAccountRuntime) Refresh(_ context.Context) (AccountState, error) {
 }
 
 func (s *mockAccountRuntime) Close() {
-	if s.thoughtSigs != nil {
-		s.thoughtSigs.Clear()
-	}
+	s.ClearSessionCache()
 	if s.account != nil {
 		s.account.StorageState = aistudio.StorageState{}
 	}

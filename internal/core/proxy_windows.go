@@ -25,14 +25,22 @@ const (
 	regDword        = 4
 )
 
+func platformSystemProxy() string {
+	return windowsSystemProxy()
+}
+
+func envProxyURL() string {
+	return envProxy()
+}
+
 func resolveProxy(explicit string) string {
 	if p := strings.TrimSpace(explicit); p != "" {
 		return p
 	}
-	if p := envProxy(); p != "" {
+	if p := windowsSystemProxy(); p != "" {
 		return p
 	}
-	return windowsSystemProxy()
+	return envProxy()
 }
 
 func envProxy() string {

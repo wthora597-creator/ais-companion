@@ -135,6 +135,7 @@ public final class OfflineProbe extends Instrumentation {
             String truncated = read("/v1/chat/completions",key,"[ais-test:truncate]");
             check((truncated.contains("generation_failed") || truncated.contains("upstream_stream_interrupted")) && !truncated.contains("[DONE]"), "truncation terminal invalid");
             started = SystemClock.elapsedRealtime();
+            CompanionService.sendControlSync("config.update_scheduler", new JSONObject().put("max_queue_size", 0).put("queue_timeout_ms", 60000));
             try (Socket connection = connect("/v1/chat/completions",key,"[ais-test:hold]")) {
                 BufferedReader stream = reader(connection);
                 String line;
@@ -142,6 +143,8 @@ public final class OfflineProbe extends Instrumentation {
                 check(line != null, "held stream never emitted first delta");
                 check(read("/v1/chat/completions",key,"离线验证").contains(" 429 "), "held request did not reserve slot");
                 connection.setSoLinger(true, 0);
+            } finally {
+                CompanionService.sendControlSync("config.update_scheduler", new JSONObject().put("max_queue_size", 4).put("queue_timeout_ms", 60000));
             }
             for (;;) {
                 if (read("/v1/chat/completions",key,"重新连接").contains("[DONE]")) break;
@@ -181,7 +184,13 @@ public final class OfflineProbe extends Instrumentation {
             result.putLong("cancelAndNextCompletionMs",recovered);
             finish(Activity.RESULT_OK,result);
         } catch (Exception e) {
-            result.putString("failure", e.getClass().getSimpleName() + " " + e.getMessage());
+            StringBuilder st = new StringBuilder();
+            for (StackTraceElement f : e.getStackTrace()) {
+                if (f.getClassName().contains("OfflineProbe")) {
+                    st.append(" @").append(f.getMethodName()).append(":").append(f.getLineNumber());
+                }
+            }
+            result.putString("failure", e.getClass().getSimpleName() + " " + e.getMessage() + st);
             finish(Activity.RESULT_CANCELED,result);
         }
     }
@@ -514,7 +523,7 @@ public final class OfflineProbe extends Instrumentation {
     private void testDeviceSmoke(Bundle result) throws Exception {
         // Non-destructive verification on a real device: preserves existing Keystore pairing key & saved account.
         command(CompanionService.START);
-        check(waitForHealth(true).contains("0.5.2"), "service did not report version 0.5.2");
+        check(waitForHealth(true).contains("0.5.3"), "service did not report version 0.5.3");
         JSONObject health = null;
         long startWait = SystemClock.elapsedRealtime();
         while (SystemClock.elapsedRealtime() - startWait < 30000) {
@@ -574,11 +583,33 @@ public final class OfflineProbe extends Instrumentation {
             SystemClock.sleep(25);
         }
 
-        // 5. Diagnostics check
+        // 5. Diagnostics & v0.5.3 control RPC, queue, history, port rebind & Keystore v2 migration checks
         JSONObject diag = remoteDiagnostics(key);
-        check("0.5.2".equals(diag.optString("version")), "diagnostics version mismatch");
+        check("0.5.3".equals(diag.optString("version")), "diagnostics version mismatch");
         check("initialized".equals(diag.optString("spidermonkey")), "SpiderMonkey not initialized on device");
         check(!diag.toString().contains(key), "key leaked in diagnostics");
+
+        JSONObject statusRpc = CompanionService.sendControlSync("service.status", null);
+        check(statusRpc.optBoolean("ok"), "control RPC service.status failed");
+        JSONObject errCat = CompanionService.sendControlSync("errors.catalog", null);
+        check(errCat.optBoolean("ok") && errCat.optJSONArray("result").length() >= 21, "errors.catalog incomplete");
+        JSONObject histRpc = CompanionService.sendControlSync("history.list", new JSONObject().put("limit", 20));
+        check(histRpc.optBoolean("ok") && histRpc.optJSONArray("result").length() >= 1, "history.list empty");
+        check(!histRpc.toString().contains("Android 0.5.2") && !histRpc.toString().contains("取消后恢复"), "prompt leaked into history");
+        JSONObject proxyTest = CompanionService.sendControlSync("config.test_proxy",
+            new JSONObject().put("proxy", new JSONObject().put("mode", "direct")));
+        check(proxyTest.optBoolean("ok") && proxyTest.optJSONObject("result").optBoolean("ok"), "direct proxy test failed");
+
+        // Live port rebind 41891 -> 41899 -> 41891
+        JSONObject rebind1 = CompanionService.sendControlSync("config.update_port", new JSONObject().put("port", 41899));
+        check(rebind1.optBoolean("ok") && rebind1.optJSONObject("result").optInt("listen_port") == 41899, "port rebind to 41899 failed");
+        JSONObject rebindBad = CompanionService.sendControlSync("config.update_port", new JSONObject().put("port", 80));
+        check(!rebindBad.optBoolean("ok"), "invalid port 80 accepted");
+        JSONObject rebindBack = CompanionService.sendControlSync("config.update_port", new JSONObject().put("port", 41891));
+        check(rebindBack.optBoolean("ok") && rebindBack.optJSONObject("result").optInt("listen_port") == 41891, "port rebind back to 41891 failed");
+
+        java.util.List<ManagedAccountVault.AccountRecord> accounts = ManagedAccountVault.listAccounts(app);
+        boolean v2Migrated = new File(app.getNoBackupFilesDir(), "accounts-v2.json").exists();
 
         JSONObject out = new JSONObject()
             .put("version", diag.optString("version"))
@@ -586,9 +617,12 @@ public final class OfflineProbe extends Instrumentation {
             .put("engine", diag.optString("engine"))
             .put("spidermonkey", diag.optString("spidermonkey"))
             .put("vaultPreserved", ManagedAccountVault.exists(app))
+            .put("v2AccountsFile", v2Migrated)
+            .put("accountCount", accounts.size())
             .put("accountStateAfterUpgrade", health != null ? health.optString("account_state") : "")
             .put("accountDeviceBound", health != null && health.optBoolean("account_device_bound"))
             .put("onlineModels", health != null ? health.optInt("online_models") : 0)
+            .put("controlRpcAndPortRebind", "PASS")
             .put("protocolValidation", "PASS")
             .put("offlineAndCancelRecovery", "PASS");
         result.putString("deviceSmoke", out.toString());
@@ -597,7 +631,7 @@ public final class OfflineProbe extends Instrumentation {
     private void testOnlineProtocol(Bundle result) throws Exception {
         // Ensure foreground service is running and wait for saved real Google account to reach online_ready.
         command(CompanionService.START);
-        check(waitForHealth(true).contains("0.5.2"), "service did not report version 0.5.2");
+        check(waitForHealth(true).contains("0.5.3"), "service did not report version 0.5.3");
         JSONObject health = null;
         long startWait = SystemClock.elapsedRealtime();
         long deadline = startWait + 95000;

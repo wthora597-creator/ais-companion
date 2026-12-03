@@ -1,0 +1,1280 @@
+{
+  "schema": 1,
+  "platform": "windows-worker",
+  "startedUtc": "2026-12-03T05:44:03.235505+00:00",
+  "samples": [
+    {
+      "stage": "worker_waiting_for_owner",
+      "elapsedMs": 290.639,
+      "workingSetMiB": 20.336,
+      "privateUsageMiB": 56.551,
+      "cpuMs": 15.625
+    },
+    {
+      "stage": "engine_ready_before_generation",
+      "elapsedMs": 323.599,
+      "workingSetMiB": 27.277,
+      "privateUsageMiB": 64.375,
+      "cpuMs": 15.625,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "initialized",
+        "request_path": "none",
+        "successful": 0,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "cleanup": "ready",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 0,
+          "cancelled": 0,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 0,
+        "memory": {
+          "go_gc_cycles": 2,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 614400,
+          "go_heap_objects_bytes": 2687776,
+          "go_heap_released_bytes": 2654208,
+          "go_heap_unused_bytes": 1907936,
+          "go_last_gc_live_bytes": 2640720,
+          "go_mapped_bytes": 13537280
+        }
+      }
+    },
+    {
+      "stage": "after_session_first_request",
+      "elapsedMs": 364.491,
+      "workingSetMiB": 28.012,
+      "privateUsageMiB": 64.375,
+      "cpuMs": 31.25,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 1,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "last_usage_source": "unavailable",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 1,
+          "cancelled": 0,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 1,
+        "memory": {
+          "go_gc_cycles": 2,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 466944,
+          "go_heap_objects_bytes": 2772432,
+          "go_heap_released_bytes": 2654208,
+          "go_heap_unused_bytes": 1970736,
+          "go_last_gc_live_bytes": 2640720,
+          "go_mapped_bytes": 13537280
+        }
+      }
+    },
+    {
+      "stage": "after_small",
+      "elapsedMs": 831.079,
+      "workingSetMiB": 29.297,
+      "privateUsageMiB": 65.688,
+      "cpuMs": 31.25,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 11,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "last_usage_source": "unavailable",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 11,
+          "cancelled": 0,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 11,
+        "memory": {
+          "go_gc_cycles": 2,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 237568,
+          "go_heap_objects_bytes": 3900464,
+          "go_heap_released_bytes": 1277952,
+          "go_heap_unused_bytes": 2350032,
+          "go_last_gc_live_bytes": 2640720,
+          "go_mapped_bytes": 13537280
+        }
+      }
+    },
+    {
+      "stage": "after_one_mib",
+      "elapsedMs": 1424.469,
+      "workingSetMiB": 38.617,
+      "privateUsageMiB": 75.148,
+      "cpuMs": 187.5,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 21,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "last_usage_source": "unavailable",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 21,
+          "cancelled": 0,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 21,
+        "memory": {
+          "go_gc_cycles": 16,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 3383296,
+          "go_heap_objects_bytes": 10308656,
+          "go_heap_released_bytes": 5021696,
+          "go_heap_unused_bytes": 1733584,
+          "go_last_gc_live_bytes": 5992064,
+          "go_mapped_bytes": 26972160
+        }
+      }
+    },
+    {
+      "stage": "after_large_history",
+      "elapsedMs": 1714.734,
+      "workingSetMiB": 53.695,
+      "privateUsageMiB": 90.438,
+      "cpuMs": 281.25,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 26,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "last_usage_source": "unavailable",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 26,
+          "cancelled": 0,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 26,
+        "memory": {
+          "go_gc_cycles": 32,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 7839744,
+          "go_heap_objects_bytes": 21562136,
+          "go_heap_released_bytes": 6070272,
+          "go_heap_unused_bytes": 1752296,
+          "go_last_gc_live_bytes": 14683816,
+          "go_mapped_bytes": 44027904
+        }
+      }
+    },
+    {
+      "stage": "after_continuous",
+      "elapsedMs": 3843.55,
+      "workingSetMiB": 52.176,
+      "privateUsageMiB": 88.742,
+      "cpuMs": 328.125,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 76,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "last_usage_source": "unavailable",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 76,
+          "cancelled": 0,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 76,
+        "memory": {
+          "go_gc_cycles": 33,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 23912448,
+          "go_heap_objects_bytes": 3143872,
+          "go_heap_released_bytes": 7847936,
+          "go_heap_unused_bytes": 2287424,
+          "go_last_gc_live_bytes": 2998176,
+          "go_mapped_bytes": 44027904
+        }
+      }
+    },
+    {
+      "stage": "after_cancellations",
+      "elapsedMs": 4078.116,
+      "workingSetMiB": 52.211,
+      "privateUsageMiB": 88.742,
+      "cpuMs": 328.125,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 81,
+        "failed": 0,
+        "cancelled": 5,
+        "active": false,
+        "last_error": "",
+        "last_usage_source": "unavailable",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 81,
+          "cancelled": 5,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 86,
+        "memory": {
+          "go_gc_cycles": 33,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 22921216,
+          "go_heap_objects_bytes": 3927136,
+          "go_heap_released_bytes": 7847936,
+          "go_heap_unused_bytes": 2462624,
+          "go_last_gc_live_bytes": 2998176,
+          "go_mapped_bytes": 44027904
+        }
+      }
+    },
+    {
+      "stage": "idle_10s",
+      "elapsedMs": 14101.419,
+      "workingSetMiB": 52.211,
+      "privateUsageMiB": 88.742,
+      "cpuMs": 328.125,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 81,
+        "failed": 0,
+        "cancelled": 5,
+        "active": false,
+        "last_error": "",
+        "last_usage_source": "unavailable",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 81,
+          "cancelled": 5,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 86,
+        "memory": {
+          "go_gc_cycles": 33,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 22921216,
+          "go_heap_objects_bytes": 3934176,
+          "go_heap_released_bytes": 7847936,
+          "go_heap_unused_bytes": 2455584,
+          "go_last_gc_live_bytes": 2998176,
+          "go_mapped_bytes": 44027904
+        }
+      }
+    },
+    {
+      "stage": "after_after_idle_recovery",
+      "elapsedMs": 14162.347,
+      "workingSetMiB": 52.227,
+      "privateUsageMiB": 88.742,
+      "cpuMs": 343.75,
+      "diagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "running",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "initialized",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 82,
+        "failed": 0,
+        "cancelled": 5,
+        "active": false,
+        "last_error": "",
+        "last_usage_source": "unavailable",
+        "cleanup": "request_drained",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 82,
+          "cancelled": 5,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 87,
+        "memory": {
+          "go_gc_cycles": 33,
+          "go_goroutines": 46,
+          "go_heap_free_bytes": 22740992,
+          "go_heap_objects_bytes": 4072368,
+          "go_heap_released_bytes": 7847936,
+          "go_heap_unused_bytes": 2464848,
+          "go_last_gc_live_bytes": 2998176,
+          "go_mapped_bytes": 44027904
+        }
+      }
+    }
+  ],
+  "runs": {
+    "session_first_request": {
+      "samples": [
+        {
+          "firstDeltaMs": 13.394,
+          "totalMs": 38.889,
+          "requestBytes": 130
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 13.394,
+          "p95": 13.394
+        },
+        "totalMs": {
+          "p50": 38.889,
+          "p95": 38.889
+        }
+      }
+    },
+    "small": {
+      "samples": [
+        {
+          "firstDeltaMs": 13.631,
+          "totalMs": 39.038,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.635,
+          "totalMs": 46.363,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.909,
+          "totalMs": 27.367,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 24.878,
+          "totalMs": 50.412,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.229,
+          "totalMs": 45.478,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.472,
+          "totalMs": 46.748,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.853,
+          "totalMs": 47.226,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.118,
+          "totalMs": 46.333,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 22.097,
+          "totalMs": 47.675,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.21,
+          "totalMs": 46.477,
+          "requestBytes": 6231
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 21.164,
+          "p95": 24.878
+        },
+        "totalMs": {
+          "p50": 46.42,
+          "p95": 50.412
+        }
+      }
+    },
+    "one_mib": {
+      "samples": [
+        {
+          "firstDeltaMs": 31.701,
+          "totalMs": 57.144,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 27.642,
+          "totalMs": 52.877,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 9.168,
+          "totalMs": 34.694,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 31.809,
+          "totalMs": 57.349,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 10.942,
+          "totalMs": 36.592,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 32.996,
+          "totalMs": 58.151,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 34.691,
+          "totalMs": 59.693,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 46.108,
+          "totalMs": 71.195,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 16.144,
+          "totalMs": 41.134,
+          "requestBytes": 1048663
+        },
+        {
+          "firstDeltaMs": 17.797,
+          "totalMs": 42.834,
+          "requestBytes": 1048663
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 29.6715,
+          "p95": 46.108
+        },
+        "totalMs": {
+          "p50": 55.0105,
+          "p95": 71.195
+        }
+      }
+    },
+    "large_history": {
+      "samples": [
+        {
+          "firstDeltaMs": 19.564,
+          "totalMs": 44.804,
+          "requestBytes": 3081912
+        },
+        {
+          "firstDeltaMs": 38.388,
+          "totalMs": 63.65,
+          "requestBytes": 3081912
+        },
+        {
+          "firstDeltaMs": 12.285,
+          "totalMs": 37.43,
+          "requestBytes": 3081912
+        },
+        {
+          "firstDeltaMs": 25.839,
+          "totalMs": 51.125,
+          "requestBytes": 3081912
+        },
+        {
+          "firstDeltaMs": 12.28,
+          "totalMs": 37.526,
+          "requestBytes": 3081912
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 19.564,
+          "p95": 38.388
+        },
+        "totalMs": {
+          "p50": 44.804,
+          "p95": 63.65
+        }
+      }
+    },
+    "continuous": {
+      "samples": [
+        {
+          "firstDeltaMs": 14.185,
+          "totalMs": 39.374,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.702,
+          "totalMs": 46.08,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 22.686,
+          "totalMs": 48.373,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.171,
+          "totalMs": 45.517,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.276,
+          "totalMs": 45.732,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.502,
+          "totalMs": 46.684,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.352,
+          "totalMs": 47.352,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.28,
+          "totalMs": 26.764,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 24.371,
+          "totalMs": 48.966,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.773,
+          "totalMs": 46.941,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.588,
+          "totalMs": 47.011,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 22.318,
+          "totalMs": 47.807,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.234,
+          "totalMs": 46.29,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.606,
+          "totalMs": 46.232,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.073,
+          "totalMs": 46.452,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.66,
+          "totalMs": 46.184,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.832,
+          "totalMs": 27.233,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 25.452,
+          "totalMs": 50.83,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.242,
+          "totalMs": 46.769,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.25,
+          "totalMs": 26.775,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 0.989,
+          "totalMs": 26.322,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 15.091,
+          "totalMs": 40.213,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.537,
+          "totalMs": 45.904,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.447,
+          "totalMs": 46.106,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.254,
+          "totalMs": 45.822,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.051,
+          "totalMs": 26.382,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 25.007,
+          "totalMs": 50.533,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.685,
+          "totalMs": 46.034,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 0.976,
+          "totalMs": 26.573,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 25.911,
+          "totalMs": 51.432,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.037,
+          "totalMs": 45.763,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 22.852,
+          "totalMs": 48.008,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.526,
+          "totalMs": 47.066,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.993,
+          "totalMs": 46.532,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.808,
+          "totalMs": 46.289,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 22.082,
+          "totalMs": 47.628,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.188,
+          "totalMs": 26.769,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 25.659,
+          "totalMs": 51.19,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.318,
+          "totalMs": 26.276,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.334,
+          "totalMs": 26.733,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 13.831,
+          "totalMs": 39.436,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.653,
+          "totalMs": 27.049,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 25.477,
+          "totalMs": 50.56,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 0.799,
+          "totalMs": 26.211,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 24.642,
+          "totalMs": 50.059,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.843,
+          "totalMs": 46.375,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 21.632,
+          "totalMs": 46.98,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 20.506,
+          "totalMs": 45.711,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 1.229,
+          "totalMs": 26.153,
+          "requestBytes": 6231
+        },
+        {
+          "firstDeltaMs": 25.14,
+          "totalMs": 50.759,
+          "requestBytes": 6231
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 20.6935,
+          "p95": 25.477
+        },
+        "totalMs": {
+          "p50": 46.208,
+          "p95": 50.83
+        }
+      }
+    },
+    "after_idle_recovery": {
+      "samples": [
+        {
+          "firstDeltaMs": 13.742,
+          "totalMs": 39.651,
+          "requestBytes": 6231
+        }
+      ],
+      "summary": {
+        "firstDeltaMs": {
+          "p50": 13.742,
+          "p95": 13.742
+        },
+        "totalMs": {
+          "p50": 39.651,
+          "p95": 39.651
+        }
+      }
+    }
+  },
+  "completed": true,
+  "environment": {
+    "serviceSha256": "5930babb357d9fd374525fa238aa2f0d62479bcc74186481c6d29bd02ed0a9e0",
+    "gomemlimit": "default",
+    "logicalProcessors": 32
+  },
+  "identity": {
+    "account_device_bound": false,
+    "account_id": "",
+    "account_state": "empty",
+    "base_url": "http://127.0.0.1:41896/v1",
+    "engine": "mag-client-spidermonkey-fixture",
+    "listen_port": 41896,
+    "mode": "offline-fixture",
+    "online_models": 0,
+    "protocol": 1,
+    "queue_capacity": 4,
+    "queue_running": 0,
+    "queue_waiting": 0,
+    "service": "ais-companion",
+    "version": "0.5.3"
+  },
+  "firstEngineInitMs": 11.831,
+  "cancellationPairs": [
+    {
+      "cancel": {
+        "firstDeltaMs": 1.366,
+        "requestBytes": 102
+      },
+      "recovery": {
+        "firstDeltaMs": 14.769,
+        "totalMs": 40.368,
+        "requestBytes": 1111
+      },
+      "busyRetries": 0,
+      "cancelToCompletionMs": 40.563
+    },
+    {
+      "cancel": {
+        "firstDeltaMs": 21.186,
+        "requestBytes": 102
+      },
+      "recovery": {
+        "firstDeltaMs": 15.135,
+        "totalMs": 40.81,
+        "requestBytes": 1111
+      },
+      "busyRetries": 0,
+      "cancelToCompletionMs": 40.949
+    },
+    {
+      "cancel": {
+        "firstDeltaMs": 1.157,
+        "requestBytes": 102
+      },
+      "recovery": {
+        "firstDeltaMs": 19.738,
+        "totalMs": 45.109,
+        "requestBytes": 1111
+      },
+      "busyRetries": 0,
+      "cancelToCompletionMs": 45.205
+    },
+    {
+      "cancel": {
+        "firstDeltaMs": 0.67,
+        "requestBytes": 102
+      },
+      "recovery": {
+        "firstDeltaMs": 0.461,
+        "totalMs": 26.149,
+        "requestBytes": 1111
+      },
+      "busyRetries": 0,
+      "cancelToCompletionMs": 26.265
+    },
+    {
+      "cancel": {
+        "firstDeltaMs": 25.162,
+        "requestBytes": 102
+      },
+      "recovery": {
+        "firstDeltaMs": 0.738,
+        "totalMs": 26.043,
+        "requestBytes": 1111
+      },
+      "busyRetries": 0,
+      "cancelToCompletionMs": 26.14
+    }
+  ],
+  "cycleSamples": [
+    {
+      "cycle": 1,
+      "stopMs": 6.267,
+      "exit": 0,
+      "finalDiagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "stopped",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "context_closed",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 82,
+        "failed": 0,
+        "cancelled": 5,
+        "active": false,
+        "last_error": "",
+        "last_usage_source": "unavailable",
+        "cleanup": "engine_released",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 82,
+          "cancelled": 5,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 87,
+        "memory": {
+          "go_gc_cycles": 33,
+          "go_goroutines": 41,
+          "go_heap_free_bytes": 22724608,
+          "go_heap_objects_bytes": 4079760,
+          "go_heap_released_bytes": 7847936,
+          "go_heap_unused_bytes": 2473840,
+          "go_last_gc_live_bytes": 2998176,
+          "go_mapped_bytes": 44027904
+        }
+      }
+    },
+    {
+      "cycle": 2,
+      "readyMs": 31.256,
+      "stopMs": 6.271,
+      "exit": 0,
+      "finalDiagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "stopped",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "context_closed",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 1,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "last_usage_source": "unavailable",
+        "cleanup": "engine_released",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 1,
+          "cancelled": 0,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 1,
+        "memory": {
+          "go_gc_cycles": 2,
+          "go_goroutines": 41,
+          "go_heap_free_bytes": 606208,
+          "go_heap_objects_bytes": 2758488,
+          "go_heap_released_bytes": 2514944,
+          "go_heap_unused_bytes": 1951912,
+          "go_last_gc_live_bytes": 2650136,
+          "go_mapped_bytes": 13815808
+        }
+      }
+    },
+    {
+      "cycle": 3,
+      "readyMs": 24.716,
+      "stopMs": 4.895,
+      "exit": 0,
+      "finalDiagnostics": {
+        "service": "ais-companion",
+        "version": "0.5.3",
+        "core_version": "Mag v0.3.16 / SpiderMonkey v158.0.1-aistudio2api.2",
+        "abi": "amd64",
+        "engine": "mag-client-spidermonkey-fixture",
+        "mode": "offline-fixture",
+        "state": "stopped",
+        "base_url": "http://127.0.0.1:41896/v1",
+        "listen_port": 41896,
+        "spidermonkey": "context_closed",
+        "request_path": "mag-client-spidermonkey-fixture",
+        "successful": 1,
+        "failed": 0,
+        "cancelled": 0,
+        "active": false,
+        "last_error": "",
+        "last_usage_source": "unavailable",
+        "cleanup": "engine_released",
+        "fixture_session_active": false,
+        "account_state": "empty",
+        "account_device_bound": false,
+        "online_models": 0,
+        "queue": {
+          "running": 0,
+          "queued": 0,
+          "max_queue_size": 4,
+          "queue_timeout_ms": 60000,
+          "current_run_duration_ms": 0,
+          "oldest_wait_duration_ms": 0,
+          "completed": 1,
+          "cancelled": 0,
+          "timed_out": 0,
+          "rejected_full": 0
+        },
+        "proxy": {
+          "mode": "system",
+          "has_auth": false,
+          "effective_mode": "direct"
+        },
+        "history_count": 1,
+        "memory": {
+          "go_gc_cycles": 2,
+          "go_goroutines": 41,
+          "go_heap_free_bytes": 712704,
+          "go_heap_objects_bytes": 2817216,
+          "go_heap_released_bytes": 6643712,
+          "go_heap_unused_bytes": 1884992,
+          "go_last_gc_live_bytes": 2697120,
+          "go_mapped_bytes": 17477632
+        }
+      }
+    }
+  ]
+}

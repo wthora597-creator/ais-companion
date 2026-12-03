@@ -11,10 +11,22 @@ import (
 type UsageSource string
 
 const (
-	UsageSourceUnavailable UsageSource = ""
+	UsageSourceUnavailable UsageSource = "unavailable"
 	UsageSourceUpstream    UsageSource = "upstream"
 	UsageSourceEstimated   UsageSource = "estimated"
 )
+
+// NormalizeUsageSource returns "upstream", "estimated", or "unavailable".
+func NormalizeUsageSource(src UsageSource) string {
+	switch src {
+	case UsageSourceUpstream:
+		return string(UsageSourceUpstream)
+	case UsageSourceEstimated:
+		return string(UsageSourceEstimated)
+	default:
+		return string(UsageSourceUnavailable)
+	}
+}
 
 // SchemaMode describes how a structured-output response_format is enforced.
 type SchemaMode string

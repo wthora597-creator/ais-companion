@@ -227,7 +227,9 @@ func TestCancelAndStopDrain(t *testing.T) {
 	engine := &heldEngine{exit: make(chan struct{}, 2), close: make(chan struct{})}
 	key := pairingKey(t)
 	factory := func() (core.Generator, error) { return engine, nil }
-	s, err := start("127.0.0.1:0", key, factory)
+	s, err := startWithOptions("127.0.0.1:0", key, factory, Options{
+		Scheduler: SchedulerConfig{MaxQueueSize: 0, QueueTimeout: 5 * time.Second},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

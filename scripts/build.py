@@ -13,7 +13,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".work"
 DIST = ROOT / "dist"
-VERSION = "0.5.2"
+VERSION = "0.5.3"
 MAG = "3a85bded75697e23025a9ac7875b27005d7732e2"
 SPIDERMONKEY = "v158.0.1-aistudio2api.2"
 WEBP = "v1.6.0-aistudio2api.1"
@@ -120,7 +120,7 @@ def build_windows(args, *, service_only=False):
         "/reference:System.Drawing.dll", "/reference:System.Web.Extensions.dll",
         f"/out:{output / 'AIS Companion.exe'}", *sorted((ROOT / "windows").glob("*.cs")))
     for name in ("Install.ps1", "Uninstall.ps1", "Update.ps1"):
-        content = (ROOT / "windows" / name).read_text(encoding="utf-8")
+        content = (ROOT / "windows" / name).read_text(encoding="utf-8-sig")
         (output / name).write_text(content, encoding="utf-8-sig")
     shutil.copyfile(mag / "LICENSE", output / "LICENSE-upstream.txt")
     payload = ["AIS Companion.exe", "ais-service.exe", "Uninstall.ps1", "Update.ps1", "LICENSE-upstream.txt"]
@@ -263,7 +263,7 @@ def main():
     parser.add_argument("--mag-library", type=Path, help="Shared library output from build-android-mag.sh")
     parser.add_argument("--mag-abi", choices=("arm64-v8a","x86_64"), default="arm64-v8a")
     parser.add_argument("--mag-cxx-runtime", type=Path, help="Matching r30 NDK libc++_shared.so")
-    parser.add_argument("--version-code", type=int, default=8)
+    parser.add_argument("--version-code", type=int, default=9)
     parser.add_argument("--version-name", default=VERSION)
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True)

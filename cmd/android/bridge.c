@@ -29,6 +29,18 @@ Java_app_ais_local_companion_CompanionService_startNative(
     return status;
 }
 
+JNIEXPORT jint JNICALL
+Java_app_ais_local_companion_CompanionService_startConfigNative(
+    JNIEnv *env, jclass cls, jstring configJson
+) {
+    if (configJson == NULL) return 1;
+    const char *value = (*env)->GetStringUTFChars(env, configJson, NULL);
+    if (value == NULL) return 1;
+    jint status = aisStartConfig((char *)value);
+    (*env)->ReleaseStringUTFChars(env, configJson, value);
+    return status;
+}
+
 JNIEXPORT void JNICALL
 Java_app_ais_local_companion_CompanionService_setFixtureSessionNative(JNIEnv *env, jclass cls, jlong expiresAtMillis) {
     aisSetFixtureSession((long long)expiresAtMillis);
@@ -46,6 +58,30 @@ Java_app_ais_local_companion_CompanionService_diagnosticsNative(JNIEnv *env, jcl
     jbyteArray result = (*env)->NewByteArray(env, length);
     if (result != NULL) (*env)->SetByteArrayRegion(env, result, 0, length, (jbyte *)report);
     free(report);
+    return result;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_ais_local_companion_CompanionService_controlNative(JNIEnv *env, jclass cls, jbyteArray input) {
+    jsize length = input == NULL ? 0 : (*env)->GetArrayLength(env, input);
+    jbyte *data = length == 0 ? NULL : (*env)->GetByteArrayElements(env, input, NULL);
+    if (length != 0 && data == NULL) return NULL;
+    char *reply = aisControl(data, length);
+    if (data != NULL) (*env)->ReleaseByteArrayElements(env, input, data, JNI_ABORT);
+    jsize outLen = (jsize)strlen(reply);
+    jbyteArray result = (*env)->NewByteArray(env, outLen);
+    if (result != NULL) (*env)->SetByteArrayRegion(env, result, 0, outLen, (jbyte *)reply);
+    free(reply);
+    return result;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_app_ais_local_companion_CompanionService_pollEventsNative(JNIEnv *env, jclass cls) {
+    char *events = aisPollEvents();
+    jsize length = (jsize)strlen(events);
+    jbyteArray result = (*env)->NewByteArray(env, length);
+    if (result != NULL) (*env)->SetByteArrayRegion(env, result, 0, length, (jbyte *)events);
+    free(events);
     return result;
 }
 

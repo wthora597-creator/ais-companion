@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$KeepPairing,
     [string]$ProgramsDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'),
     [string]$DataDirectory = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AIS Companion Prototype'),
@@ -89,6 +89,13 @@ try {
             $shell = New-Object -ComObject WScript.Shell
             if ($shell.CreateShortcut($shortcutPath).TargetPath -eq $launcher) { Remove-WithRetry $shortcutPath }
         }
+        $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        if (Test-Path -LiteralPath $runKey) {
+            $autoVal = (Get-ItemProperty -LiteralPath $runKey -Name 'AISCompanion' -ErrorAction SilentlyContinue).AISCompanion
+            if ($autoVal -and $autoVal.IndexOf($launcher, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                Remove-ItemProperty -LiteralPath $runKey -Name 'AISCompanion' -ErrorAction SilentlyContinue
+            }
+        }
     }
 
     if (Test-Path -LiteralPath $DataDirectory) {
@@ -96,11 +103,21 @@ try {
         if (!$data.PSIsContainer -or ($data.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw 'The companion data directory must be a local directory.'
         }
-        $stateFiles = @('offline-account.dpapi','offline-account.dpapi.new','managed-account.dpapi','managed-account.dpapi.new')
+        $stateFiles = @(
+            'offline-account.dpapi','offline-account.dpapi.new',
+            'managed-account.dpapi','managed-account.dpapi.new',
+            'accounts-v2.json','accounts-v2.json.new',
+            'app-config.json','app-config.json.new',
+            'network-config.dpapi','network-config.dpapi.new'
+        )
         if (!$KeepPairing) { $stateFiles += 'pairing.dpapi' }
         foreach ($name in $stateFiles) {
             $path = Join-Path $DataDirectory $name
             if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-WithRetry $path }
+        }
+        $accountsDir = Join-Path $DataDirectory 'accounts'
+        if (Test-Path -LiteralPath $accountsDir -PathType Container) {
+            Remove-Item -LiteralPath $accountsDir -Recurse -Force -ErrorAction SilentlyContinue
         }
         if (!$KeepPairing) {
             Get-ChildItem -LiteralPath $DataDirectory -File -Force | Where-Object {

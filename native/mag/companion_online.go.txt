@@ -154,6 +154,55 @@ func CompanionModelSupportsTools(model Model) bool {
 	return supported
 }
 
+// CompanionModelDisplayName returns a human-readable model display name.
+func CompanionModelDisplayName(model Model) string {
+	if name := strings.TrimSpace(model.Name); name != "" {
+		return name
+	}
+	return model.ID
+}
+
+// CompanionModelSupportsStructuredOutput reports whether the model declares
+// structured JSON output support (defaults to true unless explicitly false).
+func CompanionModelSupportsStructuredOutput(model Model) bool {
+	if model.Capabilities == nil {
+		return true
+	}
+	for _, key := range []string{"structured_outputs", "response_schema", "json_mode"} {
+		if v, exists := model.Capabilities[key]; exists {
+			return v
+		}
+	}
+	return true
+}
+
+// CompanionModelSupportsThinking reports whether the model declares thinking support.
+func CompanionModelSupportsThinking(model Model) bool {
+	if len(model.ThinkingLevels) > 0 || model.ThinkingBudget != nil {
+		return true
+	}
+	if model.Capabilities != nil {
+		for _, key := range []string{"thinking", "reasoning", "thought_summaries"} {
+			if v, exists := model.Capabilities[key]; exists {
+				return v
+			}
+		}
+	}
+	return false
+}
+
+// CompanionClearModelTurns wipes all retained Playground modelTurnHistory and
+// turn tokens inside client so cleared or switched accounts never reuse prior turns.
+func CompanionClearModelTurns(client *Client) {
+	if client == nil || client.turns == nil {
+		return
+	}
+	client.turns.mu.Lock()
+	defer client.turns.mu.Unlock()
+	clear(client.turns.entries)
+	client.turns.order.Init()
+}
+
 // CompanionFilterChatModels selects text/chat generation models from a live
 // ListModels catalog while preserving upstream order.
 func CompanionFilterChatModels(models []Model) []Model {
@@ -214,6 +263,36 @@ func CompanionIsAuthError(err error) bool {
 // CompanionIsRestrictedError reports whether err indicates Google restricted the account.
 func CompanionIsRestrictedError(err error) bool {
 	return err != nil && RestrictionDenial(err) != nil
+}
+
+// CompanionIsModelPermissionError reports whether err is a model-scoped 403 /
+// PERMISSION_DENIED error rather than an account-wide restriction or auth expiry.
+func CompanionIsModelPermissionError(err error) bool {
+	if err == nil || CompanionIsAuthError(err) || CompanionIsRestrictedError(err) {
+		return false
+	}
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) {
+		return rpcErr.HTTPStatus() == http.StatusForbidden || rpcErr.Code == 7
+	}
+	return false
+}
+
+// CompanionIsProxyError reports whether err originates from an unreachable or
+// rejected outbound proxy connection.
+func CompanionIsProxyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, camoufoxnative.ErrProxyUnreachable) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "proxyconnect") ||
+		strings.Contains(lower, "socks5") ||
+		strings.Contains(lower, "代理不可达") ||
+		strings.Contains(lower, "代理协议") ||
+		strings.Contains(lower, "代理 url")
 }
 
 // CompanionIsQuotaError reports whether err indicates upstream rate-limiting or quota exhaustion.

@@ -8,20 +8,26 @@ import (
 
 const Model = "ais-offline"
 const SessionFixtureModel = "ais-session-fixture"
+const DefaultPort = 41891
 const Address = "127.0.0.1:41891"
-const Version = "0.5.2"
+const Version = "0.5.3"
 
 var (
-	ErrQuota              = errors.New("upstream quota exceeded")
-	ErrNetwork            = errors.New("upstream network error")
-	ErrContextOverflow    = errors.New("input exceeds model context limit")
-	ErrModelNotFound      = errors.New("model not available in catalog")
-	ErrUpstream           = errors.New("upstream generation error")
-	ErrInvalidInput       = errors.New("invalid protocol input")
-	ErrUnsupportedFeature = errors.New("unsupported protocol feature")
-	ErrContentBlocked     = errors.New("content blocked by upstream policy")
-	ErrStreamInterrupted  = errors.New("upstream stream interrupted")
-	ErrAbnormalFinish     = errors.New("upstream abnormal generation finish")
+	ErrQuota                       = errors.New("upstream quota exceeded")
+	ErrNetwork                     = errors.New("upstream network error")
+	ErrContextOverflow             = errors.New("input exceeds model context limit")
+	ErrModelNotFound               = errors.New("model not available in catalog")
+	ErrModelPermissionDenied       = errors.New("model permission denied")
+	ErrUpstream                    = errors.New("upstream generation error")
+	ErrInvalidInput                = errors.New("invalid protocol input")
+	ErrUnsupportedFeature          = errors.New("unsupported protocol feature")
+	ErrStructuredOutputUnsupported = errors.New("structured output not supported")
+	ErrToolCall                    = errors.New("tool call execution error")
+	ErrContentBlocked              = errors.New("content blocked by upstream policy")
+	ErrStreamInterrupted           = errors.New("upstream stream interrupted")
+	ErrAbnormalFinish              = errors.New("upstream abnormal generation finish")
+	ErrProxyConfig                 = errors.New("invalid proxy configuration")
+	ErrProxyConnect                = errors.New("proxy connection failed")
 )
 
 // UpstreamError wraps ErrUpstream (or a more specific sentinel) with a strictly

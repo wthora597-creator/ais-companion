@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 	_ "time/tzdata"
 
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/core"
@@ -38,12 +40,18 @@ func main() {
 		}
 		return
 	}
+
 	var settings struct {
-		PairingKey           string `json:"pairingKey"`
-		Listen               string `json:"listen"`
-		FixtureSessionExpiry int64  `json:"fixtureSessionExpiry"`
-		CacheDir             string `json:"cacheDir"`
-		Proxy                string `json:"proxy"`
+		PairingKey           string           `json:"pairingKey"`
+		Listen               string           `json:"listen"`
+		ListenPort           int              `json:"listenPort"`
+		FixtureSessionExpiry int64            `json:"fixtureSessionExpiry"`
+		CacheDir             string           `json:"cacheDir"`
+		Proxy                string           `json:"proxy"`
+		ProxyConfig          core.ProxyConfig `json:"proxyConfig"`
+		MaxQueueSize         *int             `json:"maxQueueSize"`
+		QueueTimeoutMs       *int64           `json:"queueTimeoutMs"`
+		EventsSubscribe      bool             `json:"eventsSubscribe"`
 	}
 	owner := bufio.NewReader(os.Stdin)
 	line, err := owner.ReadSlice('\n')
@@ -52,8 +60,21 @@ func main() {
 		os.Exit(1)
 	}
 	if settings.Listen == "" {
-		settings.Listen = core.Address
+		if settings.ListenPort > 0 {
+			settings.Listen = fmt.Sprintf("127.0.0.1:%d", settings.ListenPort)
+		} else {
+			settings.Listen = core.Address
+		}
 	}
+
+	schedCfg := localapi.DefaultSchedulerConfig()
+	if settings.MaxQueueSize != nil {
+		schedCfg.MaxQueueSize = *settings.MaxQueueSize
+	}
+	if settings.QueueTimeoutMs != nil && *settings.QueueTimeoutMs > 0 {
+		schedCfg.QueueTimeout = time.Duration(*settings.QueueTimeoutMs) * time.Millisecond
+	}
+
 	var stdoutMu sync.Mutex
 	emitLine := func(format string, args ...any) {
 		stdoutMu.Lock()
@@ -66,14 +87,52 @@ func main() {
 		}
 		return 0
 	}
+
+	var readyEmitted atomic.Bool
+	var eventCh chan string
+	var eventDone chan struct{}
+	if settings.EventsSubscribe {
+		eventCh = make(chan string, 64)
+		eventDone = make(chan struct{})
+		go func() {
+			defer close(eventDone)
+			for msg := range eventCh {
+				emitLine("%s", msg)
+			}
+		}()
+	}
+	enqueueEvent := func(line string) {
+		if eventCh == nil || !readyEmitted.Load() {
+			return
+		}
+		select {
+		case eventCh <- line:
+		default:
+			// Drop oldest-style overflow rather than ever blocking request scheduling.
+		}
+	}
+
 	server, err := localapi.StartWithOptions(settings.Listen, settings.PairingKey, localapi.Options{
 		FixtureSessionExpiry: settings.FixtureSessionExpiry,
 		Runtime: core.RuntimeConfig{
-			CacheDir: settings.CacheDir,
-			Proxy:    settings.Proxy,
+			CacheDir:    settings.CacheDir,
+			Proxy:       settings.Proxy,
+			ProxyConfig: settings.ProxyConfig,
 		},
+		Scheduler: schedCfg,
 		OnAccountChange: func(snap localapi.AccountSnapshot) {
+			if !readyEmitted.Load() {
+				return
+			}
 			emitLine("account_status %s %d %d", snap.State, snap.ModelCount, boolFlag(snap.DeviceBound))
+		},
+		OnEvent: func(evt localapi.ControlEvent) {
+			if !settings.EventsSubscribe || !readyEmitted.Load() {
+				return
+			}
+			if body, merr := json.Marshal(evt); merr == nil {
+				enqueueEvent("ctrl_event " + string(body))
+			}
 		},
 	})
 	if err != nil {
@@ -81,20 +140,30 @@ func main() {
 		os.Exit(1)
 	}
 	emitLine("ready %s", server.BaseURL())
+	readyEmitted.Store(true)
 	emitDiagnostic := func() {
 		body, err := json.Marshal(server.Diagnostics())
 		if err == nil {
 			emitLine("diagnostics %s", body)
 		}
 	}
+
 	ownerClosed := make(chan struct{})
 	go func() {
 		defer close(ownerClosed)
 		commands := bufio.NewScanner(owner)
-		commands.Buffer(make([]byte, 4096), base64.StdEncoding.EncodedLen(core.MaxAccountBytes)+128)
+		commands.Buffer(make([]byte, 4096), base64.StdEncoding.EncodedLen(core.MaxAccountBytes)+4096)
 		for commands.Scan() {
 			line := commands.Bytes()
 			switch {
+			case bytes.HasPrefix(line, []byte("ctrl ")):
+				raw := append([]byte(nil), line[len("ctrl "):]...)
+				resp := server.HandleControl(raw)
+				clear(raw)
+				clear(line)
+				if body, merr := json.Marshal(resp); merr == nil {
+					emitLine("ctrl_reply %s", body)
+				}
 			case bytes.HasPrefix(line, []byte("account_load ")):
 				raw := line[len("account_load "):]
 				payload := make([]byte, base64.StdEncoding.DecodedLen(len(raw)))
@@ -126,6 +195,7 @@ func main() {
 			}
 		}
 	}()
+
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
 	defer signal.Stop(sig)
@@ -134,5 +204,10 @@ func main() {
 	case <-sig:
 	}
 	server.Stop()
+	readyEmitted.Store(false)
+	if eventCh != nil {
+		close(eventCh)
+		<-eventDone
+	}
 	emitDiagnostic()
 }

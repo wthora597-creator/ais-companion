@@ -4,6 +4,7 @@ import (
 	"errors"
 	"runtime"
 	"runtime/metrics"
+	"time"
 
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/core"
 )
@@ -14,6 +15,8 @@ func StartErrorCode(err error) string {
 		return "invalid_settings"
 	case errors.Is(err, ErrPortUnavailable):
 		return "port_unavailable"
+	case errors.Is(err, core.ErrProxyConfig):
+		return "proxy_config_error"
 	default:
 		return "core_initialization_failed"
 	}
@@ -22,28 +25,45 @@ func StartErrorCode(err error) string {
 // Diagnostic is an allowlist. Request content, credentials, and underlying
 // error strings must never be added to this snapshot.
 type Diagnostic struct {
-	Service              string            `json:"service"`
-	Version              string            `json:"version"`
-	CoreVersion          string            `json:"core_version"`
-	ABI                  string            `json:"abi"`
-	Engine               string            `json:"engine"`
-	Mode                 string            `json:"mode"`
-	State                string            `json:"state"`
-	SpiderMonkey         string            `json:"spidermonkey"`
-	RequestPath          string            `json:"request_path"`
-	Successful           uint64            `json:"successful"`
-	Failed               uint64            `json:"failed"`
-	Cancelled            uint64            `json:"cancelled"`
-	Active               bool              `json:"active"`
-	LastError            string            `json:"last_error"`
-	LastUsageSource      string            `json:"last_usage_source,omitempty"`
-	LastSchemaMode       string            `json:"last_schema_mode,omitempty"`
-	Cleanup              string            `json:"cleanup"`
-	FixtureSessionActive bool              `json:"fixture_session_active"`
-	AccountState         string            `json:"account_state"`
-	AccountDeviceBound   bool              `json:"account_device_bound"`
-	OnlineModels         int               `json:"online_models"`
-	Memory               map[string]uint64 `json:"memory,omitempty"`
+	Service              string                   `json:"service"`
+	Version              string                   `json:"version"`
+	CoreVersion          string                   `json:"core_version"`
+	ABI                  string                   `json:"abi"`
+	Engine               string                   `json:"engine"`
+	Mode                 string                   `json:"mode"`
+	State                string                   `json:"state"`
+	BaseURL              string                   `json:"base_url,omitempty"`
+	ListenPort           int                      `json:"listen_port,omitempty"`
+	SpiderMonkey         string                   `json:"spidermonkey"`
+	RequestPath          string                   `json:"request_path"`
+	Successful           uint64                   `json:"successful"`
+	Failed               uint64                   `json:"failed"`
+	Cancelled            uint64                   `json:"cancelled"`
+	Active               bool                     `json:"active"`
+	LastError            string                   `json:"last_error"`
+	LastErrorExplanation *ErrorExplanation        `json:"last_error_explanation,omitempty"`
+	LastUsageSource      string                   `json:"last_usage_source,omitempty"`
+	LastSchemaMode       string                   `json:"last_schema_mode,omitempty"`
+	Cleanup              string                   `json:"cleanup"`
+	FixtureSessionActive bool                     `json:"fixture_session_active"`
+	AccountID            string                   `json:"account_id,omitempty"`
+	AccountState         string                   `json:"account_state"`
+	AccountDeviceBound   bool                     `json:"account_device_bound"`
+	SessionRiskHint      string                   `json:"session_risk_hint,omitempty"`
+	OnlineModels         int                      `json:"online_models"`
+	Queue                *QueueSnapshot           `json:"queue,omitempty"`
+	Proxy                *core.RedactedProxyConfig `json:"proxy,omitempty"`
+	HistoryCount         int                      `json:"history_count"`
+	Memory               map[string]uint64        `json:"memory,omitempty"`
+}
+
+// DiagnosticExport is the full redacted payload returned for user diagnostic
+// export (strictly free of prompts, outputs, cookies, tokens, and proxy auth).
+type DiagnosticExport struct {
+	ExportedAtMs int64                 `json:"exported_at_ms"`
+	Diagnostic   Diagnostic            `json:"diagnostic"`
+	Models       []ModelRecord         `json:"models,omitempty"`
+	History      []RequestHistoryEntry `json:"history,omitempty"`
 }
 
 // IdleDiagnostics identifies this build even if the engine has not started.
@@ -65,6 +85,7 @@ func IdleDiagnostics() Diagnostic {
 		Service: "ais-companion", Version: core.Version, CoreVersion: core.VersionDescription,
 		ABI: abi, Engine: core.EngineName, Mode: "offline-fixture", State: "stopped", SpiderMonkey: spiderMonkey,
 		RequestPath: "none", Cleanup: "not_started", AccountState: string(core.AccountEmpty),
+		ListenPort: core.DefaultPort, BaseURL: "http://" + core.Address + "/v1",
 	}
 }
 
@@ -72,10 +93,15 @@ func (s *Service) Diagnostics() Diagnostic {
 	s.diagMu.Lock()
 	snapshot := s.diag
 	s.diagMu.Unlock()
+
+	snapshot.BaseURL = s.BaseURL()
+	snapshot.ListenPort = s.Port()
 	snapshot.FixtureSessionActive = s.fixtureSessionContext() != nil
 	acct := s.AccountInfo()
+	snapshot.AccountID = acct.AccountID
 	snapshot.AccountState = string(acct.State)
 	snapshot.AccountDeviceBound = acct.DeviceBound
+	snapshot.SessionRiskHint = acct.SessionRiskHint
 	if acct.Online {
 		snapshot.OnlineModels = acct.ModelCount
 		snapshot.Mode = "online"
@@ -83,6 +109,22 @@ func (s *Service) Diagnostics() Diagnostic {
 		snapshot.OnlineModels = 0
 		snapshot.Mode = "offline-fixture"
 	}
+	if s.scheduler != nil {
+		q := s.scheduler.Snapshot()
+		snapshot.Queue = &q
+		snapshot.Active = q.Running > 0
+	}
+	rtCfg := s.currentRuntimeConfig()
+	proxySnap := core.RedactProxyConfig(effectiveProxyConfig(rtCfg))
+	snapshot.Proxy = &proxySnap
+	if s.history != nil {
+		snapshot.HistoryCount = s.history.Count()
+	}
+	if snapshot.LastError != "" {
+		exp := ExplainError(snapshot.LastError)
+		snapshot.LastErrorExplanation = &exp
+	}
+
 	samples := []metrics.Sample{
 		{Name: "/memory/classes/heap/objects:bytes"},
 		{Name: "/memory/classes/heap/free:bytes"},
@@ -105,7 +147,27 @@ func (s *Service) Diagnostics() Diagnostic {
 	return snapshot
 }
 
-func (s *Service) recordCompletion(code string, release bool) {
+// ExportRedactedDiagnostics returns a credential-free export bundle containing
+// current diagnostics, model statuses, and recent metadata-only request history.
+func (s *Service) ExportRedactedDiagnostics() DiagnosticExport {
+	diag := s.Diagnostics()
+	var models []ModelRecord
+	if s.models != nil && diag.AccountID != "" {
+		models = s.models.List(diag.AccountID, time.Now())
+	}
+	var history []RequestHistoryEntry
+	if s.history != nil {
+		history = s.history.List(DefaultHistoryLimit)
+	}
+	return DiagnosticExport{
+		ExportedAtMs: time.Now().UnixMilli(),
+		Diagnostic:   diag,
+		Models:       models,
+		History:      history,
+	}
+}
+
+func (s *Service) recordCompletion(code string, hadLease bool) {
 	s.diagMu.Lock()
 	switch code {
 	case "":
@@ -116,14 +178,23 @@ func (s *Service) recordCompletion(code string, release bool) {
 		s.diag.Failed++
 		s.diag.LastError = code
 	}
-	if release {
+	if hadLease {
 		s.diag.Active = false
 		if s.diag.State == "running" {
 			s.diag.Cleanup = "request_drained"
 		}
 	}
 	s.diagMu.Unlock()
-	if release {
-		<-s.active
+}
+
+func effectiveProxyConfig(rt core.RuntimeConfig) core.ProxyConfig {
+	if rt.ProxyConfig.Mode != "" || rt.ProxyConfig.Host != "" || rt.ProxyConfig.SystemProxyHint != "" {
+		return rt.ProxyConfig.Normalized()
 	}
+	if rt.Proxy != "" {
+		if parsed, err := core.ParseProxyURL(rt.Proxy); err == nil {
+			return parsed
+		}
+	}
+	return core.DefaultProxyConfig()
 }
