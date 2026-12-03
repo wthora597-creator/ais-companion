@@ -35,12 +35,16 @@ public final class OfflineProbe extends Instrumentation {
     private boolean pairingOnly;
     private String mode;
     private String idleSamples;
+    private String cookieFile;
+    private String cookieB64;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         expectedEngine = args.getString("engine", "mag-receive-fixture");
         mode = args.getString("mode", "lifecycle");
         idleSamples = args.getString("idle_seconds", "60,300,600,900");
+        cookieFile = args.getString("cookie_file", "");
+        cookieB64 = args.getString("cookie_b64", "");
         pairingOnly = "pairing-fingerprint".equals(mode);
         start();
     }
@@ -629,6 +633,32 @@ public final class OfflineProbe extends Instrumentation {
     }
 
     private void testOnlineProtocol(Bundle result) throws Exception {
+        String importedState = "none";
+        if (cookieB64 != null && !cookieB64.isEmpty()) {
+            byte[] raw = android.util.Base64.decode(cookieB64, android.util.Base64.DEFAULT);
+            cookieB64 = "";
+            try {
+                importedState = managedResult(done -> CompanionService.importManagedAccount(app, ctx -> raw, done));
+                result.putString("importedState", importedState);
+            } finally {
+                Arrays.fill(raw, (byte) 0);
+            }
+        } else if (cookieFile != null && !cookieFile.isEmpty()) {
+            File cf = new File(cookieFile);
+            if (cf.exists() && cf.canRead()) {
+                byte[] raw = Files.readAllBytes(cf.toPath());
+                cf.delete();
+                try {
+                    importedState = managedResult(done -> CompanionService.importManagedAccount(app, ctx -> raw, done));
+                    result.putString("importedState", importedState);
+                } finally {
+                    Arrays.fill(raw, (byte) 0);
+                }
+            } else {
+                importedState = "unreadable_or_missing:" + cf.exists() + "/" + cf.canRead();
+                result.putString("importedState", importedState);
+            }
+        }
         // Ensure foreground service is running and wait for saved real Google account to reach online_ready.
         command(CompanionService.START);
         check(waitForHealth(true).contains("0.5.3"), "service did not report version 0.5.3");
@@ -640,10 +670,16 @@ public final class OfflineProbe extends Instrumentation {
             String st = health.optString("account_state", "");
             if ("online_ready".equals(st) && health.optInt("online_models", 0) > 0) break;
             if ("expired".equals(st) || "restricted".equals(st)) {
-                throw new IllegalStateException("online account not ready: state=" + st);
+                String diagDetail = "";
+                try {
+                    JSONObject d = remoteDiagnostics(PairingVault.getOrCreate(app));
+                    diagDetail = " last_error=" + d.optString("last_error") + " last_error_code=" + d.optString("last_error_code")
+                        + " account_device_bound=" + d.optBoolean("account_device_bound");
+                } catch (Exception ignored) {}
+                throw new IllegalStateException("online account not ready: state=" + st + " importedState=" + importedState + diagDetail);
             }
             if ("empty".equals(st) && SystemClock.elapsedRealtime() - startWait > 8000) {
-                throw new IllegalStateException("online account stayed empty after 8s: vaultExists=" + ManagedAccountVault.exists(app));
+                throw new IllegalStateException("online account stayed empty after 8s: vaultExists=" + ManagedAccountVault.exists(app) + " importedState=" + importedState);
             }
             SystemClock.sleep(1000);
         }
@@ -664,17 +700,27 @@ public final class OfflineProbe extends Instrumentation {
         result.putInt("googleModelCount", googleModels.size());
         result.putString("googleModels", String.join(",", googleModels));
 
-        // Pick primary and secondary distinct live models from catalog (prefer fast + pro/thinking models).
+        // Pick primary and secondary distinct live models from catalog (prefer callable fast + pro/thinking models).
         String[] preferred = new String[] {
-            "gemini-3.8-flash", "gemini-2.5-flash", "gemini-3-flash-preview",
-            "gemini-2.5-pro", "gemini-3.1-pro-preview", "gemini-flash-latest"
+            "gemini-3.8-flash", "gemini-flash-latest", "gemini-3-flash-preview",
+            "gemini-3.1-pro-preview", "gemini-pro-latest", "gemini-3.5-flash-lite"
         };
         java.util.List<String> targets = new java.util.ArrayList<>();
         for (String p : preferred) {
             if (googleModels.contains(p)) targets.add(p);
         }
         if (targets.isEmpty()) targets.add(googleModels.get(0));
+        // Probe for first callable model so a single PERMISSION_DENIED model does not abort the suite.
         String primary = targets.get(0);
+        for (String cand : targets) {
+            SystemClock.sleep(3000);
+            String probeRaw = readRawOnline("/v1/chat/completions", key,
+                "{\"model\":\"" + cand + "\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"回复OK\"}]}", 90000);
+            if (probeRaw.contains(" 200 ")) {
+                primary = cand;
+                break;
+            }
+        }
         result.putString("primaryModel", primary);
 
         JSONObject summary = new JSONObject();
@@ -692,9 +738,9 @@ public final class OfflineProbe extends Instrumentation {
         chatReq.put("max_tokens", 256);
         chatReq.put("stream_options", new JSONObject().put("include_usage", true));
         chatReq.put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "请用一句话回复：你好，我是酒馆测试。")));
-        String streamChatRaw = readRawOnline("/v1/chat/completions", key, chatReq.toString(), 90000);
+        String streamChatRaw = readRawOnlinePaced("/v1/chat/completions", key, chatReq.toString(), 90000);
         JSONObject streamChatParsed = parseSSE(streamChatRaw);
-        check(streamChatParsed.optBoolean("done"), "normal stream missing [DONE]");
+        check(streamChatParsed.optBoolean("done"), "normal stream missing [DONE]: " + snippet(streamChatRaw));
         check(streamChatParsed.optString("content").length() > 0, "normal stream empty content");
         summary.put("normalStream", new JSONObject()
             .put("model", primary)
@@ -730,10 +776,10 @@ public final class OfflineProbe extends Instrumentation {
                 .put(new JSONObject().put("role", "system").put("content", "你是酒馆主持人，必须调用 render_tavern_scene 提交回合。"))
                 .put(new JSONObject().put("role", "user").put("content", "主角推开雨夜酒馆木门，请输出一段约80字中文描写并调用工具。")));
 
-        String toolStreamRaw = readRawOnline("/v1/chat/completions", key, toolReq.toString(), 90000);
+        String toolStreamRaw = readRawOnlinePaced("/v1/chat/completions", key, toolReq.toString(), 90000);
         JSONObject toolParsed = parseSSE(toolStreamRaw);
         JSONArray calls = toolParsed.optJSONArray("tool_calls");
-        check(toolParsed.optBoolean("done"), "tool stream missing [DONE]");
+        check(toolParsed.optBoolean("done"), "tool stream missing [DONE]: " + snippet(toolStreamRaw));
         check("tool_calls".equals(toolParsed.optString("finish_reason")), "expected finish_reason=tool_calls, got " + toolParsed.optString("finish_reason"));
         check(calls != null && calls.length() >= 1, "no tool calls received");
         JSONObject firstCall = calls.getJSONObject(0);
@@ -771,15 +817,15 @@ public final class OfflineProbe extends Instrumentation {
             .put("tools", new JSONArray().put(tavernTool))
             .put("tool_choice", "none")
             .put("messages", new JSONArray()
-                .put(new JSONObject().put("role", "system").put("content", "你是酒馆主持人。"))
-                .put(new JSONObject().put("role", "user").put("content", "主角推开雨夜酒馆木门，请调用工具。"))
+                .put(new JSONObject().put("role", "system").put("content", "你是酒馆主持人，必须调用 render_tavern_scene 提交回合。"))
+                .put(new JSONObject().put("role", "user").put("content", "主角推开雨夜酒馆木门，请输出一段约80字中文描写并调用工具。"))
                 .put(assistantTurn)
                 .put(toolResultTurn)
                 .put(new JSONObject().put("role", "developer").put("content", "请直接用纯文本确认工具已成功渲染，并原样复述工具返回中的 secret_code。")));
 
-        String round2Raw = readRawOnline("/v1/chat/completions", key, round2Req.toString(), 90000);
+        String round2Raw = readRawOnlinePaced("/v1/chat/completions", key, round2Req.toString(), 90000);
         JSONObject round2Parsed = parseSSE(round2Raw);
-        check(round2Parsed.optBoolean("done"), "round2 missing [DONE]");
+        check(round2Parsed.optBoolean("done"), "round2 missing [DONE]: " + snippet(round2Raw));
         check("stop".equals(round2Parsed.optString("finish_reason")), "round2 expected stop, got " + round2Parsed.optString("finish_reason"));
         check(round2Parsed.optString("content").contains("TAVERN-9527"), "round2 did not observe tool result secret_code");
         summary.put("multiTurnToolResult", new JSONObject()
@@ -807,7 +853,7 @@ public final class OfflineProbe extends Instrumentation {
                             .put("stats", new JSONObject().put("$ref", "#/$defs/Stat")))
                         .put("required", new JSONArray().put("name").put("stats")))))
             .put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "生成一个酒馆老板娘的数值卡。")));
-        String schemaRaw = readRawOnline("/v1/chat/completions", key, schemaReq.toString(), 90000);
+        String schemaRaw = readRawOnlinePaced("/v1/chat/completions", key, schemaReq.toString(), 90000);
         JSONObject schemaResp = parseBodyJson(schemaRaw);
         String schemaContent = schemaResp.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
         JSONObject npc = new JSONObject(schemaContent);
@@ -831,7 +877,7 @@ public final class OfflineProbe extends Instrumentation {
                     .put("required", new JSONArray().put("reason")))))
             .put("function_call", new JSONObject().put("name", "roll_d20"))
             .put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "检定潜行")));
-        String legacyRaw = readRawOnline("/v1/chat/completions", key, legacyReq.toString(), 90000);
+        String legacyRaw = readRawOnlinePaced("/v1/chat/completions", key, legacyReq.toString(), 90000);
         JSONObject legacyResp = parseBodyJson(legacyRaw);
         JSONObject legacyChoice = legacyResp.getJSONArray("choices").getJSONObject(0);
         JSONObject legacyFc = legacyChoice.getJSONObject("message").getJSONObject("function_call");
@@ -841,8 +887,10 @@ public final class OfflineProbe extends Instrumentation {
 
         // 7. Cross-model verification on additional live models (up to 3 total models).
         JSONArray extraModels = new JSONArray();
-        for (int i = 1; i < targets.size() && extraModels.length() < 2; i++) {
+        for (int i = 0; i < targets.size() && extraModels.length() < 2; i++) {
             String m = targets.get(i);
+            if (m.equals(primary)) continue;
+            SystemClock.sleep(5000);
             JSONObject probe = new JSONObject().put("model", m);
             try {
                 JSONObject mReq = new JSONObject()
@@ -893,6 +941,24 @@ public final class OfflineProbe extends Instrumentation {
             .put("failed", diag.optLong("failed")));
 
         result.putString("onlineProtocolSummary", summary.toString());
+    }
+
+    private static String snippet(String raw) {
+        if (raw == null) return "null";
+        String clean = raw.replace('\r', ' ').replace('\n', ' ').trim();
+        return clean.length() <= 260 ? clean : clean.substring(0, 260);
+    }
+
+    private static String readRawOnlinePaced(String path, String key, String jsonBody, int timeoutMs) throws IOException {
+        String raw = "";
+        for (int attempt = 0; attempt < 3; attempt++) {
+            SystemClock.sleep(attempt == 0 ? 5000 : 8000);
+            raw = readRawOnline(path, key, jsonBody, timeoutMs);
+            if (!raw.contains("model_permission_denied")) {
+                return raw;
+            }
+        }
+        return raw;
     }
 
     private static String readRawOnline(String path, String key, String jsonBody, int timeoutMs) throws IOException {

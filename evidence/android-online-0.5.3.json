@@ -1,0 +1,143 @@
+{
+  "platform": "android-arm64",
+  "device": "Sony XQ-BQ52 (Android 13, arm64-v8a)",
+  "version": "0.5.3",
+  "versionCode": 9,
+  "passed": true,
+  "googleModelCount": 22,
+  "googleModels": [
+    "antigravity-preview-09-2026",
+    "deep-research-preview-04-2026",
+    "deep-research-max-preview-04-2026",
+    "gemini-4-neon",
+    "gemini-4-hydrogen",
+    "gemini-4-carbon",
+    "gemini-4-argon",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-pro-preview",
+    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-3.5-transcribe",
+    "gemini-pro-latest",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
+    "gemini-robotics-er-2-preview",
+    "gemini-omni-1.2-flash",
+    "gemini-omni-1.1-flash",
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it"
+  ],
+  "primaryModel": "gemini-flash-latest",
+  "health": {
+    "account_device_bound": true,
+    "account_id": "acct_9abb34ad90f6df5c",
+    "account_state": "online_ready",
+    "base_url": "http://127.0.0.1:41891/v1",
+    "engine": "mag-client-spidermonkey-fixture",
+    "listen_port": 41891,
+    "mode": "online",
+    "online_models": 22,
+    "protocol": 1,
+    "queue_capacity": 4,
+    "queue_running": 0,
+    "queue_waiting": 0,
+    "service": "ais-companion",
+    "version": "0.5.3"
+  },
+  "onlineProtocolSummary": {
+    "offlineRegression": "PASS",
+    "normalStream": {
+      "model": "gemini-flash-latest",
+      "finish_reason": "length",
+      "content_len": 14,
+      "reasoning_len": 241,
+      "has_usage": true,
+      "usage": {
+        "completion_tokens": 252,
+        "completion_tokens_details": {
+          "reasoning_tokens": 243
+        },
+        "prompt_tokens": 14,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 266
+      }
+    },
+    "tavernToolStream": {
+      "model": "gemini-flash-latest",
+      "call_id_nonempty": true,
+      "name": "render_tavern_scene",
+      "args_valid_json": true,
+      "args_len": 166,
+      "has_signature": true,
+      "finish_reason": "tool_calls",
+      "usage": {
+        "completion_tokens": 675,
+        "completion_tokens_details": {
+          "reasoning_tokens": 539
+        },
+        "prompt_tokens": 208,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 883
+      }
+    },
+    "multiTurnToolResult": {
+      "model": "gemini-flash-latest",
+      "observed_tool_result": true,
+      "finish_reason": "stop"
+    },
+    "structuredJsonSchema": {
+      "model": "gemini-flash-latest",
+      "valid": true,
+      "has_usage": true,
+      "usage": {
+        "completion_tokens": 340,
+        "completion_tokens_details": {
+          "reasoning_tokens": 319
+        },
+        "prompt_tokens": 11,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 351
+      }
+    },
+    "legacyFunctionCall": {
+      "model": "gemini-flash-latest",
+      "ok": true
+    },
+    "crossModelToolChecks": [
+      {
+        "model": "gemini-3.8-flash",
+        "status": "PASS",
+        "finish_reason": "tool_calls",
+        "tool_calls": 1,
+        "has_reasoning": false,
+        "has_usage": true
+      },
+      {
+        "model": "gemini-3-flash-preview",
+        "status": "ERROR",
+        "error": {
+          "code": "model_permission_denied",
+          "message": "当前账户无权访问所选模型（PERMISSION_DENIED），该模型暂不可用，不影响账户其他模型。",
+          "type": "model_permission_denied"
+        }
+      }
+    ],
+    "diagnostics": {
+      "version": "0.5.3",
+      "mode": "online",
+      "account_state": "online_ready",
+      "last_usage_source": "upstream",
+      "last_schema_mode": "native",
+      "successful": 8,
+      "failed": 2
+    }
+  }
+}

@@ -1,0 +1,236 @@
+{
+  "platform": "windows-x64",
+  "version": "0.5.3",
+  "passed": true,
+  "catalogCount": 22,
+  "catalogAll": [
+    "antigravity-preview-09-2026",
+    "deep-research-preview-04-2026",
+    "deep-research-max-preview-04-2026",
+    "gemini-4-neon",
+    "gemini-4-hydrogen",
+    "gemini-4-carbon",
+    "gemini-4-argon",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-pro-preview",
+    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-3.5-transcribe",
+    "gemini-pro-latest",
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
+    "gemini-robotics-er-2-preview",
+    "gemini-omni-1.2-flash",
+    "gemini-omni-1.1-flash",
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it"
+  ],
+  "modelMatrix": [
+    {
+      "model": "gemini-3.8-flash",
+      "status": 200,
+      "finish_reason": "stop",
+      "has_reasoning": false,
+      "usage": {
+        "completion_tokens": 71,
+        "completion_tokens_details": {
+          "reasoning_tokens": 70
+        },
+        "prompt_tokens": 4,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 75
+      },
+      "account_state_after": "online_ready"
+    },
+    {
+      "model": "gemini-flash-latest",
+      "status": 200,
+      "finish_reason": "stop",
+      "has_reasoning": false,
+      "usage": {
+        "completion_tokens": 64,
+        "completion_tokens_details": {
+          "reasoning_tokens": 63
+        },
+        "prompt_tokens": 4,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 68
+      },
+      "account_state_after": "online_ready"
+    },
+    {
+      "model": "gemini-3.1-pro-preview",
+      "status": 200,
+      "finish_reason": "stop",
+      "has_reasoning": false,
+      "usage": {
+        "completion_tokens": 121,
+        "completion_tokens_details": {
+          "reasoning_tokens": 120
+        },
+        "prompt_tokens": 4,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "total_tokens": 125
+      },
+      "account_state_after": "online_ready"
+    }
+  ],
+  "primaryModel": "gemini-3.8-flash",
+  "proModel": "gemini-3.1-pro-preview",
+  "streamChatWithUsage": {
+    "done": true,
+    "finish_reason": "stop",
+    "content": "在线联调正常。",
+    "reasoning_len": 289,
+    "tool_calls": [],
+    "usage": {
+      "completion_tokens": 180,
+      "completion_tokens_details": {
+        "reasoning_tokens": 175
+      },
+      "prompt_tokens": 14,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "total_tokens": 194
+    },
+    "sse_error": null,
+    "http_status": 200,
+    "attempts": 1
+  },
+  "streamToolCall": {
+    "http_status": 200,
+    "attempts": 1,
+    "done": true,
+    "finish_reason": "tool_calls",
+    "tool_count": 1,
+    "usage": {
+      "completion_tokens": 402,
+      "completion_tokens_details": {
+        "reasoning_tokens": 271
+      },
+      "prompt_tokens": 371,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "total_tokens": 773
+    },
+    "body": null,
+    "sse_error": null,
+    "tool_name": "update_tavern_state",
+    "args_chars": 198,
+    "args_valid_json": true,
+    "had_thought_signature": true
+  },
+  "multiTurnToolResult": {
+    "http_status": 200,
+    "attempts": 2,
+    "ok": true,
+    "omittedSignatureRecovered": true,
+    "containsToolFact": true,
+    "usage": {
+      "completion_tokens": 127,
+      "completion_tokens_details": {
+        "reasoning_tokens": 13
+      },
+      "prompt_tokens": 569,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "total_tokens": 696
+    },
+    "error": null
+  },
+  "structuredOutput": {
+    "http_status": 200,
+    "attempts": 1,
+    "ok": true,
+    "usage": {
+      "completion_tokens": 332,
+      "completion_tokens_details": {
+        "reasoning_tokens": 307
+      },
+      "prompt_tokens": 11,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "total_tokens": 343
+    },
+    "error": null
+  },
+  "legacyFunctionCall": {
+    "http_status": 200,
+    "attempts": 1,
+    "ok": true,
+    "usage": {
+      "completion_tokens": 76,
+      "completion_tokens_details": {
+        "reasoning_tokens": 55
+      },
+      "prompt_tokens": 81,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "total_tokens": 157
+    },
+    "error": null
+  },
+  "transient403Retries": [
+    {
+      "step": "multiTurnToolResult",
+      "attempt": 1,
+      "status": 403,
+      "code": "model_permission_denied"
+    }
+  ],
+  "cancelAndRecover": {
+    "ok": true,
+    "cancelled": {
+      "cancelledAfterFirst": true,
+      "partialLen": 279
+    },
+    "recoveredStatus": 200,
+    "error": null
+  },
+  "onlineQueueFIFO": {
+    "ok": true,
+    "statuses": [
+      200,
+      200
+    ]
+  },
+  "diagnostics": {
+    "version": "0.5.3",
+    "mode": "online",
+    "account_state": "online_ready",
+    "account_device_bound": true,
+    "online_models": 22,
+    "last_usage_source": "upstream",
+    "last_schema_mode": "native",
+    "successful": 11,
+    "failed": 1,
+    "cancelled": 1,
+    "queue": {
+      "running": 0,
+      "queued": 0,
+      "max_queue_size": 4,
+      "queue_timeout_ms": 60000,
+      "current_run_duration_ms": 0,
+      "oldest_wait_duration_ms": 0,
+      "completed": 12,
+      "cancelled": 1,
+      "timed_out": 0,
+      "rejected_full": 0
+    },
+    "history_count": 13,
+    "noCredentialLeak": true
+  }
+}

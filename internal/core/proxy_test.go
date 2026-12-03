@@ -169,3 +169,60 @@ func TestSOCKS5ProxyConnectivityCheck(t *testing.T) {
 		t.Fatalf("expected socks5 auth failure, got %#v", badRes)
 	}
 }
+
+func TestRetryTransientPermissionDenied(t *testing.T) {
+	shortBackoffs := []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+
+	// 1. Retries transient ErrModelPermissionDenied before any output and succeeds.
+	attempts := 0
+	var chunks []string
+	res, err := retryTransientPermissionDenied(context.Background(), shortBackoffs, func(c StreamChunk) error {
+		chunks = append(chunks, c.Text)
+		return nil
+	}, func(emit func(StreamChunk) error) (GenerateResult, error) {
+		attempts++
+		if attempts < 3 {
+			return GenerateResult{}, &UpstreamError{Cause: ErrModelPermissionDenied, Code: "model_permission_denied"}
+		}
+		_ = emit(StreamChunk{Text: "ok"})
+		return GenerateResult{FinishReason: "stop"}, nil
+	})
+	if err != nil || attempts != 3 || res.FinishReason != "stop" || len(chunks) != 1 || chunks[0] != "ok" {
+		t.Fatalf("expected recovery on attempt 3, got attempts=%d res=%#v err=%v chunks=%v", attempts, res, err, chunks)
+	}
+
+	// 2. Never retries after partial output has been emitted.
+	attempts = 0
+	_, err = retryTransientPermissionDenied(context.Background(), shortBackoffs, func(c StreamChunk) error {
+		return nil
+	}, func(emit func(StreamChunk) error) (GenerateResult, error) {
+		attempts++
+		_ = emit(StreamChunk{Text: "partial"})
+		return GenerateResult{}, ErrModelPermissionDenied
+	})
+	if attempts != 1 || err != ErrModelPermissionDenied {
+		t.Fatalf("must not retry after partial output, got attempts=%d err=%v", attempts, err)
+	}
+
+	// 3. Never retries non-403 errors (e.g. ErrAccountExpired).
+	attempts = 0
+	_, err = retryTransientPermissionDenied(context.Background(), shortBackoffs, nil, func(emit func(StreamChunk) error) (GenerateResult, error) {
+		attempts++
+		return GenerateResult{}, ErrAccountExpired
+	})
+	if attempts != 1 || err != ErrAccountExpired {
+		t.Fatalf("must not retry ErrAccountExpired, got attempts=%d err=%v", attempts, err)
+	}
+
+	// 4. Honors context cancellation immediately during backoff.
+	ctx, cancel := context.WithCancel(context.Background())
+	attempts = 0
+	_, err = retryTransientPermissionDenied(ctx, []time.Duration{5 * time.Second}, nil, func(emit func(StreamChunk) error) (GenerateResult, error) {
+		attempts++
+		cancel()
+		return GenerateResult{}, ErrModelPermissionDenied
+	})
+	if attempts != 1 || err != context.Canceled {
+		t.Fatalf("expected immediate cancellation, got attempts=%d err=%v", attempts, err)
+	}
+}

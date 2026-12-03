@@ -483,7 +483,9 @@ func (r *onlineAccountRuntime) Generate(
 	}
 	defer func() { _ = lease.Release() }()
 	leaseCtx := aistudio.ContextWithAccountLease(ctx, lease)
-	res, err := generateMag(leaseCtx, r.client, lease.Account().ID, model, messages, opts, true, r.thoughtSigs, emit)
+	res, err := retryTransientPermissionDenied(leaseCtx, transientPermissionBackoffs, emit, func(wrappedEmit func(StreamChunk) error) (GenerateResult, error) {
+		return generateMag(leaseCtx, r.client, lease.Account().ID, model, messages, opts, true, r.thoughtSigs, wrappedEmit)
+	})
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
 		!errors.Is(err, ErrAccountExpired) && !errors.Is(err, ErrAccountRestricted) &&
 		!errors.Is(err, ErrModelPermissionDenied) && !errors.Is(err, ErrProxyConnect) &&
