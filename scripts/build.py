@@ -17,8 +17,8 @@ from mag_overlay import build_generation_overlays, replace_once
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".work"
 DIST = ROOT / "dist"
-VERSION = "0.5.5"
-ANDROID_VERSION_CODE = 11
+VERSION = "1.0.0"
+ANDROID_VERSION_CODE = 12
 MAG = "3a85bded75697e23025a9ac7875b27005d7732e2"
 SPIDERMONKEY = "v158.0.1-aistudio2api.2"
 WEBP = "v1.6.0-aistudio2api.1"
@@ -485,9 +485,11 @@ def audit_doc_references() -> list[str]:
         "0.2.0.zip",
         "0.5.3.zip",
         "0.5.4.zip",
+        "0.5.5.zip",
         "mag-v3-debug.apk",
         "mag-v9-debug.apk",
         "mag-v10-debug.apk",
+        "mag-v11-debug.apk",
         "st-extension-0.5.1.zip",
     )
     zip_re = re.compile(r"ais-companion-(?:windows-x64|st-extension|source)-(\d+\.\d+\.\d+)\.zip")

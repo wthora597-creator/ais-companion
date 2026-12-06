@@ -1,5 +1,5 @@
 ﻿param([string]$PackageDirectory, [string]$BaselineDirectory, [string]$WorkDirectory, [switch]$Live,
-    [string]$CandidateVersion='0.5.5', [string]$BaselineVersion='0.5.4', [string]$InstallerVersion=$CandidateVersion)
+    [string]$CandidateVersion='1.0.0', [string]$BaselineVersion='0.5.5', [string]$InstallerVersion=$CandidateVersion)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security.Cryptography.Pkcs
 Add-Type -AssemblyName System.Security.Cryptography.ProtectedData

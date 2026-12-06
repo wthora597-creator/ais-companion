@@ -322,7 +322,7 @@ async function previewHandle<T>(action: string, params?: Record<string, unknown>
   }
   if (action === 'host.bootstrap') {
     const payload: BootstrapPayload = {
-      version: '0.5.5',
+      version: '1.0.0',
       serviceStatus: {
         state: previewState.running ? 'running' : 'stopped',
         service_state: previewState.running ? 'running' : 'stopped',
@@ -342,7 +342,7 @@ async function previewHandle<T>(action: string, params?: Record<string, unknown>
         queue: { running: 0, queued: 0, max_queue_size: 4, queue_timeout_ms: 60000, completed: 18, cancelled: 1 },
         proxy: { mode: 'system', scheme: 'http', host: '', port: 0, has_auth: false },
         recovery: { state: 'running', in_progress: false, network_available: true, last_outcome: 'recovered' },
-        update: { state: 'up_to_date', channel: 'stable', auto_check_enabled: false, check_interval_hours: 24, current_version: '0.5.5' },
+        update: { state: 'up_to_date', channel: 'stable', auto_check_enabled: false, check_interval_hours: 24, current_version: '1.0.0' },
         latest_event_seq: 14,
         dropped_events: 0,
       },
@@ -389,7 +389,7 @@ async function previewHandle<T>(action: string, params?: Record<string, unknown>
       proxy: { mode: 'system', scheme: 'http', host: '', port: 0, has_auth: false },
       offlineSession: { state: 'cleared', expires_at_ms: 0 },
       diagnostics: {
-        version: '0.5.5',
+        version: '1.0.0',
         core_version: '0.3.16',
         abi: 'amd64',
         mode: 'online',

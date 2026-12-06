@@ -170,7 +170,7 @@ fun OverviewScreen(
                 )
                 Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(MineralColors.Groove))
                 MetricCell(
-                    label = "出口环境 (0.5.5)",
+                    label = "出口环境",
                     value = ui.envTimezone.ifBlank { "待探测" },
                     sub = if (ui.envLocale.isNotBlank()) "${ui.envLocale} · ${envSourceCn(ui.envSource)}" else "验证后自动匹配",
                     monoValue = true,

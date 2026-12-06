@@ -292,7 +292,7 @@ func TestUpdateCheckCompareDownloadVerifyTamperAndCancel(t *testing.T) {
 		t.Fatal("notes were truncated inside a UTF-8 rune")
 	}
 
-	goodPayload := []byte("AIS-COMPANION-RELEASE-PAYLOAD-0.5.9-VALID")
+	goodPayload := []byte("AIS-COMPANION-RELEASE-PAYLOAD-1.5.9-VALID")
 	goodSumArr := sha256.Sum256(goodPayload)
 	goodSum := hex.EncodeToString(goodSumArr[:])
 
@@ -302,30 +302,30 @@ func TestUpdateCheckCompareDownloadVerifyTamperAndCancel(t *testing.T) {
 		case "/releases":
 			rels := []githubRelease{
 				{
-					TagName:     "v0.6.0-beta.1",
-					Name:        "AIS Companion 0.6.0 Beta",
+					TagName:     "v1.6.0-beta.1",
+					Name:        "AIS Companion 1.6.0 Beta",
 					Prerelease:  false,
 					PublishedAt: "2026-12-03T10:00:00Z",
 					Body:        "Beta release notes",
 					Assets: []githubAsset{
-						{Name: "ais-companion-windows-x64-0.6.0-beta.1.zip", Size: int64(len(goodPayload)), BrowserDownloadURL: srvURL + "/good.zip"},
+						{Name: "ais-companion-windows-x64-1.6.0-beta.1.zip", Size: int64(len(goodPayload)), BrowserDownloadURL: srvURL + "/good.zip"},
 						{Name: "SHA256SUMS", BrowserDownloadURL: srvURL + "/SHA256SUMS-beta"},
 					},
 				},
 				{
-					TagName: "v0.5.10",
+					TagName: "v1.5.10",
 					Assets: []githubAsset{
-						{Name: "ais-companion-android-arm64-0.5.10.apk", BrowserDownloadURL: srvURL + "/good.apk"},
+						{Name: "ais-companion-android-arm64-1.5.10.apk", BrowserDownloadURL: srvURL + "/good.apk"},
 					},
 				},
 				{
-					TagName:     "v0.5.9",
-					Name:        "AIS Companion 0.5.9 Stable",
+					TagName:     "v1.5.9",
+					Name:        "AIS Companion 1.5.9 Stable",
 					Prerelease:  false,
 					PublishedAt: "2026-12-03T09:00:00Z",
 					Body:        "Stable release notes",
 					Assets: []githubAsset{
-						{Name: "ais-companion-windows-x64-0.5.9.zip", Size: int64(len(goodPayload)), BrowserDownloadURL: srvURL + "/good.zip"},
+						{Name: "ais-companion-windows-x64-1.5.9.zip", Size: int64(len(goodPayload)), BrowserDownloadURL: srvURL + "/good.zip"},
 						{Name: "SHA256SUMS", Size: 120, BrowserDownloadURL: srvURL + "/SHA256SUMS"},
 						{Name: "SHA256SUMS.p7m", BrowserDownloadURL: srvURL + "/SHA256SUMS.p7m"},
 					},
@@ -333,9 +333,9 @@ func TestUpdateCheckCompareDownloadVerifyTamperAndCancel(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(rels)
 		case "/SHA256SUMS":
-			fmt.Fprintf(w, "%s  ais-companion-windows-x64-0.5.9.zip\n", goodSum)
+			fmt.Fprintf(w, "%s  ais-companion-windows-x64-1.5.9.zip\n", goodSum)
 		case "/SHA256SUMS-beta":
-			fmt.Fprintf(w, "%s  ais-companion-windows-x64-0.6.0-beta.1.zip\n", goodSum)
+			fmt.Fprintf(w, "%s  ais-companion-windows-x64-1.6.0-beta.1.zip\n", goodSum)
 		case "/good.zip":
 			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(goodPayload)))
 			_, _ = w.Write(goodPayload)
@@ -368,12 +368,12 @@ func TestUpdateCheckCompareDownloadVerifyTamperAndCancel(t *testing.T) {
 	}
 	defer s.Stop()
 
-	// 1. Stable channel picks 0.5.9 and ignores 0.6.0-beta.1.
+	// 1. Stable channel picks 1.5.9 and ignores 1.6.0-beta.1.
 	snap, err := s.CheckForUpdates(context.Background(), UpdateChannelStable, "windows-x64")
 	if err != nil {
 		t.Fatalf("stable update check failed: %v", err)
 	}
-	if snap.State != UpdateStateAvailable || snap.Info == nil || snap.Info.LatestVersion != "0.5.9" || snap.Info.AssetSHA256 != goodSum {
+	if snap.State != UpdateStateAvailable || snap.Info == nil || snap.Info.LatestVersion != "1.5.9" || snap.Info.AssetSHA256 != goodSum {
 		t.Fatalf("unexpected stable update info: %+v", snap)
 	}
 	if snap.Info.ChecksumsAssetURL != srv.URL+"/SHA256SUMS" || snap.Info.SignatureAssetURL != srv.URL+"/SHA256SUMS.p7m" {
@@ -387,9 +387,9 @@ func TestUpdateCheckCompareDownloadVerifyTamperAndCancel(t *testing.T) {
 		t.Fatalf("must always require independent publisher signature authentication")
 	}
 
-	// 2. Prerelease channel picks 0.6.0-beta.1.
+	// 2. Prerelease channel picks 1.6.0-beta.1.
 	preSnap, err := s.CheckForUpdates(context.Background(), UpdateChannelPrerelease, "windows-x64")
-	if err != nil || preSnap.Info == nil || preSnap.Info.LatestVersion != "0.6.0-beta.1" || !preSnap.Info.Prerelease || preSnap.Info.AssetSHA256 != goodSum {
+	if err != nil || preSnap.Info == nil || preSnap.Info.LatestVersion != "1.6.0-beta.1" || !preSnap.Info.Prerelease || preSnap.Info.AssetSHA256 != goodSum {
 		t.Fatalf("unexpected prerelease update info: err=%v snap=%+v", err, preSnap)
 	}
 

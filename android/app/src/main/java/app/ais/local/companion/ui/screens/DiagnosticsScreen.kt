@@ -158,7 +158,7 @@ fun DiagnosticsScreen(
             val fail = diag?.optLong("failed", 0L) ?: 0L
             val canc = diag?.optLong("cancelled", 0L) ?: 0L
             Text("核心：$coreVer · ABI ${diag?.optString("abi", "arm64-v8a") ?: "arm64-v8a"}", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = MineralColors.Bone200)
-            Text("出口环境 (0.5.5)：$envText", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = MineralColors.MistViolet300)
+            Text("出口环境：$envText", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = MineralColors.MistViolet300)
             Text("SpiderMonkey：$sm", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MineralColors.Ash400)
             Text("请求统计：成功 $succ · 失败 $fail · 取消 $canc · 回收 ${diag?.optString("cleanup", "—") ?: "—"}", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MineralColors.Ash400)
         }

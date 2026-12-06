@@ -1,4 +1,4 @@
-﻿param([string]$PackageDirectory, [string]$ExpectedVersion = '0.5.5')
+﻿param([string]$PackageDirectory, [string]$ExpectedVersion = '1.0.0')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 

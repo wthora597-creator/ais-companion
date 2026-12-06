@@ -16,7 +16,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("AIS 本地伴侣")]
-[assembly: AssemblyVersion("0.5.5.0")]
+[assembly: AssemblyVersion("1.0.0.0")]
 
 namespace AisCompanion {
     internal sealed class ChildProcessJob : IDisposable {
@@ -278,7 +278,7 @@ namespace AisCompanion {
     }
 
     internal sealed partial class CompanionForm : Form {
-        private const string Version = "0.5.5";
+        private const string Version = "1.0.0";
         internal static string AppVersion { get { return Version; } }
         private const string DiagnosticsPrefix = "diagnostics ";
         private const string CtrlReplyPrefix = "ctrl_reply ";

@@ -327,7 +327,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           <div className="mb-metric">
             <div className="mb-metric-label">
               <IconGlobe size={12} />
-              <span>出口环境 (0.5.5)</span>
+              <span>出口环境</span>
             </div>
             <div className="mb-metric-value">
               {env?.timezone || '待探测'}

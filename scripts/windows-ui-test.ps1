@@ -21,7 +21,7 @@ $source = Join-Path $trial 'UiTestMain.cs'
 New-Item -ItemType Directory -Path $trial | Out-Null
 $package = if ($PackageDirectory) { (Resolve-Path -LiteralPath $PackageDirectory).Path } else {
     $unpacked = Join-Path $trial 'package'
-    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-0.5.5.zip') -DestinationPath $unpacked
+    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-1.0.0.zip') -DestinationPath $unpacked
     $unpacked
 }
 Copy-Item -LiteralPath (Join-Path $package 'ais-service.exe') -Destination $trial

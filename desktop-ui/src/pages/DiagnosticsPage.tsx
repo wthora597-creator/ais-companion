@@ -281,7 +281,7 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
             <div className="mb-metric-sub">{diag.abi || 'amd64'} · {diag.spidermonkey || 'SpiderMonkey'}</div>
           </div>
           <div className="mb-metric">
-            <div className="mb-metric-label">出口环境 (0.5.5)</div>
+            <div className="mb-metric-label">出口环境</div>
             <div className="mb-metric-value">{env?.timezone || '未探测'}</div>
             <div className="mb-metric-sub">
               {env?.locale ? `${env.locale} · ${envSourceLabel(env.timezone_source)}` : '无出口环境快照'}
