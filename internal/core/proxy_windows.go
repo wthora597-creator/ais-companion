@@ -3,7 +3,6 @@
 package core
 
 import (
-	"net/url"
 	"os"
 	"strings"
 	"syscall"
@@ -30,23 +29,9 @@ func platformSystemProxy() string {
 }
 
 func envProxyURL() string {
-	return envProxy()
-}
-
-func resolveProxy(explicit string) string {
-	if p := strings.TrimSpace(explicit); p != "" {
-		return p
-	}
-	if p := windowsSystemProxy(); p != "" {
-		return p
-	}
-	return envProxy()
-}
-
-func envProxy() string {
 	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"} {
 		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
-			if _, err := url.Parse(value); err == nil {
+			if _, err := parseAndValidateProxyURL(value); err == nil {
 				return value
 			}
 		}
@@ -94,10 +79,10 @@ func parseWindowsProxyServer(server string) string {
 	if server == "" {
 		return ""
 	}
+	if _, err := parseAndValidateProxyURL(server); err == nil {
+		return server
+	}
 	if !strings.Contains(server, "=") {
-		if strings.Contains(server, "://") {
-			return server
-		}
 		return "http://" + server
 	}
 	entries := make(map[string]string)
@@ -108,17 +93,25 @@ func parseWindowsProxyServer(server string) string {
 	}
 	for _, name := range []string{"https", "http"} {
 		if address := entries[name]; address != "" {
-			if strings.Contains(address, "://") {
-				return address
+			candidate := address
+			if !strings.Contains(candidate, "://") {
+				candidate = "http://" + candidate
 			}
-			return "http://" + address
+			if _, err := parseAndValidateProxyURL(candidate); err == nil {
+				return candidate
+			}
 		}
 	}
-	if address := entries["socks"]; address != "" {
-		if strings.Contains(address, "://") {
-			return address
+	for _, name := range []string{"socks5", "socks"} {
+		if address := entries[name]; address != "" {
+			candidate := address
+			if !strings.Contains(candidate, "://") {
+				candidate = "socks5://" + candidate
+			}
+			if _, err := parseAndValidateProxyURL(candidate); err == nil {
+				return candidate
+			}
 		}
-		return "socks5://" + address
 	}
 	return ""
 }

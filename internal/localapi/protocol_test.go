@@ -119,8 +119,8 @@ func TestToolCallsStreamingNonStreamingAndLongChineseArgs(t *testing.T) {
 		"chapter_title": "第十二章·暗流涌动",
 		"narrative":     longNarrative,
 		"state": map[string]any{
-			"mood":     "tense",
-			"location": "黑鸦酒馆二楼",
+			"mood":      "tense",
+			"location":  "黑鸦酒馆二楼",
 			"inventory": []string{"旧怀表", "银钥匙", "手写便条"},
 		},
 	}

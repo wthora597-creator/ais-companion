@@ -7,7 +7,7 @@ import (
 
 func TestThoughtSignatureStoreAndCanonicalJSON(t *testing.T) {
 	store := NewThoughtSignatureStore()
-	store.Remember([]ToolCall{
+	store.Remember("model-a", []ToolCall{
 		{
 			ID:               "call_1",
 			Name:             "update_scene",
@@ -16,15 +16,23 @@ func TestThoughtSignatureStoreAndCanonicalJSON(t *testing.T) {
 		},
 	})
 	// Key order and whitespace differences must still match.
-	if got := store.Lookup(ToolCall{ID: "call_1", Name: "update_scene", Arguments: `{"a":"中文","b":2}`}); got != "sig_001" {
+	if got := store.Lookup("model-a", ToolCall{ID: "call_1", Name: "update_scene", Arguments: `{"a":"中文","b":2}`}); got != "sig_001" {
 		t.Fatalf("expected sig_001 by call key, got %q", got)
 	}
-	// Fallback match when client rewrites/strips call ID.
-	if got := store.Lookup(ToolCall{ID: "rewritten_id", Name: "update_scene", Arguments: `{"a":"中文","b":2}`}); got != "sig_001" {
-		t.Fatalf("expected sig_001 by fallback key, got %q", got)
+	call := ToolCall{ID: "rewritten_id", Name: "update_scene", Arguments: `{"a":"中文","b":2}`}
+	if got := store.Lookup("model-a", call); got != "" {
+		t.Fatalf("rewritten ID matched an unrelated signature: %q", got)
+	}
+	call.ID = "call_1"
+	if got := store.Lookup("model-b", call); got != "" {
+		t.Fatalf("another model matched the signature: %q", got)
+	}
+	call.ID = ""
+	if got := store.Lookup("model-a", call); got != "sig_001" {
+		t.Fatalf("legacy function_call did not match the fallback: %q", got)
 	}
 	store.Clear()
-	if got := store.Lookup(ToolCall{ID: "call_1", Name: "update_scene", Arguments: `{"a":"中文","b":2}`}); got != "" {
+	if got := store.Lookup("model-a", ToolCall{ID: "call_1", Name: "update_scene", Arguments: `{"a":"中文","b":2}`}); got != "" {
 		t.Fatalf("expected empty after Clear, got %q", got)
 	}
 }

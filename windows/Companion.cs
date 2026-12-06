@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Net.NetworkInformation;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -15,18 +16,180 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("AIS 本地伴侣")]
-[assembly: AssemblyVersion("0.5.4.0")]
+[assembly: AssemblyVersion("0.5.5.0")]
 
 namespace AisCompanion {
+    internal sealed class ChildProcessJob : IDisposable {
+        private const int JobObjectExtendedLimitInformation = 9;
+        private const uint JobObjectLimitKillOnJobClose = 0x00002000;
+        private IntPtr handle;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JOBOBJECT_BASIC_LIMIT_INFORMATION {
+            public long PerProcessUserTimeLimit;
+            public long PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize;
+            public UIntPtr MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass;
+            public uint SchedulingClass;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IO_COUNTERS {
+            public ulong ReadOperationCount;
+            public ulong WriteOperationCount;
+            public ulong OtherOperationCount;
+            public ulong ReadTransferCount;
+            public ulong WriteTransferCount;
+            public ulong OtherTransferCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+            public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+            public IO_COUNTERS IoInfo;
+            public UIntPtr ProcessMemoryLimit;
+            public UIntPtr JobMemoryLimit;
+            public UIntPtr PeakProcessMemoryUsed;
+            public UIntPtr PeakJobMemoryUsed;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetInformationJobObject(IntPtr hJob, int infoType, IntPtr lpJobObjectInfo, uint cbJobObjectInfoLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        internal ChildProcessJob() {
+            IntPtr h = CreateJobObject(IntPtr.Zero, null);
+            if (h == IntPtr.Zero) return;
+            var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+            info.BasicLimitInformation.LimitFlags = JobObjectLimitKillOnJobClose;
+            int length = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
+            IntPtr ptr = Marshal.AllocHGlobal(length);
+            try {
+                Marshal.StructureToPtr(info, ptr, false);
+                if (SetInformationJobObject(h, JobObjectExtendedLimitInformation, ptr, (uint)length)) {
+                    handle = h;
+                } else {
+                    CloseHandle(h);
+                }
+            } finally {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+
+        internal void AddProcess(Process process) {
+            if (handle == IntPtr.Zero || process == null) return;
+            try { AssignProcessToJobObject(handle, process.Handle); }
+            catch (Exception) {}
+        }
+
+        public void Dispose() {
+            IntPtr h = Interlocked.Exchange(ref handle, IntPtr.Zero);
+            if (h != IntPtr.Zero) CloseHandle(h);
+        }
+    }
+
+    internal static class SensitiveClipboard {
+        private const uint CF_UNICODETEXT = 13;
+        private const uint GMEM_MOVEABLE = 0x0002;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool OpenClipboard(IntPtr hWndNewOwner);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool CloseClipboard();
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool EmptyClipboard();
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint RegisterClipboardFormat(string lpszFormat);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GlobalLock(IntPtr hMem);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GlobalUnlock(IntPtr hMem);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GlobalFree(IntPtr hMem);
+
+        private static bool SetGlobalBytes(uint format, byte[] data) {
+            IntPtr hMem = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)data.Length);
+            if (hMem == IntPtr.Zero) return false;
+            IntPtr ptr = GlobalLock(hMem);
+            if (ptr == IntPtr.Zero) {
+                GlobalFree(hMem);
+                return false;
+            }
+            try {
+                Marshal.Copy(data, 0, ptr, data.Length);
+            } finally {
+                GlobalUnlock(hMem);
+            }
+            if (SetClipboardData(format, hMem) == IntPtr.Zero) {
+                GlobalFree(hMem);
+                return false;
+            }
+            return true;
+        }
+
+        internal static bool TrySetTextExcludedFromHistory(string text) {
+            if (text == null) return false;
+            if (!OpenClipboard(IntPtr.Zero)) return false;
+            try {
+                if (!EmptyClipboard()) return false;
+                byte[] utf16 = Encoding.Unicode.GetBytes(text + "\0");
+                try {
+                    if (!SetGlobalBytes(CF_UNICODETEXT, utf16)) return false;
+                } finally {
+                    Array.Clear(utf16, 0, utf16.Length);
+                }
+                byte[] zeroDword = new byte[4];
+                uint noMonitor = RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing");
+                if (noMonitor != 0) SetGlobalBytes(noMonitor, zeroDword);
+                uint noHistory = RegisterClipboardFormat("CanIncludeInClipboardHistory");
+                if (noHistory != 0) SetGlobalBytes(noHistory, zeroDword);
+                uint noCloud = RegisterClipboardFormat("CanUploadToCloudClipboard");
+                if (noCloud != 0) SetGlobalBytes(noCloud, zeroDword);
+                return true;
+            } finally {
+                CloseClipboard();
+            }
+        }
+    }
+
     internal static class Program {
         private const string InstanceMutexName = "Local\\AisCompanionPrototype";
         private const string ShowWindowEventName = "Local\\AisCompanionShowWindow";
 
         [STAThread]
         private static void Main(string[] args) {
-            bool first;
-            using (var instance = new Mutex(true, InstanceMutexName, out first)) {
-                if (!first) {
+            using (var instance = new Mutex(false, InstanceMutexName)) {
+                bool acquired = false;
+                try {
+                    acquired = instance.WaitOne(1500);
+                } catch (AbandonedMutexException) {
+                    acquired = true;
+                }
+                if (!acquired) {
                     try {
                         using (var showSignal = EventWaitHandle.OpenExisting(ShowWindowEventName)) {
                             showSignal.Set();
@@ -36,15 +199,19 @@ namespace AisCompanion {
                     }
                     return;
                 }
-                bool resumeService = false;
-                bool autostart = false;
-                for (int i = 0; i < args.Length; i++) {
-                    if (args[i] == "--resume-service") resumeService = true;
-                    else if (args[i] == "--autostart") autostart = true;
+                try {
+                    bool resumeService = false;
+                    bool autostart = false;
+                    for (int i = 0; i < args.Length; i++) {
+                        if (args[i] == "--resume-service") resumeService = true;
+                        else if (args[i] == "--autostart") autostart = true;
+                    }
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    Application.Run(new CompanionForm(resumeService, null, null, autostart, true));
+                } finally {
+                    try { instance.ReleaseMutex(); } catch (Exception) {}
                 }
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new CompanionForm(resumeService, null, null, autostart, true));
             }
         }
     }
@@ -109,7 +276,7 @@ namespace AisCompanion {
     }
 
     internal sealed partial class CompanionForm : Form {
-        private const string Version = "0.5.4";
+        private const string Version = "0.5.5";
         private const string DiagnosticsPrefix = "diagnostics ";
         private const string CtrlReplyPrefix = "ctrl_reply ";
         private const string CtrlEventPrefix = "ctrl_event ";
@@ -118,14 +285,18 @@ namespace AisCompanion {
             "service", "version", "core_version", "abi", "engine", "mode", "state", "service_state", "uptime_ms",
             "base_url", "listen_port", "spidermonkey", "request_path", "successful", "failed", "cancelled", "active",
             "last_error", "last_error_explanation", "last_retry", "last_usage_source", "last_schema_mode", "cleanup",
-            "fixture_session_active", "account_id", "account_state", "account_device_bound", "session_risk_hint",
-            "online_models", "queue", "proxy", "recovery", "health", "dropped_events", "history_count", "memory"
+            "fixture_session_active", "account_id", "account_state", "account_device_bound", "account_environment",
+            "session_risk_hint", "online_models", "queue", "proxy", "recovery", "health", "dropped_events",
+            "history_count", "memory"
         };
         private static readonly string[] MemoryFields = {
             "go_heap_objects_bytes", "go_heap_free_bytes", "go_heap_unused_bytes", "go_heap_released_bytes",
             "go_mapped_bytes", "go_last_gc_live_bytes", "go_gc_cycles", "go_goroutines"
         };
 
+        private readonly bool headlessMode;
+        private readonly object stateLock = new object();
+        private readonly object workerLifecycleLock = new object();
         private readonly string dataDirectory;
         private readonly string pairingStore;
         private readonly string runtimeCacheDirectory;
@@ -138,11 +309,14 @@ namespace AisCompanion {
         private readonly System.Windows.Forms.Timer clearClipboard;
         private readonly System.Windows.Forms.Timer diagnosticTimeout;
         private readonly System.Windows.Forms.Timer accountExpiry;
-        private readonly System.Windows.Forms.Timer workerRecoveryTimer;
+        private System.Threading.Timer workerRecoveryTimer;
+        private System.Threading.Timer proxyRebuildTimer;
         private readonly CompanionController controller;
+        private ChildProcessJob childProcessJob;
         private AppSettings appSettings;
         private NetworkProxyConfig proxyConfig;
         private NotifyIcon trayIcon;
+        private ContextMenuStrip trayMenu;
         private ToolStripMenuItem trayStatusItem;
         private ToolStripMenuItem trayStartItem;
         private ToolStripMenuItem trayStopItem;
@@ -150,6 +324,8 @@ namespace AisCompanion {
         private RegisteredWaitHandle showWindowWaitHandle;
         private EventWaitHandle shutdownSignal;
         private RegisteredWaitHandle shutdownWaitHandle;
+        private volatile bool shutdownRequested;
+        private int disposedFlag;
         private bool explicitExit;
         private bool userRequestedStop;
         private bool systemEventsRegistered;
@@ -157,19 +333,89 @@ namespace AisCompanion {
         private DateTime workerRunningSinceUtc = DateTime.MinValue;
         private readonly bool autostartLaunch;
         private string copiedPairingKey;
-        private WorkerSession worker;
+        private volatile WorkerSession worker;
         private Dictionary<string, object> lastDiagnostic;
-        private string serviceState = "not_started";
-        private string serviceError = "";
+        private volatile string serviceState = "not_started";
+        private volatile string serviceError = "";
         private bool exportPending;
         private long fixtureSessionExpiry;
         private long ctrlSeq;
-        private int proxyRebuildInFlight;
 
         internal CompanionController Controller { get { return controller; } }
-        internal int CurrentPort { get { return appSettings != null ? appSettings.ListenPort : 41891; } }
+        internal int CurrentPort { get { lock (stateLock) { return appSettings != null ? appSettings.ListenPort : 41891; } } }
         internal string CurrentEndpoint {
             get { return "http://127.0.0.1:" + CurrentPort.ToString(CultureInfo.InvariantCulture) + "/v1"; }
+        }
+
+        internal static CompanionForm CreateHeadlessHost(string accountDirectory, string diagnosticsDirectory, SynchronizationContext uiSyncContext) {
+            return new CompanionForm(accountDirectory, diagnosticsDirectory, uiSyncContext, true);
+        }
+
+        private CompanionForm(string accountDirectory, string diagnosticsDirectory, SynchronizationContext uiSyncContext, bool headless) {
+            headlessMode = headless;
+            dataDirectory = accountDirectory ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AIS Companion Prototype");
+            pairingStore = Path.Combine(dataDirectory, "pairing.dpapi");
+            runtimeCacheDirectory = Path.Combine(dataDirectory, "runtime-cache");
+            account = new OfflineAccount(Path.Combine(dataDirectory, "offline-account.dpapi"));
+            configStore = new AppSettingsStore(dataDirectory);
+            appSettings = configStore.LoadSettings();
+            proxyConfig = configStore.LoadProxy();
+            managedAccount = new ManagedAccountVault(dataDirectory);
+            managedAccountState = managedAccount.Exists ? "saved" : "empty";
+            reportDirectory = diagnosticsDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AIS Companion");
+            controller = new CompanionController(this, true, uiSyncContext);
+            childProcessJob = new ChildProcessJob();
+            InitBackgroundTimers();
+            RegisterSystemEvents();
+        }
+
+        internal void DisposeHeadlessHost() {
+            StopWorker();
+            CleanupTrayAndSignals();
+            try { Dispose(); } catch (Exception) {}
+        }
+
+        private void InitBackgroundTimers() {
+            proxyRebuildTimer = new System.Threading.Timer(delegate { TryRebuildSystemProxy(); }, null, Timeout.Infinite, Timeout.Infinite);
+            workerRecoveryTimer = new System.Threading.Timer(delegate {
+                bool shouldStart;
+                lock (stateLock) {
+                    shouldStart = !userRequestedStop && worker == null && disposedFlag == 0;
+                }
+                if (shouldStart) StartWorkerInternal(true);
+            }, null, Timeout.Infinite, Timeout.Infinite);
+        }
+
+        internal void PostToUi(Action action) {
+            if (action == null || headlessMode || disposedFlag != 0 || IsDisposed) return;
+            try {
+                if (InvokeRequired) {
+                    if (IsHandleCreated && !IsDisposed) BeginInvoke(action);
+                } else if (!IsDisposed) {
+                    action();
+                }
+            } catch (InvalidOperationException) {}
+        }
+
+        internal void DispatchControlEventToUi(Action action) {
+            if (action == null || disposedFlag != 0) return;
+            if (!headlessMode && !IsDisposed && IsHandleCreated && InvokeRequired) {
+                try { BeginInvoke(action); return; }
+                catch (InvalidOperationException) {}
+            }
+            action();
+        }
+
+        internal static string ShutdownEventNameForDirectory(string directory) {
+            string normalized = AutoStartManager.NormalizeExecutablePath(directory);
+            byte[] hash;
+            using (var sha = SHA256.Create()) {
+                hash = sha.ComputeHash(Encoding.UTF8.GetBytes(normalized.ToUpperInvariant()));
+            }
+            var sb = new StringBuilder("Local\\AisCompanionShutdown_", 44);
+            for (int i = 0; i < 8; i++) sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+            return sb.ToString();
         }
 
         private sealed class WorkerSession {
@@ -179,7 +425,18 @@ namespace AisCompanion {
             internal volatile bool Exited;
             internal readonly object AccountReplyLock = new object();
             internal string AccountReply;
+            internal readonly object InputLock = new object();
+            internal StreamWriter Input;
+
+            internal void WriteLine(string line) {
+                lock (InputLock) {
+                    Input.WriteLine(line);
+                    Input.Flush();
+                }
+            }
+
             internal readonly object CtrlLock = new object();
+            internal readonly HashSet<string> PendingControls = new HashSet<string>();
             internal readonly Dictionary<string, string> CtrlReplies = new Dictionary<string, string>();
             internal WorkerSession(Process process) { Process = process; }
         }
@@ -199,6 +456,7 @@ namespace AisCompanion {
             proxyConfig = configStore.LoadProxy();
             reportDirectory = diagnosticsDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AIS Companion");
             controller = new CompanionController(this);
+            childProcessJob = new ChildProcessJob();
 
             Text = "AIS 本地伴侣";
             StartPosition = FormStartPosition.CenterScreen;
@@ -237,10 +495,12 @@ namespace AisCompanion {
             AddButton(controls, "复制端点", delegate { Copy(CurrentEndpoint); });
             AddButton(controls, "复制配对密钥", delegate {
                 try {
-                    copiedPairingKey = PairingKey();
-                    Copy(copiedPairingKey);
-                    clearClipboard.Stop();
-                    clearClipboard.Start();
+                    string secret = PairingKey();
+                    if (CopySensitive(secret)) {
+                        copiedPairingKey = secret;
+                        clearClipboard.Stop();
+                        clearClipboard.Start();
+                    }
                 } catch (Exception) { status.Text = "无法读取配对密钥。"; }
             });
             AddButton(controls, "删除密钥并停止", Forget);
@@ -266,13 +526,7 @@ namespace AisCompanion {
             };
             accountExpiry = new System.Windows.Forms.Timer { Interval = 24 * 60 * 60 * 1000 };
             accountExpiry.Tick += delegate { accountExpiry.Stop(); RefreshAccount(); };
-            workerRecoveryTimer = new System.Windows.Forms.Timer { Interval = 1000 };
-            workerRecoveryTimer.Tick += delegate {
-                workerRecoveryTimer.Stop();
-                if (!userRequestedStop && worker == null && !IsDisposed) {
-                    StartWorkerInternal(true);
-                }
-            };
+            InitBackgroundTimers();
             RegisterSystemEvents();
             Activated += delegate { RefreshAccount(); };
             Resize += delegate {
@@ -283,6 +537,10 @@ namespace AisCompanion {
             FormClosing += OnFormClosingHandler;
             FormClosed += delegate { CleanupTrayAndSignals(); };
             Shown += delegate {
+                if (shutdownRequested) {
+                    ExplicitExit();
+                    return;
+                }
                 if (resumeService || (autostartLaunch && appSettings.AutoStartService)) {
                     StartWorker();
                 }
@@ -295,8 +553,22 @@ namespace AisCompanion {
             UpdateTrayState();
         }
 
+        protected override void OnHandleCreated(EventArgs e) {
+            base.OnHandleCreated(e);
+            if (shutdownRequested && !IsDisposed) {
+                try { BeginInvoke((Action)ExplicitExit); } catch (InvalidOperationException) {}
+            }
+        }
+
+        protected override void Dispose(bool disposing) {
+            if (disposing) {
+                CleanupTrayAndSignals();
+            }
+            base.Dispose(disposing);
+        }
+
         private void InitializeTray() {
-            var menu = new ContextMenuStrip();
+            trayMenu = new ContextMenuStrip();
             var showItem = new ToolStripMenuItem("显示主窗口");
             showItem.Click += delegate { RestoreFromTray(); };
             trayStatusItem = new ToolStripMenuItem("状态：服务已停止") { Enabled = false };
@@ -306,7 +578,7 @@ namespace AisCompanion {
             trayStopItem.Click += delegate { StopWorker(); status.Text = "服务已停止"; UpdateTrayState(); };
             var exitItem = new ToolStripMenuItem("退出程序");
             exitItem.Click += delegate { ExplicitExit(); };
-            menu.Items.AddRange(new ToolStripItem[] {
+            trayMenu.Items.AddRange(new ToolStripItem[] {
                 showItem,
                 new ToolStripSeparator(),
                 trayStatusItem,
@@ -318,7 +590,7 @@ namespace AisCompanion {
             trayIcon = new NotifyIcon {
                 Icon = SystemIcons.Application,
                 Text = "AIS 本地伴侣",
-                ContextMenuStrip = menu,
+                ContextMenuStrip = trayMenu,
                 Visible = true
             };
             trayIcon.DoubleClick += delegate { RestoreFromTray(); };
@@ -331,8 +603,7 @@ namespace AisCompanion {
                 showWindowWaitHandle = ThreadPool.RegisterWaitForSingleObject(
                     showWindowSignal,
                     delegate {
-                        try { BeginInvoke((Action)RestoreFromTray); }
-                        catch (InvalidOperationException) {}
+                        PostToUi(RestoreFromTray);
                     },
                     null,
                     -1,
@@ -343,12 +614,14 @@ namespace AisCompanion {
         private void RegisterShutdownSignal() {
             try {
                 bool created;
-                shutdownSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\AisCompanionShutdown", out created);
+                string eventName = ShutdownEventNameForDirectory(AppDomain.CurrentDomain.BaseDirectory);
+                shutdownSignal = new EventWaitHandle(false, EventResetMode.AutoReset, eventName, out created);
                 shutdownWaitHandle = ThreadPool.RegisterWaitForSingleObject(
                     shutdownSignal,
                     delegate {
-                        try { BeginInvoke((Action)ExplicitExit); }
-                        catch (InvalidOperationException) {}
+                        shutdownRequested = true;
+                        explicitExit = true;
+                        PostToUi(ExplicitExit);
                     },
                     null,
                     -1,
@@ -434,9 +707,27 @@ namespace AisCompanion {
         }
 
         private void CleanupTrayAndSignals() {
+            if (Interlocked.Exchange(ref disposedFlag, 1) != 0) return;
             UnregisterSystemEvents();
             if (workerRecoveryTimer != null) {
-                try { workerRecoveryTimer.Stop(); workerRecoveryTimer.Dispose(); } catch (Exception) {}
+                try { workerRecoveryTimer.Dispose(); } catch (Exception) {}
+                workerRecoveryTimer = null;
+            }
+            if (proxyRebuildTimer != null) {
+                try { proxyRebuildTimer.Dispose(); } catch (Exception) {}
+                proxyRebuildTimer = null;
+            }
+            if (clearClipboard != null) {
+                try { clearClipboard.Stop(); clearClipboard.Dispose(); } catch (Exception) {}
+            }
+            if (diagnosticTimeout != null) {
+                try { diagnosticTimeout.Stop(); diagnosticTimeout.Dispose(); } catch (Exception) {}
+            }
+            if (accountExpiry != null) {
+                try { accountExpiry.Stop(); accountExpiry.Dispose(); } catch (Exception) {}
+            }
+            if (managedAccountPoll != null) {
+                try { managedAccountPoll.Stop(); managedAccountPoll.Dispose(); } catch (Exception) {}
             }
             if (shutdownWaitHandle != null) {
                 try { shutdownWaitHandle.Unregister(null); } catch (Exception) {}
@@ -461,9 +752,22 @@ namespace AisCompanion {
                 } catch (Exception) {}
                 trayIcon = null;
             }
+            if (trayMenu != null) {
+                try { trayMenu.Dispose(); } catch (Exception) {}
+                trayMenu = null;
+            }
+            if (childProcessJob != null) {
+                try { childProcessJob.Dispose(); } catch (Exception) {}
+                childProcessJob = null;
+            }
         }
 
         private bool IsWorkerResponsiveState() {
+            WorkerSession session = worker;
+            return session != null && !session.Exited && IsRecoveryEligibleState();
+        }
+
+        private bool IsRecoveryEligibleState() {
             return serviceState == "running" ||
                    serviceState == "network_recovering" ||
                    serviceState == "runtime_recovering" ||
@@ -471,43 +775,46 @@ namespace AisCompanion {
         }
 
         private void UpdateTrayState() {
-            if (trayIcon == null) return;
-            string label;
-            switch (serviceState) {
-            case "running":
-                label = "运行中 (127.0.0.1:" + CurrentPort.ToString(CultureInfo.InvariantCulture) + ")";
-                break;
-            case "starting":
-                label = "启动中…";
-                break;
-            case "network_recovering":
-                label = "网络恢复中…";
-                break;
-            case "runtime_recovering":
-                label = "核心恢复中…";
-                break;
-            case "reauth_required":
-                label = "需要重新认证";
-                break;
-            case "stopping":
-                label = "停止中…";
-                break;
-            case "fatal_error":
-            case "failed":
-                label = "故障已停止";
-                break;
-            default:
-                label = "已停止";
-                break;
-            }
-            trayStatusItem.Text = "状态：" + label;
-            bool busyOrActive = serviceState == "running" || serviceState == "starting" ||
-                                serviceState == "network_recovering" || serviceState == "runtime_recovering" ||
-                                serviceState == "reauth_required" || serviceState == "stopping";
-            trayStartItem.Enabled = !busyOrActive;
-            trayStopItem.Enabled = busyOrActive;
-            string tip = "AIS 本地伴侣 - " + label;
-            trayIcon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+            PostToUi(delegate {
+                if (trayIcon == null) return;
+                string curState = serviceState;
+                string label;
+                switch (curState) {
+                case "running":
+                    label = "运行中 (127.0.0.1:" + CurrentPort.ToString(CultureInfo.InvariantCulture) + ")";
+                    break;
+                case "starting":
+                    label = "启动中…";
+                    break;
+                case "network_recovering":
+                    label = "网络恢复中…";
+                    break;
+                case "runtime_recovering":
+                    label = "核心恢复中…";
+                    break;
+                case "reauth_required":
+                    label = "需要重新认证";
+                    break;
+                case "stopping":
+                    label = "停止中…";
+                    break;
+                case "fatal_error":
+                case "failed":
+                    label = "故障已停止";
+                    break;
+                default:
+                    label = "已停止";
+                    break;
+                }
+                if (trayStatusItem != null) trayStatusItem.Text = "状态：" + label;
+                bool busyOrActive = curState == "running" || curState == "starting" ||
+                                    curState == "network_recovering" || curState == "runtime_recovering" ||
+                                    curState == "reauth_required" || curState == "stopping";
+                if (trayStartItem != null) trayStartItem.Enabled = !busyOrActive;
+                if (trayStopItem != null) trayStopItem.Enabled = busyOrActive;
+                string tip = "AIS 本地伴侣 - " + label;
+                trayIcon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+            });
         }
 
         private void OpenSettingsDialog() {
@@ -608,10 +915,14 @@ namespace AisCompanion {
                     MessageBox.Show(this, "监听端口必须是 1024 到 65535 之间的整数。", "配置错误", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
-                int nextQueueSize = appSettings.QueueMaxSize;
-                Int32.TryParse(queueSizeBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out nextQueueSize);
-                int nextQueueTimeout = appSettings.QueueTimeoutSec;
-                Int32.TryParse(queueTimeoutBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out nextQueueTimeout);
+                int nextQueueSize, nextQueueTimeout;
+                if (!Int32.TryParse(queueSizeBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out nextQueueSize) ||
+                    nextQueueSize < 0 || nextQueueSize > 32 ||
+                    !Int32.TryParse(queueTimeoutBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out nextQueueTimeout) ||
+                    nextQueueTimeout < 1 || nextQueueTimeout > 300) {
+                    MessageBox.Show(this, "队列容量须为 0 到 32，超时须为 1 到 300 秒。", "配置错误", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
 
                 if (nextPort != appSettings.ListenPort) {
                     var portReply = ControllerUpdateListenPort(nextPort);
@@ -623,11 +934,14 @@ namespace AisCompanion {
                 }
 
                 ControllerUpdateSchedulerConfig(nextQueueSize, nextQueueTimeout);
-                var proxyReply = ControllerUpdateProxy(readProxyFromDialog(), false);
+                var proxyReply = ControllerUpdateProxy(readProxyFromDialog(), false, false);
                 if (proxyReply != null && !proxyReply.Ok) {
                     MessageBox.Show(this, "代理配置无效或无法应用：" + proxyReply.Error, "代理配置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
-                ControllerUpdateBackgroundSettings(minTrayCheck.Checked, closeTrayCheck.Checked, autoStartCheck.Checked, autoServiceCheck.Checked);
+                var bgReply = ControllerTryUpdateBackgroundSettings(minTrayCheck.Checked, closeTrayCheck.Checked, autoStartCheck.Checked, autoServiceCheck.Checked);
+                if (bgReply != null && !bgReply.Ok) {
+                    MessageBox.Show(this, bgReply.Error, "开机自启配置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
         }
 
@@ -649,44 +963,50 @@ namespace AisCompanion {
         }
 
         private void RefreshAccount() {
-            accountExpiry.Stop();
+            if (accountExpiry != null) PostToUi(delegate { accountExpiry.Stop(); });
             string state;
             long expiresAtMillis;
             DateTime utcNow = DateTime.UtcNow;
             try { state = account.State(utcNow, out expiresAtMillis); }
             catch (Exception) {
                 SetFixtureSession(0);
-                accountStatus.Text = "无法验证本地测试会话，请清除账户数据后重试。";
+                PostToUi(delegate { if (accountStatus != null) accountStatus.Text = "无法验证本地测试会话，请清除账户数据后重试。"; });
                 return;
             }
             SetFixtureSession(expiresAtMillis);
-            switch (state) {
-            case "valid":
-                accountStatus.Text = "本地测试会话有效。启动服务后在酒馆刷新模型，选择 ais-session-fixture。";
-                accountExpiry.Interval = (int)Math.Max(1, expiresAtMillis - new DateTimeOffset(utcNow).ToUnixTimeMilliseconds());
-                accountExpiry.Start();
-                break;
-            case "expired":
-                accountStatus.Text = "本地测试会话已过期，可重新创建。";
-                break;
-            case "signed_out":
-                accountStatus.Text = "本地测试账户已退出。";
-                break;
-            case "invalid":
-                accountStatus.Text = "本地测试会话无效，请清除账户数据后重试。";
-                break;
-            default:
-                accountStatus.Text = "尚未创建本地测试会话。无需录入真实账户。";
-                break;
-            }
+            string capturedState = state;
+            long capturedExpiry = expiresAtMillis;
+            PostToUi(delegate {
+                if (accountStatus == null) return;
+                switch (capturedState) {
+                case "valid":
+                    accountStatus.Text = "本地测试会话有效。启动服务后在酒馆刷新模型，选择 ais-session-fixture。";
+                    if (accountExpiry != null) {
+                        accountExpiry.Interval = (int)Math.Max(1, Math.Min(Int32.MaxValue, capturedExpiry - new DateTimeOffset(utcNow).ToUnixTimeMilliseconds()));
+                        accountExpiry.Start();
+                    }
+                    break;
+                case "expired":
+                    accountStatus.Text = "本地测试会话已过期，可重新创建。";
+                    break;
+                case "signed_out":
+                    accountStatus.Text = "本地测试账户已退出。";
+                    break;
+                case "invalid":
+                    accountStatus.Text = "本地测试会话无效，请清除账户数据后重试。";
+                    break;
+                default:
+                    accountStatus.Text = "尚未创建本地测试会话。无需录入真实账户。";
+                    break;
+                }
+            });
         }
 
         private void SetFixtureSession(long expiry) {
             fixtureSessionExpiry = expiry;
-            if (worker == null || serviceState != "running") return;
+            if (worker == null || !IsWorkerResponsiveState()) return;
             try {
-                worker.Process.StandardInput.WriteLine("fixture_session " + expiry.ToString(CultureInfo.InvariantCulture));
-                worker.Process.StandardInput.Flush();
+                worker.WriteLine("fixture_session " + expiry.ToString(CultureInfo.InvariantCulture));
             } catch (IOException) {
                 StopWorker();
                 status.Text = "账户状态同步失败，已停止服务。";
@@ -696,17 +1016,34 @@ namespace AisCompanion {
             }
         }
 
-        private void Copy(string value) {
-            try { Clipboard.SetText(value); }
-            catch (System.Runtime.InteropServices.ExternalException) { status.Text = "剪贴板忙，请重试。"; }
+        private bool Copy(string value) {
+            try { Clipboard.SetText(value); return true; }
+            catch (System.Runtime.InteropServices.ExternalException) {
+                PostToUi(delegate { if (status != null) status.Text = "剪贴板忙，请重试。"; });
+                return false;
+            }
+        }
+
+        private bool CopySensitive(string value) {
+            if (SensitiveClipboard.TrySetTextExcludedFromHistory(value)) return true;
+            return Copy(value);
         }
 
         private void ClearPairingClipboard() {
-            clearClipboard.Stop();
+            if (clearClipboard != null) clearClipboard.Stop();
+            if (copiedPairingKey == null) return;
             try {
-                if (copiedPairingKey != null && Clipboard.GetText() == copiedPairingKey) Clipboard.Clear();
-            } catch (System.Runtime.InteropServices.ExternalException) {}
-            copiedPairingKey = null;
+                if (Clipboard.ContainsText() && Clipboard.GetText() == copiedPairingKey) {
+                    Clipboard.Clear();
+                }
+                copiedPairingKey = null;
+            } catch (System.Runtime.InteropServices.ExternalException) {
+                // Retry clearing once the clipboard lock is released rather than dropping the tracked secret.
+                if (clearClipboard != null && disposedFlag == 0) {
+                    clearClipboard.Interval = 5000;
+                    clearClipboard.Start();
+                }
+            }
         }
 
         private string PairingKey() {
@@ -732,118 +1069,139 @@ namespace AisCompanion {
         }
 
         private void StartWorker() {
-            userRequestedStop = false;
-            workerRecoveryAttempts = 0;
-            if (workerRecoveryTimer != null) workerRecoveryTimer.Stop();
+            lock (stateLock) {
+                userRequestedStop = false;
+                workerRecoveryAttempts = 0;
+            }
+            if (workerRecoveryTimer != null) {
+                try { workerRecoveryTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch (ObjectDisposedException) {}
+            }
             StartWorkerInternal(false);
         }
 
         private void StartWorkerInternal(bool isRecovery) {
-            if (worker != null) return;
-            try {
-                RefreshAccount();
-                string key = PairingKey();
-                string executable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ais-service.exe");
-                var process = new Process {
-                    StartInfo = new ProcessStartInfo(executable) {
-                        UseShellExecute = false, CreateNoWindow = true,
-                        RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
-                    },
-                    EnableRaisingEvents = true
-                };
-                var session = new WorkerSession(process);
-                process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args) {
-                    if (args.Data == null) return;
-                    if (args.Data.StartsWith("ready ", StringComparison.Ordinal)) {
-                        string announced = args.Data.Substring("ready ".Length).Trim();
-                        OnWorker(session, delegate {
-                            serviceState = "running";
-                            workerRunningSinceUtc = DateTime.UtcNow;
-                            if (!String.IsNullOrEmpty(announced)) endpointBox.Text = announced;
-                            status.Text = "本地服务运行中";
-                            UpdateTrayState();
-                            SetFixtureSession(fixtureSessionExpiry);
-                            if (worker == session) {
-                                RestoreManagedAccount();
-                                ReadDiagnostics(false);
+            lock (workerLifecycleLock) {
+                if (worker != null || disposedFlag != 0) return;
+                try {
+                    RefreshAccount();
+                    string key = PairingKey();
+                    string executable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ais-service.exe");
+                    var process = new Process {
+                        StartInfo = new ProcessStartInfo(executable) {
+                            UseShellExecute = false, CreateNoWindow = true,
+                            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+                        },
+                        EnableRaisingEvents = true
+                    };
+                    var session = new WorkerSession(process);
+                    process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args) {
+                        if (args.Data == null) return;
+                        if (args.Data.StartsWith("ready ", StringComparison.Ordinal)) {
+                            string announced = args.Data.Substring("ready ".Length).Trim();
+                            OnWorker(session, delegate {
+                                SetControllerLifecycleState("running");
+                                lock (stateLock) { workerRunningSinceUtc = DateTime.UtcNow; }
+                                PostToUi(delegate {
+                                    if (!String.IsNullOrEmpty(announced) && endpointBox != null) endpointBox.Text = announced;
+                                    if (status != null) status.Text = "本地服务运行中";
+                                });
+                                UpdateTrayState();
+                                SetFixtureSession(fixtureSessionExpiry);
+                                if (worker == session) {
+                                    RestoreManagedAccount();
+                                    ReadDiagnostics(false);
+                                }
+                            });
+                        } else if (args.Data.StartsWith(CtrlReplyPrefix, StringComparison.Ordinal)) {
+                            string body = args.Data.Substring(CtrlReplyPrefix.Length);
+                            var parsed = CompanionController.ParseReply(body);
+                            if (parsed != null && !String.IsNullOrEmpty(parsed.Id)) {
+                                lock (session.CtrlLock) {
+                                    if (session.PendingControls.Contains(parsed.Id)) {
+                                        session.CtrlReplies[parsed.Id] = body;
+                                        Monitor.PulseAll(session.CtrlLock);
+                                    }
+                                }
                             }
-                        });
-                    } else if (args.Data.StartsWith(CtrlReplyPrefix, StringComparison.Ordinal)) {
-                        string body = args.Data.Substring(CtrlReplyPrefix.Length);
-                        var parsed = CompanionController.ParseReply(body);
-                        if (parsed != null && !String.IsNullOrEmpty(parsed.Id)) {
-                            lock (session.CtrlLock) {
-                                session.CtrlReplies[parsed.Id] = body;
-                                Monitor.PulseAll(session.CtrlLock);
+                        } else if (args.Data.StartsWith(CtrlEventPrefix, StringComparison.Ordinal)) {
+                            string body = args.Data.Substring(CtrlEventPrefix.Length);
+                            OnWorker(session, delegate { DispatchControlEvent(body); });
+                        } else if (args.Data.StartsWith("account_result ", StringComparison.Ordinal)) {
+                            lock (session.AccountReplyLock) {
+                                session.AccountReply = args.Data.Substring("account_result ".Length);
+                                Monitor.Pulse(session.AccountReplyLock);
                             }
+                        } else if (args.Data.StartsWith("account_status ", StringComparison.Ordinal)) {
+                            string payload = args.Data.Substring("account_status ".Length);
+                            OnWorker(session, delegate {
+                                HandleManagedAccountPush(payload);
+                            });
+                        } else if (args.Data.StartsWith(DiagnosticsPrefix, StringComparison.Ordinal)) {
+                            session.LatestDiagnostic = args.Data.Substring(DiagnosticsPrefix.Length);
+                            OnWorker(session, delegate {
+                                TakeDiagnostic(session.LatestDiagnostic);
+                                ShowDiagnostics();
+                                bool save = exportPending;
+                                CompleteDiagnosticRequest();
+                                if (save) SaveReport();
+                            });
                         }
-                    } else if (args.Data.StartsWith(CtrlEventPrefix, StringComparison.Ordinal)) {
-                        string body = args.Data.Substring(CtrlEventPrefix.Length);
-                        OnWorker(session, delegate { DispatchControlEvent(body); });
-                    } else if (args.Data.StartsWith("account_result ", StringComparison.Ordinal)) {
-                        lock (session.AccountReplyLock) {
-                            session.AccountReply = args.Data.Substring("account_result ".Length);
-                            Monitor.Pulse(session.AccountReplyLock);
-                        }
-                    } else if (args.Data.StartsWith("account_status ", StringComparison.Ordinal)) {
-                        string payload = args.Data.Substring("account_status ".Length);
-                        OnWorker(session, delegate {
-                            HandleManagedAccountPush(payload);
-                        });
-                    } else if (args.Data.StartsWith(DiagnosticsPrefix, StringComparison.Ordinal)) {
-                        session.LatestDiagnostic = args.Data.Substring(DiagnosticsPrefix.Length);
-                        OnWorker(session, delegate {
-                            TakeDiagnostic(session.LatestDiagnostic);
-                            ShowDiagnostics();
-                            bool save = exportPending;
-                            CompleteDiagnosticRequest();
-                            if (save) SaveReport();
-                        });
+                    };
+                    process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args) {
+                        if (args.Data == "start_error local_port_unavailable" || args.Data == "start_error port_unavailable")
+                            session.StartError = "port_unavailable";
+                        else if (args.Data == "start_error core_initialization_failed")
+                            session.StartError = "core_initialization_failed";
+                        else if (args.Data == "start_error proxy_config_error")
+                            session.StartError = "proxy_config_error";
+                    };
+                    process.Exited += delegate {
+                        session.Exited = true;
+                        lock (session.CtrlLock) { Monitor.PulseAll(session.CtrlLock); }
+                        lock (session.AccountReplyLock) { Monitor.PulseAll(session.AccountReplyLock); }
+                        OnWorker(session, WorkerExited);
+                    };
+                    worker = session;
+                    SetControllerLifecycleState(isRecovery ? "runtime_recovering" : "starting");
+                    controller.BeginWorkerEventStream();
+                    serviceError = "";
+                    lock (stateLock) { lastDiagnostic = null; }
+                    PostToUi(delegate {
+                        if (status != null) status.Text = isRecovery ? "正在自动恢复伴侣工作进程…" : "正在启动伴侣核心…";
+                        if (start != null) start.Enabled = false;
+                        if (stop != null) stop.Enabled = true;
+                    });
+                    UpdateTrayState();
+                    ShowDiagnostics();
+                    process.Start();
+                    if (childProcessJob != null) childProcessJob.AddProcess(process);
+                    session.Input = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false));
+                    process.BeginOutputReadLine();
+                    process.BeginErrorReadLine();
+                    Dictionary<string, object> startPayload;
+                    lock (stateLock) {
+                        startPayload = new Dictionary<string, object> {
+                            { "pairingKey", key },
+                            { "listen", "127.0.0.1:" + CurrentPort.ToString(CultureInfo.InvariantCulture) },
+                            { "fixtureSessionExpiry", fixtureSessionExpiry },
+                            { "cacheDir", runtimeCacheDirectory },
+                            { "proxyConfig", proxyConfig.ToCoreObject() },
+                            { "maxQueueSize", appSettings.QueueMaxSize },
+                            { "queueTimeoutMs", (long)appSettings.QueueTimeoutSec * 1000L },
+                            { "updateConfig", UpdateConfigForCoreLocked() },
+                            { "eventsSubscribe", true }
+                        };
                     }
-                };
-                process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args) {
-                    if (args.Data == "start_error local_port_unavailable" || args.Data == "start_error port_unavailable")
-                        session.StartError = "port_unavailable";
-                    else if (args.Data == "start_error core_initialization_failed")
-                        session.StartError = "core_initialization_failed";
-                    else if (args.Data == "start_error proxy_config_error")
-                        session.StartError = "proxy_config_error";
-                };
-                process.Exited += delegate {
-                    session.Exited = true;
-                    lock (session.CtrlLock) { Monitor.PulseAll(session.CtrlLock); }
-                    OnWorker(session, WorkerExited);
-                };
-                worker = session;
-                serviceState = isRecovery ? "runtime_recovering" : "starting";
-                serviceError = "";
-                lastDiagnostic = null;
-                status.Text = isRecovery ? "正在自动恢复伴侣工作进程…" : "正在启动伴侣核心…";
-                start.Enabled = false;
-                stop.Enabled = true;
-                UpdateTrayState();
-                ShowDiagnostics();
-                process.Start();
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
-                process.StandardInput.WriteLine(new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
-                    { "pairingKey", key },
-                    { "listen", "127.0.0.1:" + CurrentPort.ToString(CultureInfo.InvariantCulture) },
-                    { "fixtureSessionExpiry", fixtureSessionExpiry },
-                    { "cacheDir", runtimeCacheDirectory },
-                    { "proxyConfig", proxyConfig.ToCoreObject() },
-                    { "maxQueueSize", appSettings.QueueMaxSize },
-                    { "queueTimeoutMs", (long)appSettings.QueueTimeoutSec * 1000L },
-                    { "eventsSubscribe", true }
-                }));
-                process.StandardInput.Flush();
-            } catch (Exception) {
-                StopWorkerInternal(false);
-                serviceState = "fatal_error";
-                serviceError = "worker_start_failed";
-                status.Text = "无法启动工作进程或读取配对密钥。";
-                UpdateTrayState();
-                ShowDiagnostics();
+                    session.WriteLine(new JavaScriptSerializer().Serialize(startPayload));
+                } catch (Exception) {
+                    StopWorkerInternal(false);
+                    SetControllerLifecycleState("fatal_error");
+                    serviceError = "worker_start_failed";
+                    PostToUi(delegate { if (status != null) status.Text = "无法启动工作进程或读取配对密钥。"; });
+                    UpdateTrayState();
+                    ShowDiagnostics();
+                }
             }
         }
 
@@ -864,27 +1222,54 @@ namespace AisCompanion {
                     string nextState = DiagnosticValue(payloadMap, "state", "");
                     if (!String.IsNullOrEmpty(nextState) && worker != null) {
                         serviceState = nextState;
-                        if (nextState == "running") status.Text = "本地服务运行中";
-                        else if (nextState == "network_recovering") status.Text = "检测到网络变化，正在恢复连接…";
-                        else if (nextState == "runtime_recovering") status.Text = "正在恢复核心运行时…";
-                        else if (nextState == "reauth_required") status.Text = "账户需要重新认证，请重新导入凭据。";
+                        string captured = nextState;
+                        PostToUi(delegate {
+                            if (status == null) return;
+                            if (captured == "running") status.Text = "本地服务运行中";
+                            else if (captured == "network_recovering") status.Text = "检测到网络变化，正在恢复连接…";
+                            else if (captured == "runtime_recovering") status.Text = "正在恢复核心运行时…";
+                            else if (captured == "reauth_required") status.Text = "账户需要重新认证，请重新导入凭据。";
+                        });
                         UpdateTrayState();
                     }
                 } else if (type == "recovery_state_changed" && payloadMap != null) {
                     bool rebuild = DiagnosticValue(payloadMap, "rebuild_recommended", "False").Equals("True", StringComparison.OrdinalIgnoreCase);
                     bool inProgress = DiagnosticValue(payloadMap, "in_progress", "False").Equals("True", StringComparison.OrdinalIgnoreCase);
-                    if (rebuild && !inProgress && proxyConfig != null && proxyConfig.Mode == "system" &&
-                        Interlocked.CompareExchange(ref proxyRebuildInFlight, 1, 0) == 0) {
-                        ThreadPool.QueueUserWorkItem(delegate {
-                            try {
-                                ControllerUpdateProxy(proxyConfig.Clone(), false);
-                            } catch (Exception) {}
-                            finally { Interlocked.Exchange(ref proxyRebuildInFlight, 0); }
-                        });
+                    bool isSystemMode;
+                    lock (stateLock) { isSystemMode = proxyConfig != null && proxyConfig.Mode == "system"; }
+                    if (rebuild && !inProgress && isSystemMode) {
+                        if (proxyRebuildTimer != null) {
+                            try { proxyRebuildTimer.Change(1000, 1000); } catch (ObjectDisposedException) {}
+                        }
+                        ThreadPool.QueueUserWorkItem(delegate { TryRebuildSystemProxy(); });
                     }
                 }
-                controller.RaiseControlEvent(type, ts, payload);
+                long seq;
+                Int64.TryParse(DiagnosticValue(map, "seq", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out seq);
+                controller.RaiseControlEvent(type, ts, payload, seq);
             } catch (Exception) {}
+        }
+
+        private void TryRebuildSystemProxy() {
+            WorkerSession session = worker;
+            NetworkProxyConfig snapshot = null;
+            lock (stateLock) {
+                if (proxyConfig != null && proxyConfig.Mode == "system") snapshot = proxyConfig.Clone();
+            }
+            if (session == null || snapshot == null || disposedFlag != 0) {
+                if (proxyRebuildTimer != null) {
+                    try { proxyRebuildTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch (ObjectDisposedException) {}
+                }
+                return;
+            }
+            bool busy = false;
+            try {
+                var reply = ControllerUpdateProxy(snapshot, false, false);
+                busy = reply != null && !reply.Ok && reply.ErrorCode == "busy";
+            } catch (Exception) {}
+            if (!busy && proxyRebuildTimer != null) {
+                try { proxyRebuildTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch (ObjectDisposedException) {}
+            }
         }
 
         internal ControlRpcReply SendControlRequest(string method, Dictionary<string, object> parameters) {
@@ -901,24 +1286,31 @@ namespace AisCompanion {
             string line = "ctrl " + new JavaScriptSerializer().Serialize(envelope);
             try {
                 lock (current.CtrlLock) {
-                    current.CtrlReplies.Remove(id);
-                    current.Process.StandardInput.WriteLine(line);
-                    current.Process.StandardInput.Flush();
-                    long deadline = Environment.TickCount + 8000;
+                    current.PendingControls.Add(id);
+                    current.WriteLine(line);
+                    int timeoutMs = method == "account.verify" ? 95000 :
+                        method == "update.check" ? 30000 : 8000;
+                    var timer = Stopwatch.StartNew();
                     string replyJson;
                     while (!current.CtrlReplies.TryGetValue(id, out replyJson)) {
                         if (current.Exited || worker != current) {
                             return new ControlRpcReply { Id = id, Ok = false, ErrorCode = "service_not_running", Error = "工作进程已退出。" };
                         }
-                        int remaining = (int)(deadline - Environment.TickCount);
+                        int remaining = timeoutMs - (int)timer.ElapsedMilliseconds;
                         if (remaining <= 0) return new ControlRpcReply { Id = id, Ok = false, ErrorCode = "request_timeout", Error = "控制请求超时。" };
                         Monitor.Wait(current.CtrlLock, Math.Min(remaining, 250));
                     }
                     current.CtrlReplies.Remove(id);
-                    return CompanionController.ParseReply(replyJson);
+                    return CompanionController.ParseReply(replyJson) ??
+                        new ControlRpcReply { Id = id, Ok = false, ErrorCode = "runtime_error", Error = "工作进程返回了无效的控制响应。" };
                 }
             } catch (Exception) {
                 return new ControlRpcReply { Id = id, Ok = false, ErrorCode = "service_not_running", Error = "工作进程通信中断。" };
+            } finally {
+                lock (current.CtrlLock) {
+                    current.PendingControls.Remove(id);
+                    current.CtrlReplies.Remove(id);
+                }
             }
         }
 
@@ -929,65 +1321,205 @@ namespace AisCompanion {
             return DiagnosticValue(map, key, fallback);
         }
 
-        // CompanionController bridge methods
+        private void SetControllerLifecycleState(string value) {
+            if (serviceState == value) return;
+            serviceState = value;
+            controller.RaiseControlEvent("service_state_changed", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                new Dictionary<string, object> { { "state", value } });
+        }
+
+        internal ControlRpcReply ControllerGetServiceStatus() {
+            if (worker != null && IsWorkerResponsiveState()) {
+                var reply = SendControlRequest("service.status", null);
+                if (reply == null) {
+                    return new ControlRpcReply { Ok = false, ErrorCode = "service_not_running", Error = "本地服务未响应。" };
+                }
+                var result = reply.Result as Dictionary<string, object>;
+                if (reply.Ok && result != null) controller.TranslateSequenceField(result, "latest_event_seq");
+                return reply;
+            }
+            AppSettings cfgSnap;
+            NetworkProxyConfig proxySnap;
+            lock (stateLock) {
+                cfgSnap = appSettings.Clone();
+                proxySnap = proxyConfig.Clone();
+            }
+            var active = managedAccount != null ? managedAccount.GetActiveAccount() : null;
+            var accountSnap = new Dictionary<string, object> {
+                { "account_id", active != null ? active.Id : "" },
+                { "display_name", active != null ? active.DisplayName : "" },
+                { "state", managedAccountState ?? (managedAccount != null && managedAccount.Exists ? "saved" : "empty") },
+                { "device_bound", managedDeviceBound },
+                { "model_count", managedModelCount },
+                { "online", false },
+                { "last_error", active != null ? (active.LastError ?? "") : "" }
+            };
+            var recoverySnap = new Dictionary<string, object> {
+                { "state", serviceState },
+                { "in_progress", serviceState == "network_recovering" || serviceState == "runtime_recovering" },
+                { "rebuild_recommended", false }
+            };
+            var updateSnap = new Dictionary<string, object> {
+                { "state", "idle" },
+                { "channel", cfgSnap.UpdateChannel },
+                { "auto_check_enabled", cfgSnap.AutoCheckUpdates },
+                { "check_interval_hours", cfgSnap.UpdateCheckIntervalHours },
+                { "current_version", Version }
+            };
+            return new ControlRpcReply { Ok = true, Result = new Dictionary<string, object> {
+                { "state", serviceState },
+                { "service_state", serviceState },
+                { "listen_port", CurrentPort },
+                { "base_url", CurrentEndpoint },
+                { "latest_event_seq", controller.TranslateWorkerSequence(0) },
+                { "dropped_events", 0 },
+                { "proxy", proxySnap.ToRedactedObject() },
+                { "account", accountSnap },
+                { "recovery", recoverySnap },
+                { "update", updateSnap }
+            } };
+        }
+
         internal string GetServiceState() { return serviceState; }
+        internal bool ControllerIndexUnreadable() { return managedAccount != null && managedAccount.IndexUnreadable; }
+        internal string ControllerMigrationError() { return managedAccount != null ? (managedAccount.MigrationError ?? "") : ""; }
         internal void ControllerStartService() { StartWorker(); }
-        internal void ControllerStopService() { StopWorker(); status.Text = "服务已停止"; UpdateTrayState(); }
-        internal AppSettings ControllerGetAppSettings() { return appSettings.Clone(); }
-        internal Dictionary<string, object> ControllerGetProxyRedacted() { return proxyConfig.ToRedactedObject(); }
+        internal void ControllerStopService() {
+            StopWorker();
+            PostToUi(delegate { if (status != null) status.Text = "服务已停止"; });
+            UpdateTrayState();
+        }
+        internal string ControllerGetPairingKey() { return PairingKey(); }
+        internal ControlRpcReply ControllerForgetPairing() {
+            StopWorker();
+            PostToUi(ClearPairingClipboard);
+            try {
+                if (File.Exists(pairingStore)) File.Delete(pairingStore);
+                PostToUi(delegate { if (status != null) status.Text = "配对密钥已删除"; });
+                return new ControlRpcReply { Ok = true, Result = new Dictionary<string, object> { { "forgotten", true } } };
+            } catch (Exception e) {
+                PostToUi(delegate { if (status != null) status.Text = "配对密钥删除失败"; });
+                return new ControlRpcReply { Ok = false, ErrorCode = "pairing_clear_failed", Error = "配对密钥删除失败：" + e.Message };
+            }
+        }
+        internal Dictionary<string, object> ControllerGetOfflineAccountStatus() {
+            long expiresAt = 0;
+            string st;
+            try { st = account.State(DateTime.UtcNow, out expiresAt); }
+            catch (Exception) { st = "invalid"; expiresAt = 0; }
+            return new Dictionary<string, object> { { "state", st }, { "expires_at_ms", expiresAt } };
+        }
+        internal Dictionary<string, object> ControllerSignInOfflineAccount() {
+            account.SignIn(DateTime.UtcNow);
+            RefreshAccount();
+            return ControllerGetOfflineAccountStatus();
+        }
+        internal Dictionary<string, object> ControllerSignOutOfflineAccount() {
+            account.SignOut();
+            RefreshAccount();
+            return ControllerGetOfflineAccountStatus();
+        }
+        internal Dictionary<string, object> ControllerClearOfflineAccount() {
+            account.Clear();
+            RefreshAccount();
+            return ControllerGetOfflineAccountStatus();
+        }
+        internal AppSettings ControllerGetAppSettings() { lock (stateLock) { return appSettings.Clone(); } }
+        internal Dictionary<string, object> ControllerGetProxyRedacted() { lock (stateLock) { return proxyConfig.ToRedactedObject(); } }
         internal List<AccountRecord> ControllerListAccounts() { return managedAccount.ListAccounts(); }
         internal AccountRecord ControllerGetActiveAccount() { return managedAccount.GetActiveAccount(); }
         internal ControlRpcReply ControllerSendControl(string method, Dictionary<string, object> parameters) { return SendControlRequest(method, parameters); }
 
         internal void ControllerUpdateBackgroundSettings(bool minimizeToTray, bool closeToTray, bool autoStartEnabled, bool autoStartService) {
-            appSettings.MinimizeToTray = minimizeToTray;
-            appSettings.CloseToTray = closeToTray;
-            appSettings.AutoStartEnabled = autoStartEnabled;
-            appSettings.AutoStartService = autoStartService;
-            configStore.SaveSettings(appSettings);
+            ControllerTryUpdateBackgroundSettings(minimizeToTray, closeToTray, autoStartEnabled, autoStartService);
+        }
+
+        internal ControlRpcReply ControllerTryUpdateBackgroundSettings(bool minimizeToTray, bool closeToTray, bool autoStartEnabled, bool autoStartService) {
+            bool prevAutoStart;
+            lock (stateLock) { prevAutoStart = appSettings.AutoStartEnabled; }
+            string autoStartErr = "";
+            bool effectiveAutoStart = autoStartEnabled;
             try {
                 AutoStartManager.SetEnabled(autoStartEnabled, Application.ExecutablePath);
-            } catch (Exception) {}
+            } catch (Exception ex) {
+                effectiveAutoStart = prevAutoStart;
+                autoStartErr = ex.Message;
+            }
+            AppSettings saved;
+            lock (stateLock) {
+                appSettings.MinimizeToTray = minimizeToTray;
+                appSettings.CloseToTray = closeToTray;
+                appSettings.AutoStartEnabled = effectiveAutoStart;
+                appSettings.AutoStartService = autoStartService;
+                configStore.SaveSettings(appSettings);
+                saved = appSettings.Clone();
+            }
+            if (!String.IsNullOrEmpty(autoStartErr)) {
+                return new ControlRpcReply {
+                    Ok = false,
+                    ErrorCode = "autostart_update_failed",
+                    Error = "更新开机自启注册表失败，已保留原自启设置：" + autoStartErr,
+                    Result = saved
+                };
+            }
+            return new ControlRpcReply { Ok = true, Result = saved };
         }
 
         internal ControlRpcReply ControllerUpdateListenPort(int port) {
             if (port < 1024 || port > 65535) {
                 return new ControlRpcReply { Ok = false, ErrorCode = "invalid_input", Error = "端口范围必须在 1024-65535 之间。" };
             }
-            if (port == appSettings.ListenPort) {
+            if (port == CurrentPort) {
                 return new ControlRpcReply { Ok = true, Result = new Dictionary<string, object> { { "listen_port", port }, { "base_url", CurrentEndpoint } } };
             }
             if (IsWorkerResponsiveState()) {
                 var reply = SendControlRequest("config.update_port", new Dictionary<string, object> { { "port", port } });
                 if (reply == null || !reply.Ok) return reply ?? new ControlRpcReply { Ok = false, ErrorCode = "port_unavailable" };
             }
-            appSettings.ListenPort = port;
-            configStore.SaveSettings(appSettings);
-            endpointBox.Text = CurrentEndpoint;
+            lock (stateLock) {
+                appSettings.ListenPort = port;
+                configStore.SaveSettings(appSettings);
+            }
+            string endpoint = CurrentEndpoint;
+            PostToUi(delegate { if (endpointBox != null) endpointBox.Text = endpoint; });
             UpdateTrayState();
             ShowDiagnostics();
-            return new ControlRpcReply { Ok = true, Result = new Dictionary<string, object> { { "listen_port", port }, { "base_url", CurrentEndpoint }, { "reconfigure_client_hint", true } } };
+            return new ControlRpcReply { Ok = true, Result = new Dictionary<string, object> { { "listen_port", port }, { "base_url", endpoint }, { "reconfigure_client_hint", true } } };
         }
 
         internal ControlRpcReply ControllerUpdateSchedulerConfig(int maxQueueSize, int queueTimeoutSec) {
-            appSettings.QueueMaxSize = maxQueueSize;
-            appSettings.QueueTimeoutSec = queueTimeoutSec;
-            appSettings.Normalize();
-            configStore.SaveSettings(appSettings);
+            int normSize;
+            int normTimeout;
+            lock (stateLock) {
+                appSettings.QueueMaxSize = maxQueueSize;
+                appSettings.QueueTimeoutSec = queueTimeoutSec;
+                appSettings.Normalize();
+                configStore.SaveSettings(appSettings);
+                normSize = appSettings.QueueMaxSize;
+                normTimeout = appSettings.QueueTimeoutSec;
+            }
             if (IsWorkerResponsiveState()) {
                 return SendControlRequest("config.update_scheduler", new Dictionary<string, object> {
-                    { "max_queue_size", appSettings.QueueMaxSize },
-                    { "queue_timeout_ms", (long)appSettings.QueueTimeoutSec * 1000L }
+                    { "max_queue_size", normSize },
+                    { "queue_timeout_ms", (long)normTimeout * 1000L }
                 });
             }
             return new ControlRpcReply { Ok = true };
         }
 
-        internal ControlRpcReply ControllerUpdateProxy(NetworkProxyConfig cfg, bool forceCancel) {
-            if (cfg == null) cfg = new NetworkProxyConfig();
+        internal ControlRpcReply ControllerUpdateProxy(NetworkProxyConfig cfg, bool forceCancel, bool preserveExistingCredentials) {
+            NetworkProxyConfig effective = cfg != null ? cfg.Clone() : new NetworkProxyConfig();
+            if (preserveExistingCredentials && (effective.Mode == "http" || effective.Mode == "socks5")) {
+                lock (stateLock) {
+                    if (proxyConfig != null && String.IsNullOrEmpty(effective.Password)) {
+                        if (String.IsNullOrEmpty(effective.Username)) effective.Username = proxyConfig.Username ?? "";
+                        effective.Password = proxyConfig.Password ?? "";
+                    }
+                }
+            }
             if (IsWorkerResponsiveState()) {
                 var parameters = new Dictionary<string, object> {
-                    { "proxy", cfg.ToCoreObject() },
+                    { "proxy", effective.ToCoreObject() },
                     { "force_cancel", forceCancel }
                 };
                 var active = managedAccount.GetActiveAccount();
@@ -999,17 +1531,41 @@ namespace AisCompanion {
                     }
                     var reply = SendControlRequest("config.update_proxy", parameters);
                     if (reply != null && reply.Ok) {
-                        proxyConfig = cfg.Clone();
-                        configStore.SaveProxy(proxyConfig);
+                        lock (stateLock) {
+                            proxyConfig = effective.Clone();
+                            configStore.SaveProxy(proxyConfig);
+                        }
                     }
                     return reply;
                 } finally {
                     if (creds != null) Array.Clear(creds, 0, creds.Length);
                 }
             }
-            proxyConfig = cfg.Clone();
-            configStore.SaveProxy(proxyConfig);
-            return new ControlRpcReply { Ok = true, Result = proxyConfig.ToRedactedObject() };
+            if (!ValidateProxyWhileStopped(effective)) {
+                return new ControlRpcReply { Ok = false, ErrorCode = "proxy_config_error", Error = "代理配置无效，设置未保存。" };
+            }
+            lock (stateLock) {
+                proxyConfig = effective.Clone();
+                configStore.SaveProxy(proxyConfig);
+                return new ControlRpcReply { Ok = true, Result = proxyConfig.ToRedactedObject() };
+            }
+        }
+
+        private bool ValidateProxyWhileStopped(NetworkProxyConfig cfg) {
+            var startInfo = new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ais-service.exe"), "--validate-proxy") {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+                RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8
+            };
+            try {
+                using (var check = Process.Start(startInfo)) {
+                    using (var input = new StreamWriter(check.StandardInput.BaseStream, new UTF8Encoding(false))) {
+                        input.Write(new JavaScriptSerializer().Serialize(cfg.ToCoreObject()));
+                    }
+                    if (check.WaitForExit(4000)) return check.ExitCode == 0 && check.StandardOutput.ReadLine() == "ok";
+                    check.Kill();
+                }
+            } catch (Exception) {}
+            return false;
         }
 
         internal ControlRpcReply ControllerTestProxy(NetworkProxyConfig cfg) {
@@ -1017,7 +1573,7 @@ namespace AisCompanion {
         }
 
         internal ControlRpcReply ControllerResetProxy() {
-            return ControllerUpdateProxy(new NetworkProxyConfig(), false);
+            return ControllerUpdateProxy(new NetworkProxyConfig(), false, false);
         }
 
         internal AccountRecord ControllerAddAccount(string displayName, byte[] credentials, bool setActive) {
@@ -1027,13 +1583,18 @@ namespace AisCompanion {
             if (result != "stored_offline" && result != "mock_ready") throw new InvalidDataException("Invalid account credentials.");
             var rec = managedAccount.AddAccount(displayName, credentials, bound, setActive);
             RefreshAccountSelector();
-            if (setActive && IsWorkerResponsiveState()) {
-                SendControlRequest("account.set_active", new Dictionary<string, object> {
+            if (rec.Active && IsWorkerResponsiveState()) {
+                var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
                     { "account_id", rec.Id },
                     { "display_name", rec.DisplayName },
                     { "credentials_base64", Convert.ToBase64String(credentials) },
                     { "force_cancel", true }
                 });
+                if (!AccountActivationAccepted(reply)) {
+                    StopWorker();
+                    SetManagedAccountStatus("unsynced", 0, false);
+                    throw new InvalidOperationException("账户已保存，核心未确认启用。请重新启动服务。");
+                }
             }
             return rec;
         }
@@ -1046,12 +1607,17 @@ namespace AisCompanion {
             var rec = managedAccount.UpdateCredentials(accountId, credentials, bound);
             RefreshAccountSelector();
             if (rec.Active && IsWorkerResponsiveState()) {
-                SendControlRequest("account.set_active", new Dictionary<string, object> {
+                var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
                     { "account_id", rec.Id },
                     { "display_name", rec.DisplayName },
                     { "credentials_base64", Convert.ToBase64String(credentials) },
                     { "force_cancel", true }
                 });
+                if (!AccountActivationAccepted(reply)) {
+                    StopWorker();
+                    SetManagedAccountStatus("unsynced", 0, false);
+                    throw new InvalidOperationException("账户凭据已更新，核心未确认启用。请重新启动服务。");
+                }
             }
             return rec;
         }
@@ -1075,7 +1641,7 @@ namespace AisCompanion {
                         { "credentials_base64", Convert.ToBase64String(creds) },
                         { "force_cancel", forceCancel }
                     });
-                    if (reply != null && reply.Ok) {
+                    if (AccountActivationAccepted(reply)) {
                         managedAccount.SetActiveAccount(accountId);
                         RefreshAccountSelector();
                     }
@@ -1089,12 +1655,18 @@ namespace AisCompanion {
             }
         }
 
+        private static bool AccountActivationAccepted(ControlRpcReply reply) {
+            if (reply == null || !reply.Ok) return false;
+            string state = ExtractResultString(reply, "state", "");
+            return state.Length != 0 && state != "invalid" && state != "unsupported" && state != "empty";
+        }
+
         internal bool ControllerDeleteAccount(string accountId, bool forceCancel) {
             var target = managedAccount.GetAccount(accountId);
             if (target == null) return false;
             if (target.Active && IsWorkerResponsiveState()) {
                 var reply = SendControlRequest("account.clear_active", new Dictionary<string, object> { { "force_cancel", forceCancel } });
-                if (reply != null && !reply.Ok && reply.ErrorCode == "busy") return false;
+                if (reply == null || !reply.Ok) return false;
             }
             bool wasActive;
             string nextActiveId;
@@ -1104,6 +1676,26 @@ namespace AisCompanion {
                 ControllerSwitchActiveAccount(nextActiveId, true);
             }
             return ok;
+        }
+
+        internal ControlRpcReply ControllerClearAllAccounts() {
+            if (IsWorkerResponsiveState() && SendManagedCommand("account_clear") != "empty") {
+                StopWorker();
+            }
+            try {
+                managedAccount.Clear();
+                try {
+                    if (Directory.Exists(runtimeCacheDirectory)) Directory.Delete(runtimeCacheDirectory, true);
+                } catch (IOException) {}
+                catch (UnauthorizedAccessException) {}
+                RefreshAccountSelector();
+                SetManagedAccountStatus("empty", 0, false);
+                ShowDiagnostics();
+                return new ControlRpcReply { Ok = true, Result = new Dictionary<string, object> { { "cleared", true } } };
+            } catch (Exception e) {
+                SetManagedAccountStatus("clear_failed", 0);
+                return new ControlRpcReply { Ok = false, ErrorCode = "clear_failed", Error = "清除本机账户失败：" + e.Message };
+            }
         }
 
         internal ControlRpcReply ControllerVerifyAccount(string accountId) {
@@ -1119,26 +1711,49 @@ namespace AisCompanion {
             }
         }
 
-        internal ControlRpcReply ControllerConfigureUpdates(string channel, bool autoCheckEnabled, int checkIntervalHours) {
-            appSettings.UpdateChannel = channel == "prerelease" ? "prerelease" : "stable";
-            appSettings.AutoCheckUpdates = autoCheckEnabled;
-            appSettings.UpdateCheckIntervalHours = checkIntervalHours;
-            appSettings.Normalize();
-            configStore.SaveSettings(appSettings);
-            if (IsWorkerResponsiveState()) {
-                return SendControlRequest("update.config", new Dictionary<string, object> {
-                    { "channel", appSettings.UpdateChannel },
-                    { "auto_check_enabled", appSettings.AutoCheckUpdates },
-                    { "check_interval_hours", appSettings.UpdateCheckIntervalHours }
-                });
+        internal ControlRpcReply ControllerExportDiagnostics() {
+            if (worker != null && IsWorkerResponsiveState()) {
+                var reply = SendControlRequest("diagnostics.export", null);
+                if (reply != null && reply.Ok) return reply;
             }
-            return new ControlRpcReply {
-                Ok = true,
-                Result = new Dictionary<string, object> {
-                    { "channel", appSettings.UpdateChannel },
-                    { "auto_check_enabled", appSettings.AutoCheckUpdates },
-                    { "check_interval_hours", appSettings.UpdateCheckIntervalHours }
-                }
+            return new ControlRpcReply { Ok = true, Result = Report() };
+        }
+
+        internal Dictionary<string, object> ControllerBuildDiagnosticReport() {
+            return Report();
+        }
+
+        internal string ControllerSaveDiagnosticReport() {
+            Directory.CreateDirectory(reportDirectory);
+            var report = new JavaScriptSerializer().Serialize(Report());
+            string fileName = "ais-diagnostics-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture) + ".json";
+            string path = Path.Combine(reportDirectory, fileName);
+            using (var file = new FileStream(path, FileMode.CreateNew))
+            using (var writer = new StreamWriter(file, new UTF8Encoding(false))) writer.Write(report);
+            return path;
+        }
+
+        internal ControlRpcReply ControllerConfigureUpdates(string channel, bool autoCheckEnabled, int checkIntervalHours) {
+            Dictionary<string, object> payload;
+            lock (stateLock) {
+                appSettings.UpdateChannel = channel == "prerelease" ? "prerelease" : "stable";
+                appSettings.AutoCheckUpdates = autoCheckEnabled;
+                appSettings.UpdateCheckIntervalHours = checkIntervalHours;
+                appSettings.Normalize();
+                configStore.SaveSettings(appSettings);
+                payload = UpdateConfigForCoreLocked();
+            }
+            if (IsWorkerResponsiveState()) {
+                return SendControlRequest("update.config", payload);
+            }
+            return new ControlRpcReply { Ok = true, Result = payload };
+        }
+
+        private Dictionary<string, object> UpdateConfigForCoreLocked() {
+            return new Dictionary<string, object> {
+                { "channel", appSettings.UpdateChannel },
+                { "auto_check_enabled", appSettings.AutoCheckUpdates },
+                { "check_interval_hours", appSettings.UpdateCheckIntervalHours }
             };
         }
 
@@ -1146,10 +1761,10 @@ namespace AisCompanion {
             if (String.IsNullOrEmpty(packageDirectory) || !Directory.Exists(packageDirectory)) {
                 return new ControlRpcReply { Ok = false, ErrorCode = "update_verify_failed", Error = "更新解包目录不存在。" };
             }
-            if (String.IsNullOrEmpty(trustedSignerSha256)) {
+            if (String.IsNullOrEmpty(trustedSignerSha256) || Array.Exists(trustedSignerSha256.ToCharArray(), Char.IsControl)) {
                 return new ControlRpcReply { Ok = false, ErrorCode = "update_signature_invalid", Error = "必须提供独立可信签名证书 SHA-256 指纹，拒绝无签名升级。" };
             }
-            string[] pins = trustedSignerSha256.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            string[] pins = Array.ConvertAll(trustedSignerSha256.Split(','), pin => pin.Trim());
             if (pins.Length == 0) {
                 return new ControlRpcReply { Ok = false, ErrorCode = "update_signature_invalid", Error = "签名证书指纹格式无效。" };
             }
@@ -1159,19 +1774,16 @@ namespace AisCompanion {
                 }
             }
             // Never interrupt an active generation automatically.
-            if (!forceDuringGeneration && IsWorkerResponsiveState()) {
-                var qReply = SendControlRequest("queue.status", null);
-                if (qReply != null && qReply.Ok && qReply.Result is Dictionary<string, object>) {
-                    var qMap = (Dictionary<string, object>)qReply.Result;
-                    int runningCount = 0;
-                    Int32.TryParse(DiagnosticValue(qMap, "running", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out runningCount);
-                    if (runningCount > 0) {
-                        return new ControlRpcReply {
-                            Ok = false,
-                            ErrorCode = "update_busy_generating",
-                            Error = "当前存在正在执行的模型生成请求，请待生成完成后再执行升级。"
-                        };
-                    }
+            if (!forceDuringGeneration && (worker != null || IsWorkerResponsiveState())) {
+                var reply = SendControlRequest("queue.status", null);
+                var queue = reply != null && reply.Ok ? reply.Result as Dictionary<string, object> : null;
+                int running;
+                if (queue == null || !Int32.TryParse(DiagnosticValue(queue, "running", ""), NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out running) || running != 0) {
+                    return new ControlRpcReply {
+                        Ok = false, ErrorCode = "update_busy_generating",
+                        Error = "无法确认生成队列已空闲，请待服务空闲后重试升级。"
+                    };
                 }
             }
             string updaterScript = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Update.ps1");
@@ -1179,16 +1791,88 @@ namespace AisCompanion {
                 return new ControlRpcReply { Ok = false, ErrorCode = "update_verify_failed", Error = "未找到已安装的签名更新脚本 Update.ps1。" };
             }
             try {
-                string args = "-NoProfile -ExecutionPolicy Bypass -File \"" + updaterScript +
-                    "\" -PackageDirectory \"" + packageDirectory + "\" -SignerSha256 \"" + trustedSignerSha256.Trim() + "\"";
-                Process.Start(new ProcessStartInfo("powershell.exe", args) {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WorkingDirectory = Path.GetDirectoryName(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\')) ?? Environment.CurrentDirectory
+                if (packageDirectory.IndexOf('"') >= 0 || Array.Exists(packageDirectory.ToCharArray(), Char.IsControl)) {
+                    return new ControlRpcReply { Ok = false, ErrorCode = "update_verify_failed", Error = "更新解包目录格式无效。" };
+                }
+                packageDirectory = Path.GetFullPath(packageDirectory);
+                if (packageDirectory == Path.GetPathRoot(packageDirectory)) packageDirectory = Path.Combine(packageDirectory, ".");
+                else packageDirectory = packageDirectory.TrimEnd('\\', '/');
+                string installPath = AutoStartManager.NormalizeExecutablePath(AppDomain.CurrentDomain.BaseDirectory);
+                if (!String.Equals(Path.GetFileName(installPath), "AIS Companion Prototype", StringComparison.OrdinalIgnoreCase)) {
+                    return new ControlRpcReply {
+                        Ok = false,
+                        ErrorCode = "update_verify_failed",
+                        Error = "当前以便携目录运行，暂不支持就地脚本升级。请解压新版覆盖便携目录，或通过 Install.ps1 安装后再使用应用内升级。"
+                    };
+                }
+                string programsDirectory = Path.GetDirectoryName(installPath);
+                if (String.IsNullOrEmpty(programsDirectory)) {
+                    return new ControlRpcReply { Ok = false, ErrorCode = "update_verify_failed", Error = "无法确定程序安装目录。" };
+                }
+                string programsArg = programsDirectory.EndsWith("\\", StringComparison.Ordinal)
+                    ? Path.Combine(programsDirectory, ".") : programsDirectory;
+                string args = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + updaterScript +
+                    "\" -PackageDirectory \"" + packageDirectory + "\" -SignerSha256 \"" + String.Join(",", pins) +
+                    "\" -ProgramsDirectory \"" + programsArg + "\"";
+                string powershell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+                var errBuf = new StringBuilder();
+                var updater = new Process {
+                    StartInfo = new ProcessStartInfo(powershell, args) {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardError = true,
+                        RedirectStandardOutput = true,
+                        StandardErrorEncoding = Encoding.UTF8,
+                        StandardOutputEncoding = Encoding.UTF8,
+                        WorkingDirectory = programsDirectory
+                    }
+                };
+                updater.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+                    if (!String.IsNullOrEmpty(e.Data)) {
+                        lock (errBuf) {
+                            if (errBuf.Length < 1024) {
+                                if (errBuf.Length > 0) errBuf.Append(' ');
+                                errBuf.Append(e.Data.Trim());
+                            }
+                        }
+                    }
+                };
+                updater.OutputDataReceived += delegate {};
+                if (!updater.Start()) {
+                    updater.Dispose();
+                    return new ControlRpcReply { Ok = false, ErrorCode = "update_verify_failed", Error = "无法启动更新程序。" };
+                }
+                updater.BeginErrorReadLine();
+                updater.BeginOutputReadLine();
+                // Catch fast preflight/signature/version rejections instead of returning blind success.
+                if (updater.WaitForExit(1500)) {
+                    updater.WaitForExit();
+                    int exitCode = updater.ExitCode;
+                    updater.Dispose();
+                    if (exitCode != 0) {
+                        string detail;
+                        lock (errBuf) { detail = errBuf.ToString().Trim(); }
+                        return new ControlRpcReply {
+                            Ok = false,
+                            ErrorCode = detail.IndexOf("signature", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                        detail.IndexOf("pin", StringComparison.OrdinalIgnoreCase) >= 0
+                                ? "update_signature_invalid" : "update_verify_failed",
+                            Error = String.IsNullOrEmpty(detail) ? "更新脚本前置校验失败。" : ("更新失败：" + detail)
+                        };
+                    }
+                    return new ControlRpcReply {
+                        Ok = true,
+                        Result = new Dictionary<string, object> { { "launched", true }, { "completed", true }, { "updater", updaterScript } }
+                    };
+                }
+                int pid = updater.Id;
+                ThreadPool.QueueUserWorkItem(delegate {
+                    try { updater.WaitForExit(); } catch (Exception) {}
+                    finally { try { updater.Dispose(); } catch (Exception) {} }
                 });
                 return new ControlRpcReply {
                     Ok = true,
-                    Result = new Dictionary<string, object> { { "launched", true }, { "updater", updaterScript } }
+                    Result = new Dictionary<string, object> { { "launched", true }, { "pid", pid }, { "updater", updaterScript } }
                 };
             } catch (Exception e) {
                 return new ControlRpcReply { Ok = false, ErrorCode = "update_verify_failed", Error = "无法启动更新程序：" + e.Message };
@@ -1196,66 +1880,96 @@ namespace AisCompanion {
         }
 
         private void OnWorker(WorkerSession session, Action callback) {
-            try { BeginInvoke((Action)delegate { if (worker == session) callback(); }); }
-            catch (InvalidOperationException) {}
+            if (headlessMode) {
+                ThreadPool.QueueUserWorkItem(delegate {
+                    if (worker == session && disposedFlag == 0) callback();
+                });
+                return;
+            }
+            PostToUi(delegate { if (worker == session) callback(); });
         }
 
         private void WorkerExited() {
             bool wasStarting = serviceState == "starting";
-            bool wasRunning = serviceState == "running" || serviceState == "network_recovering";
+            bool wasRunning = IsRecoveryEligibleState();
             WorkerSession session = worker;
-            string startErr = session != null ? session.StartError : null;
             StopWorkerInternal(false);
+            // StopWorkerInternal drains redirected output, including the final startup error.
+            string startErr = session != null ? session.StartError : null;
 
-            // Reset backoff counter if the worker stayed healthy for at least 5 minutes.
-            if (workerRunningSinceUtc != DateTime.MinValue && (DateTime.UtcNow - workerRunningSinceUtc).TotalMinutes >= 5.0) {
-                workerRecoveryAttempts = 0;
+            bool shouldRecover;
+            int attemptNum = 0;
+            int delayMs = 0;
+            bool exhausted;
+            lock (stateLock) {
+                // Reset backoff counter if the worker stayed healthy for at least 5 minutes.
+                if (workerRunningSinceUtc != DateTime.MinValue && (DateTime.UtcNow - workerRunningSinceUtc).TotalMinutes >= 5.0) {
+                    workerRecoveryAttempts = 0;
+                }
+                workerRunningSinceUtc = DateTime.MinValue;
+
+                bool nonRecoverable = userRequestedStop ||
+                    startErr == "port_unavailable" ||
+                    startErr == "proxy_config_error" ||
+                    startErr == "core_initialization_failed" ||
+                    managedAccountState == "expired" ||
+                    managedAccountState == "restricted";
+
+                shouldRecover = !nonRecoverable && wasRunning && workerRecoveryAttempts < WorkerRecoveryBackoffMs.Length;
+                if (shouldRecover) {
+                    delayMs = WorkerRecoveryBackoffMs[workerRecoveryAttempts];
+                    workerRecoveryAttempts++;
+                    attemptNum = workerRecoveryAttempts;
+                }
+                exhausted = workerRecoveryAttempts >= WorkerRecoveryBackoffMs.Length;
             }
-            workerRunningSinceUtc = DateTime.MinValue;
 
-            bool nonRecoverable = userRequestedStop ||
-                startErr == "port_unavailable" ||
-                startErr == "proxy_config_error" ||
-                startErr == "core_initialization_failed" ||
-                managedAccountState == "expired" ||
-                managedAccountState == "restricted";
-
-            if (!nonRecoverable && wasRunning && workerRecoveryAttempts < WorkerRecoveryBackoffMs.Length) {
-                int delayMs = WorkerRecoveryBackoffMs[workerRecoveryAttempts];
-                workerRecoveryAttempts++;
+            if (shouldRecover) {
                 serviceState = "runtime_recovering";
                 serviceError = "worker_exited";
-                status.Text = String.Format(CultureInfo.InvariantCulture,
-                    "工作进程意外退出，将于 {0} 秒后执行第 {1}/{2} 次自动恢复…",
-                    delayMs / 1000, workerRecoveryAttempts, WorkerRecoveryBackoffMs.Length);
-                start.Enabled = false;
-                stop.Enabled = true;
+                int capturedDelay = delayMs;
+                int capturedAttempt = attemptNum;
+                PostToUi(delegate {
+                    if (status != null) {
+                        status.Text = String.Format(CultureInfo.InvariantCulture,
+                            "工作进程意外退出，将于 {0} 秒后执行第 {1}/{2} 次自动恢复…",
+                            capturedDelay / 1000, capturedAttempt, WorkerRecoveryBackoffMs.Length);
+                    }
+                    if (start != null) start.Enabled = false;
+                    if (stop != null) stop.Enabled = true;
+                });
                 UpdateTrayState();
                 ShowDiagnostics();
                 controller.RaiseControlEvent("service_state_changed", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                     new Dictionary<string, object> {
                         { "state", "runtime_recovering" },
                         { "reason", "worker_exited" },
-                        { "attempt", workerRecoveryAttempts },
+                        { "attempt", attemptNum },
                         { "max_attempts", WorkerRecoveryBackoffMs.Length }
                     });
-                workerRecoveryTimer.Interval = delayMs;
-                workerRecoveryTimer.Start();
+                if (workerRecoveryTimer != null && disposedFlag == 0) {
+                    try { workerRecoveryTimer.Change(delayMs, Timeout.Infinite); } catch (ObjectDisposedException) {}
+                }
                 return;
             }
 
-            serviceState = (startErr != null || workerRecoveryAttempts >= WorkerRecoveryBackoffMs.Length) ? "fatal_error" : "failed";
+            serviceState = "fatal_error";
             serviceError = startErr ?? (wasStarting ? "worker_start_failed" : "worker_exited");
-            switch (serviceError) {
-            case "port_unavailable": status.Text = "启动失败，本地端口 " + CurrentPort.ToString(CultureInfo.InvariantCulture) + " 被占用。"; break;
-            case "proxy_config_error": status.Text = "启动失败，代理配置无效，请检查服务与网络配置。"; break;
-            case "core_initialization_failed": status.Text = "核心初始化失败，请导出诊断报告。"; break;
-            default:
-                status.Text = workerRecoveryAttempts >= WorkerRecoveryBackoffMs.Length
-                    ? "工作进程多次异常退出，已停止自动重启，请导出诊断报告。"
-                    : "工作进程已退出，可重新启动。";
-                break;
-            }
+            string errCopy = serviceError;
+            bool exhaustedCopy = exhausted;
+            PostToUi(delegate {
+                if (status == null) return;
+                switch (errCopy) {
+                case "port_unavailable": status.Text = "启动失败，本地端口 " + CurrentPort.ToString(CultureInfo.InvariantCulture) + " 被占用。"; break;
+                case "proxy_config_error": status.Text = "启动失败，代理配置无效，请检查服务与网络配置。"; break;
+                case "core_initialization_failed": status.Text = "核心初始化失败，请导出诊断报告。"; break;
+                default:
+                    status.Text = exhaustedCopy
+                        ? "工作进程多次异常退出，已停止自动重启，请导出诊断报告。"
+                        : "工作进程已退出，可重新启动。";
+                    break;
+                }
+            });
             UpdateTrayState();
             ShowDiagnostics();
             controller.RaiseControlEvent("service_state_changed", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -1267,47 +1981,62 @@ namespace AisCompanion {
         }
 
         private void StopWorkerInternal(bool byUser) {
-            if (byUser) {
-                userRequestedStop = true;
-                workerRecoveryAttempts = 0;
-                if (workerRecoveryTimer != null) workerRecoveryTimer.Stop();
-            }
-            WorkerSession session = worker;
-            worker = null;
-            if (session != null) {
-                session.Exited = true;
-                serviceState = "stopping";
-                UpdateTrayState();
-                lock (session.CtrlLock) { Monitor.PulseAll(session.CtrlLock); }
-                Process process = session.Process;
-                try {
-                    if (!process.HasExited) {
-                        process.StandardInput.Close();
-                        if (!process.WaitForExit(5000)) {
-                            process.Kill();
-                            process.WaitForExit(1000);
-                            serviceError = "worker_force_stopped";
+            lock (workerLifecycleLock) {
+                if (byUser) {
+                    lock (stateLock) {
+                        userRequestedStop = true;
+                        workerRecoveryAttempts = 0;
+                    }
+                    if (workerRecoveryTimer != null) {
+                        try { workerRecoveryTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch (ObjectDisposedException) {}
+                    }
+                }
+                WorkerSession session = worker;
+                worker = null;
+                if (proxyRebuildTimer != null) {
+                    try { proxyRebuildTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch (ObjectDisposedException) {}
+                }
+                if (session != null) {
+                    session.Exited = true;
+                    if (byUser) SetControllerLifecycleState("stopping");
+                    UpdateTrayState();
+                    lock (session.CtrlLock) { Monitor.PulseAll(session.CtrlLock); }
+                    lock (session.AccountReplyLock) { Monitor.PulseAll(session.AccountReplyLock); }
+                    Process process = session.Process;
+                    try {
+                        if (!process.HasExited) {
+                            lock (session.InputLock) {
+                                if (session.Input != null) session.Input.Close();
+                                else process.StandardInput.Close();
+                            }
+                            if (!process.WaitForExit(5000)) {
+                                process.Kill();
+                                process.WaitForExit(1000);
+                                serviceError = "worker_force_stopped";
+                            }
                         }
-                    }
-                    if (process.HasExited) {
-                        process.WaitForExit();
-                        TakeDiagnostic(session.LatestDiagnostic);
-                    }
-                } catch (InvalidOperationException) { serviceError = "worker_stop_unconfirmed"; }
-                catch (System.ComponentModel.Win32Exception) { serviceError = "worker_stop_unconfirmed"; }
-                finally { process.Dispose(); }
+                        if (process.HasExited) {
+                            process.WaitForExit();
+                            TakeDiagnostic(session.LatestDiagnostic);
+                        }
+                    } catch (InvalidOperationException) { serviceError = "worker_stop_unconfirmed"; }
+                    catch (System.ComponentModel.Win32Exception) { serviceError = "worker_stop_unconfirmed"; }
+                    finally { process.Dispose(); }
+                }
+                if (byUser) SetControllerLifecycleState("stopped");
+                PostToUi(delegate { if (managedAccountPoll != null) managedAccountPoll.Stop(); });
+                if (managedAccountState == "mock_ready" || managedAccountState == "online_ready" ||
+                    managedAccountState == "verifying" || managedAccountState == "network_error" || managedAccountState == "rate_limited") {
+                    SetManagedAccountStatus(managedAccount.Exists ? "saved" : "empty", 0);
+                }
+                CompleteDiagnosticRequest();
+                ShowDiagnostics();
+                PostToUi(delegate {
+                    if (start != null) start.Enabled = true;
+                    if (stop != null) stop.Enabled = false;
+                });
+                UpdateTrayState();
             }
-            serviceState = "stopped";
-            managedAccountPoll.Stop();
-            if (managedAccountState == "mock_ready" || managedAccountState == "online_ready" ||
-                managedAccountState == "verifying" || managedAccountState == "network_error" || managedAccountState == "rate_limited") {
-                SetManagedAccountStatus(managedAccount.Exists ? "saved" : "empty", 0);
-            }
-            CompleteDiagnosticRequest();
-            ShowDiagnostics();
-            start.Enabled = true;
-            stop.Enabled = false;
-            UpdateTrayState();
         }
 
         private void ReadDiagnostics(bool save) {
@@ -1318,37 +2047,50 @@ namespace AisCompanion {
             }
             try {
                 exportPending = save;
-                refresh.Enabled = export.Enabled = false;
-                diagnosticTimeout.Start();
-                worker.Process.StandardInput.WriteLine("diagnostics");
-                worker.Process.StandardInput.Flush();
+                PostToUi(delegate {
+                    if (refresh != null) refresh.Enabled = false;
+                    if (export != null) export.Enabled = false;
+                    if (diagnosticTimeout != null) diagnosticTimeout.Start();
+                });
+                worker.WriteLine("diagnostics");
             } catch (IOException) {
                 CompleteDiagnosticRequest();
-                diagnosticSummary.Text = "工作进程已断开，无法刷新诊断。";
+                PostToUi(delegate { if (diagnosticSummary != null) diagnosticSummary.Text = "工作进程已断开，无法刷新诊断。"; });
             } catch (InvalidOperationException) {
                 CompleteDiagnosticRequest();
-                diagnosticSummary.Text = "工作进程已断开，无法刷新诊断。";
+                PostToUi(delegate { if (diagnosticSummary != null) diagnosticSummary.Text = "工作进程已断开，无法刷新诊断。"; });
             }
         }
 
         private void CompleteDiagnosticRequest() {
-            diagnosticTimeout.Stop();
             exportPending = false;
-            refresh.Enabled = export.Enabled = true;
+            PostToUi(delegate {
+                if (diagnosticTimeout != null) diagnosticTimeout.Stop();
+                if (refresh != null) refresh.Enabled = true;
+                if (export != null) export.Enabled = true;
+            });
         }
 
         private void TakeDiagnostic(string json) {
             if (String.IsNullOrEmpty(json) || json.Length > 32000) return;
-            try { lastDiagnostic = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json); }
-            catch (ArgumentException) {}
+            try {
+                var parsed = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+                lock (stateLock) { lastDiagnostic = parsed; }
+            } catch (ArgumentException) {}
         }
 
         private Dictionary<string, object> Report() {
             var values = new Dictionary<string, object>();
-            if (lastDiagnostic != null) {
+            Dictionary<string, object> diagSnap;
+            NetworkProxyConfig proxySnap;
+            lock (stateLock) {
+                diagSnap = lastDiagnostic;
+                proxySnap = proxyConfig != null ? proxyConfig.Clone() : new NetworkProxyConfig();
+            }
+            if (diagSnap != null) {
                 foreach (string name in DiagnosticFields) {
                     object value;
-                    if (!lastDiagnostic.TryGetValue(name, out value)) continue;
+                    if (!diagSnap.TryGetValue(name, out value)) continue;
                     if (name == "memory") {
                         var measured = value as Dictionary<string, object>;
                         if (measured == null) continue;
@@ -1367,11 +2109,11 @@ namespace AisCompanion {
             values["version"] = Version;
             values["listen_port"] = CurrentPort;
             values["base_url"] = CurrentEndpoint;
-            if (!values.ContainsKey("proxy")) values["proxy"] = proxyConfig.ToRedactedObject();
+            if (!values.ContainsKey("proxy")) values["proxy"] = proxySnap.ToRedactedObject();
             if (!values.ContainsKey("mode")) values["mode"] = managedAccountState == "online_ready" ? "online" : "offline-fixture";
             values["state"] = serviceState;
             if (serviceError != "") values["last_error"] = serviceError;
-            if (serviceState == "failed" || serviceError == "worker_force_stopped" || serviceError == "worker_stop_unconfirmed")
+            if (serviceState == "fatal_error" || serviceError == "worker_force_stopped" || serviceError == "worker_stop_unconfirmed")
                 values["cleanup"] = "unconfirmed";
             return values;
         }
@@ -1384,6 +2126,7 @@ namespace AisCompanion {
         }
 
         private void ShowDiagnostics() {
+            if (headlessMode) return;
             var values = Report();
             string boundLabel = DiagnosticValue(values, "account_device_bound", "False").Equals("True", StringComparison.OrdinalIgnoreCase)
                 ? " · 设备绑定" : "";
@@ -1398,7 +2141,7 @@ namespace AisCompanion {
                         DiagnosticValue(q, "max_queue_size", "4"));
                 }
             }
-            diagnosticSummary.Text = String.Format(CultureInfo.InvariantCulture,
+            string summary = String.Format(CultureInfo.InvariantCulture,
                 "ABI {0} · 核心 {1} · 端口 {15}\n运行模式 {2} · 服务 {3} · 账户 {4}（在线模型 {5}{14}）\nSpiderMonkey {6} · 队列 {16}\n请求链 {7}\n成功 {8} · 失败 {9} · 已取消 {10} · 进行中 {11}\n最近错误 {12} · 资源回收 {13}",
                 DiagnosticValue(values, "abi", "未知"), DiagnosticValue(values, "core_version", "待启动"),
                 DiagnosticValue(values, "mode", "未知"), DiagnosticValue(values, "state", "未知"),
@@ -1409,19 +2152,15 @@ namespace AisCompanion {
                 DiagnosticValue(values, "cancelled", "—"), DiagnosticValue(values, "active", "—"),
                 DiagnosticValue(values, "last_error", "无"), DiagnosticValue(values, "cleanup", "待启动"),
                 boundLabel, CurrentPort, queueLabel);
+            PostToUi(delegate { if (diagnosticSummary != null) diagnosticSummary.Text = summary; });
         }
 
         private void SaveReport() {
             try {
-                Directory.CreateDirectory(reportDirectory);
-                var report = new JavaScriptSerializer().Serialize(Report());
-                string fileName = "ais-diagnostics-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture) + ".json";
-                string path = Path.Combine(reportDirectory, fileName);
-                using (var file = new FileStream(path, FileMode.CreateNew))
-                using (var writer = new StreamWriter(file, new UTF8Encoding(false))) writer.Write(report);
-                diagnosticSummary.Text += "\n报告已保存到 " + path;
-            } catch (IOException) { diagnosticSummary.Text += "\n无法保存报告，请检查文档目录。"; }
-            catch (UnauthorizedAccessException) { diagnosticSummary.Text += "\n无法保存报告，请检查文档目录权限。"; }
+                string path = ControllerSaveDiagnosticReport();
+                PostToUi(delegate { if (diagnosticSummary != null) diagnosticSummary.Text += "\n报告已保存到 " + path; });
+            } catch (IOException) { PostToUi(delegate { if (diagnosticSummary != null) diagnosticSummary.Text += "\n无法保存报告，请检查文档目录。"; }); }
+            catch (UnauthorizedAccessException) { PostToUi(delegate { if (diagnosticSummary != null) diagnosticSummary.Text += "\n无法保存报告，请检查文档目录权限。"; }); }
         }
 
         private void Forget() {

@@ -1,5 +1,5 @@
 ﻿param([string]$PackageDirectory, [string]$BaselineDirectory, [string]$WorkDirectory, [switch]$Live,
-    [string]$CandidateVersion='0.3.0', [string]$BaselineVersion='0.2.0')
+    [string]$CandidateVersion='0.5.5', [string]$BaselineVersion='0.5.4', [string]$InstallerVersion=$CandidateVersion)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security.Cryptography.Pkcs
 Add-Type -AssemblyName System.Security.Cryptography.ProtectedData
@@ -7,7 +7,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $payload = @('AIS Companion.exe','ais-service.exe','Uninstall.ps1','Update.ps1','LICENSE-upstream.txt')
 $testRoot = if ($WorkDirectory) { (Resolve-Path -LiteralPath $WorkDirectory).Path } else { Join-Path $root '.work' }
 $trial = Join-Path $testRoot ('update-test-' + [Guid]::NewGuid().ToString('N'))
-$programs = Join-Path $trial 'Programs'
+$programs = Join-Path $trial ('Programs-' + [char]0x6D4B + [char]0x8BD5)
 $installPath = Join-Path $programs 'AIS Companion Prototype'
 $bundle = Join-Path $trial 'bundle'
 New-Item -ItemType Directory -Force -Path $bundle,$programs | Out-Null
@@ -43,7 +43,7 @@ try {
     $launcher = & (Join-Path $package 'Install.ps1') -ProgramsDirectory $programs -SkipShellIntegration
     if ($launcher -ne (Join-Path $installPath 'AIS Companion.exe') -or !(Test-Path -LiteralPath $launcher)) { throw 'Install failed' }
     $versionPath = Join-Path $installPath 'version.txt'
-    if ((Get-Content -LiteralPath $versionPath -Raw).Trim() -ne $CandidateVersion) { throw 'Unexpected newly installed version' }
+    if ((Get-Content -LiteralPath $versionPath -Raw).Trim() -ne $InstallerVersion) { throw 'Unexpected newly installed version' }
     $updater = Join-Path $package 'Update.ps1'
     foreach ($path in $payload) {
         Copy-Item -LiteralPath (Join-Path $baseline $path) -Destination $installPath -Force
@@ -113,7 +113,29 @@ try {
     if ((Get-Content -LiteralPath $versionPath -Raw).Trim() -ne $BaselineVersion -or (Get-FileHash -LiteralPath $launcher).Hash -ne $oldExe) {
         throw 'Interrupted swap failed to roll back.'
     }
-    $result = & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin
+    # Simulate power loss after the staged payload was promoted but before it was verified.
+    $suffix = [Guid]::NewGuid().ToString('N')
+    $interruptedPrior = Join-Path $programs ('AIS Companion Rollback ' + $suffix)
+    $interruptedStage = Join-Path $programs ('AIS Companion Stage ' + $suffix)
+    $journal = Join-Path $programs 'AIS Companion Update Journal.json'
+    Move-Item -LiteralPath $installPath -Destination $interruptedPrior
+    New-Item -ItemType Directory -Path $installPath | Out-Null
+    Set-Content -LiteralPath $launcher -Value 'corrupt launcher' -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $installPath 'ais-service.exe') -Value 'corrupt worker' -Encoding ascii
+    Set-Content -LiteralPath $versionPath -Value $CandidateVersion -Encoding ascii
+    @{phase='verifying'; stage=$interruptedStage; prior=$interruptedPrior; target_version=$CandidateVersion} |
+        ConvertTo-Json | Set-Content -LiteralPath $journal -Encoding utf8
+    New-Item -ItemType Directory -Path $interruptedStage | Out-Null
+    Assert-Rejected { & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin } 'cannot move'
+    if (!(Test-Path -LiteralPath $journal) -or !(Test-Path -LiteralPath $interruptedPrior)) {
+        throw 'Failed recovery discarded the journal or rollback.'
+    }
+    [IO.Directory]::Delete($interruptedStage)
+    $result = & $updater -PackageDirectory $bundle -ProgramsDirectory ($programs + '\') -SignerSha256 $pin
+    if ((Test-Path -LiteralPath $journal) -or (Test-Path -LiteralPath $interruptedStage) -or
+        (Get-FileHash -LiteralPath (Join-Path $result.PreviousInstallPath 'AIS Companion.exe')).Hash -ne $oldExe) {
+        throw 'Interrupted verification did not restore the previous installation before updating.'
+    }
     if ((Get-Content -LiteralPath $versionPath -Raw).Trim() -ne $CandidateVersion -or
         !(Test-Path -LiteralPath (Join-Path $result.PreviousInstallPath 'ais-service.exe')) -or
         (Get-FileHash -LiteralPath $pairingPath).Hash -ne $pairHash -or (Get-FileHash -LiteralPath $accountPath).Hash -ne $accountHash) {
@@ -197,7 +219,7 @@ internal class LiveUpdateMain {
         (Test-Path -LiteralPath $pairingPath) -or (Test-Path -LiteralPath $accountPath)) { throw 'Uninstall left product files.' }
     [ordered]@{oldVersion=$BaselineVersion;installedVersion=$result.Version;cleanInstall=$true;signerMismatchRejected=$true;
         corruptedSignatureRejected=$true;tamperedPayloadRejected=$true;staleVersionRejected=$true;
-        downgradeRejected=$true;pairingVaultPreserved=$true;accountVaultPreserved=$true;interruptedSwapRolledBack=$true;
+        downgradeRejected=$true;pairingVaultPreserved=$true;accountVaultPreserved=$true;interruptedSwapRolledBack=$true;interruptedVerificationRolledBack=$true;failedRecoveryRetainedJournal=$true;
         signedBrokenWorkerRejectedBeforeSwap=$true;
         rollbackDirectoryRetained=$true;uninstalledFromInstallDirectory=$true;accountAndPairingCleared=$true;
         runningUpdateResumedWorker=$(if ($Live) { $liveUpdated }); uninstalledWhileRunning=$(if ($Live) { $afterWorker.HasExited });
@@ -211,4 +233,5 @@ internal class LiveUpdateMain {
     }
     if ($certificate) { $certificate.Dispose() }
     $signingKey.Dispose()
+    if (Test-Path -LiteralPath $trial) { Remove-Item -LiteralPath $trial -Recurse -Force -ErrorAction SilentlyContinue }
 }

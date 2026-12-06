@@ -298,8 +298,14 @@ func ExplainError(code string) ErrorExplanation {
 		return item
 	}
 	// Strip detail suffix (e.g. "unsupported_feature:model_tools_unsupported").
-	if base, detail, hasDetail := strings.Cut(normalized, ":"); hasDetail {
+	base, detail, hasDetail := strings.Cut(normalized, ":")
+	if hasDetail {
 		if item, ok := errorCatalogByCode[detail]; ok {
+			item.Code = normalized
+			return item
+		}
+		if detail == "upstream_abnormal_malformed_function_call" || detail == "upstream_abnormal_unexpected_tool_call" {
+			item := errorCatalogByCode["tool_call_error"]
 			item.Code = normalized
 			return item
 		}
@@ -307,6 +313,29 @@ func ExplainError(code string) ErrorExplanation {
 			item.Code = normalized
 			return item
 		}
+	}
+	switch base {
+	case "body_too_large":
+		return ErrorExplanation{Code: normalized, HTTPStatus: http.StatusRequestEntityTooLarge, Category: "request", Title: "请求体过大", Message: "请缩短消息或移除大型附件后重试。"}
+	case "not_found":
+		return ErrorExplanation{Code: normalized, HTTPStatus: http.StatusNotFound, Category: "request", Title: "接口或方法不存在", Message: "请求的接口路由或控制方法不存在。", Suggestion: "请检查客户端版本或请求路径。"}
+	case "host_forbidden":
+		return ErrorExplanation{Code: normalized, HTTPStatus: http.StatusForbidden, Category: "auth", Title: "主机头被拒绝", Message: "仅允许使用伴侣当前环回地址（127.0.0.1:端口）访问本地服务。", Suggestion: "请使用伴侣应用显示的本地接口地址。"}
+	case "account_verifying":
+		return ErrorExplanation{Code: normalized, HTTPStatus: http.StatusServiceUnavailable, Category: "account", Title: "正在验证账户", Message: "正在在线验证本机账户并刷新模型目录，请稍候片刻再试。", Suggestion: "等待验证完成后重试请求。"}
+	case "fixture_session_required", "fixture_session_ended":
+		return ErrorExplanation{Code: normalized, HTTPStatus: http.StatusForbidden, Category: "account", Title: "离线测试会话未就绪", Message: "离线测试会话未启动或已结束。", Suggestion: "请在伴侣中重新启动离线测试会话。"}
+	case "client_write_failed":
+		return ErrorExplanation{Code: normalized, HTTPStatus: 499, Category: "request", Title: "客户端写入中断", Message: "向本地客户端写回响应时连接已断开。", Suggestion: "如非主动取消，请检查宿主客户端连接状态后重试。"}
+	case "invalid_input", "invalid_json", "invalid_settings", "context_length_exceeded", "unsupported_content_type", "unsupported_tool_type", "unsupported_tool_choice":
+		title := "请求参数无效"
+		message := "请检查模型、消息和生成参数后重试。"
+		if base == "context_length_exceeded" {
+			title, message = "上下文过长", "请缩短上下文后重试。"
+		} else if base == "invalid_settings" {
+			title, message = "启动配置无效", "伴侣工作进程启动配置格式错误。"
+		}
+		return ErrorExplanation{Code: normalized, HTTPStatus: http.StatusBadRequest, Category: "request", Title: title, Message: message}
 	}
 	// Map aliases to canonical explanations without masking real code.
 	alias := ""
@@ -321,7 +350,7 @@ func ExplainError(code string) ErrorExplanation {
 		alias = "unsupported_feature"
 	case "runtime_error", "worker_start_failed", "worker_exited", "native_load_failed":
 		alias = "core_initialization_failed"
-	case "upstream_abnormal_malformed_function_call", "upstream_abnormal_unexpected_tool_call":
+	case "upstream_abnormal_malformed_function_call", "upstream_abnormal_unexpected_tool_call", "upstream_abnormal_malformed_response", "generation_failed:upstream_abnormal_malformed_response":
 		alias = "tool_call_error"
 	}
 	if alias != "" {

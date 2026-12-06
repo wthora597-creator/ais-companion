@@ -40,7 +40,11 @@ func Fixture(frames int) []byte {
 }
 
 func Input(size int) []byte {
-	text := strings.Repeat("语料📚abc.", size/14)
+	count := size / 14
+	if count < 0 {
+		count = 0
+	}
+	text := strings.Repeat("语料📚abc.", count)
 	encoded, _ := json.Marshal(map[string]any{
 		"messages": []map[string]string{{"role": "user", "content": text}},
 	})

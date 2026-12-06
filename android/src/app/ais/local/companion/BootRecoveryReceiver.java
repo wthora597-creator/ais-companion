@@ -32,7 +32,7 @@ public final class BootRecoveryReceiver extends BroadcastReceiver {
             app.getSharedPreferences("companion-service", Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("boot_recovery_deferred", true)
-                .apply();
+                .commit();
         }
     }
 }

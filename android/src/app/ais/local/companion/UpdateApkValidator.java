@@ -1,16 +1,22 @@
 package app.ais.local.companion;
 
+import android.app.Activity;
+import android.os.Handler;
+import android.os.Looper;
+import java.lang.ref.WeakReference;
+import java.util.function.Consumer;
+
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
-import android.content.pm.SigningInfo;
 import android.net.Uri;
 import android.os.Build;
 import java.io.File;
 import java.io.FileInputStream;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.Locale;
@@ -43,8 +49,11 @@ final class UpdateApkValidator {
             String actualSha256 = sha256File(file);
             out.put("sha256", actualSha256);
             out.put("file_size", file.length());
-            if (expectedSha256 != null && !expectedSha256.trim().isEmpty() &&
-                !expectedSha256.trim().toLowerCase(Locale.ROOT).equals(actualSha256)) {
+            String expectedNorm = expectedSha256 == null ? "" : expectedSha256.trim().toLowerCase(Locale.ROOT);
+            if (!expectedNorm.matches("[0-9a-f]{64}")) {
+                return fail(out, "update_verify_failed", "缺少有效的 APK SHA-256 预期摘要，已拒绝无校验安装。");
+            }
+            if (!expectedNorm.equals(actualSha256)) {
                 return fail(out, "update_verify_failed", "APK 文件 SHA-256 哈希校验不匹配。");
             }
 
@@ -75,26 +84,23 @@ final class UpdateApkValidator {
 
             // Verify APK signing certificate matches the installed app certificate
             // so existing Keystore accounts & pairing key survive in-place upgrade.
-            Set<String> installedCerts = extractCertDigests(installed);
-            Set<String> candidateCerts = extractCertDigests(archive);
+            Set<String> installedCerts = currentCertDigests(installed);
+            Set<String> candidateCerts = currentCertDigests(archive);
             out.put("installed_cert_digests", new JSONArray(installedCerts));
             out.put("candidate_cert_digests", new JSONArray(candidateCerts));
-            if (installedCerts.isEmpty() || candidateCerts.isEmpty() || !installedCerts.equals(candidateCerts)) {
+            if (!matchesSigningLineage(installedCerts, candidateCerts, archive)) {
                 return fail(out, "update_signature_invalid", "APK 签名证书与当前已安装版本不一致，无法同签名覆盖升级。");
             }
 
             // Verify APK contains native libraries matching at least one supported device ABI.
             Set<String> apkAbis = extractApkAbis(file);
             out.put("apk_abis", new JSONArray(apkAbis));
-            boolean abiMatch = apkAbis.isEmpty(); // pure-java fallback if any
-            if (!apkAbis.isEmpty()) {
-                for (String deviceAbi : Build.SUPPORTED_ABIS) {
-                    if (apkAbis.contains(deviceAbi)) {
-                        abiMatch = true;
-                        break;
-                    }
-                }
-            }
+            String deviceAbi = Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "";
+            boolean usesX86 = deviceAbi.startsWith("x86");
+            boolean require64Bit = Build.SUPPORTED_64_BIT_ABIS.length > 0;
+            Set<String> allowedAbis = new HashSet<>(Arrays.asList(require64Bit ? Build.SUPPORTED_64_BIT_ABIS : Build.SUPPORTED_ABIS));
+            boolean abiMatch = apkAbis.stream().anyMatch(abi ->
+                (!usesX86 || abi.startsWith("x86")) && allowedAbis.contains(abi));
             if (!abiMatch) {
                 return fail(out, "update_verify_failed", "APK 原生架构与当前设备 CPU ABI 不匹配。");
             }
@@ -108,27 +114,73 @@ final class UpdateApkValidator {
         }
     }
 
-    static JSONObject launchSystemInstaller(Context context, String apkPath, String expectedSha256) {
-        JSONObject check = validateApk(context, apkPath, expectedSha256);
-        if (!check.optBoolean("ok")) return check;
+    static void launchSystemInstaller(Context context, WeakReference<Activity> activity, String apkPath,
+                                      String expectedSha256, Consumer<JSONObject> callback) {
+        Handler main = new Handler(Looper.getMainLooper());
+        Consumer<JSONObject> finish = result -> {
+            if (callback != null) main.post(() -> callback.accept(result));
+        };
         try {
-            File src = new File(apkPath);
-            File updatesDir = new File(context.getNoBackupFilesDir(), "updates");
-            if (!updatesDir.exists()) updatesDir.mkdirs();
-            String canonicalUpdates = updatesDir.getCanonicalPath() + File.separator;
-            if (!src.getCanonicalPath().startsWith(canonicalUpdates)) {
-                return fail(new JSONObject(), "update_verify_failed", "仅允许安装位于受控更新目录中的已校验 APK。");
+            if (apkPath == null || apkPath.trim().isEmpty()) {
+                finish.accept(fail(new JSONObject(), "update_verify_failed", "未指定 APK 文件路径。"));
+                return;
             }
-            Uri contentUri = UpdateApkProvider.uriForApk(src.getName());
+            File src = new File(apkPath);
+            File updatesDir = new File(context.getNoBackupFilesDir(), "updates").getCanonicalFile();
+            File verified = src.getCanonicalFile();
+            File parent = src.getAbsoluteFile().getParentFile();
+            if (parent == null || !updatesDir.equals(parent.getCanonicalFile()) ||
+                    !new File(updatesDir, src.getName()).equals(verified) ||
+                    !verified.getName().endsWith(".apk")) {
+                finish.accept(fail(new JSONObject(), "update_verify_failed", "仅允许安装位于受控更新目录中的已校验 APK。"));
+                return;
+            }
+            JSONObject check = validateApk(context, verified.getPath(), expectedSha256);
+            if (!check.optBoolean("ok")) {
+                finish.accept(check);
+                return;
+            }
+            Uri contentUri = UpdateApkProvider.uriForApk(verified.getName());
             Intent installIntent = new Intent(Intent.ACTION_VIEW);
             installIntent.setDataAndType(contentUri, "application/vnd.android.package-archive");
-            installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(installIntent);
-            check.put("installer_launched", true);
-            return check;
+            installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            main.post(() -> {
+                Activity foreground = activity != null ? activity.get() : null;
+                if (foreground == null || foreground.isFinishing() || foreground.isDestroyed()) {
+                    finish.accept(fail(check, "update_verify_failed", "请返回伴侣界面，再确认安装更新。"));
+                    return;
+                }
+                if (!isProcessForeground(context)) {
+                    finish.accept(fail(check, "update_verify_failed", "请先将伴侣切换至前台，再确认安装更新。"));
+                    return;
+                }
+                try {
+                    foreground.startActivity(installIntent);
+                    check.put("installer_launched", true);
+                    finish.accept(check);
+                } catch (Exception e) {
+                    finish.accept(fail(check, "update_verify_failed", "无法拉起 Android 系统安装确认界面：" + e.getMessage()));
+                }
+            });
         } catch (Exception e) {
-            return fail(new JSONObject(), "update_verify_failed", "无法拉起 Android 系统安装确认界面：" + e.getMessage());
+            finish.accept(fail(new JSONObject(), "update_verify_failed", "无法准备 Android 更新：" + e.getMessage()));
         }
+    }
+
+    private static boolean isProcessForeground(Context context) {
+        try {
+            android.app.ActivityManager am = context.getSystemService(android.app.ActivityManager.class);
+            if (am == null) return true;
+            java.util.List<android.app.ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
+            if (procs == null) return true;
+            int pid = android.os.Process.myPid();
+            for (android.app.ActivityManager.RunningAppProcessInfo info : procs) {
+                if (info.pid == pid) {
+                    return info.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
+                }
+            }
+        } catch (Exception ignored) {}
+        return true;
     }
 
     private static long getLongVersionCode(PackageInfo info) {
@@ -136,15 +188,21 @@ final class UpdateApkValidator {
         return info.versionCode;
     }
 
-    private static Set<String> extractCertDigests(PackageInfo info) throws Exception {
+    private static boolean matchesSigningLineage(Set<String> installed, Set<String> candidate, PackageInfo archive) throws Exception {
+        if (installed.isEmpty() || candidate.isEmpty()) return false;
+        if (installed.equals(candidate)) return true;
+        if (Build.VERSION.SDK_INT < 28 || installed.size() != 1 || candidate.size() != 1 ||
+                archive.signingInfo == null || archive.signingInfo.hasMultipleSigners()) return false;
+        return certDigests(archive.signingInfo.getSigningCertificateHistory()).containsAll(installed);
+    }
+
+    private static Set<String> currentCertDigests(PackageInfo info) throws Exception {
+        return certDigests(Build.VERSION.SDK_INT >= 28 && info.signingInfo != null
+            ? info.signingInfo.getApkContentsSigners() : info.signatures);
+    }
+
+    private static Set<String> certDigests(Signature[] sigs) throws Exception {
         Set<String> digests = new HashSet<>();
-        Signature[] sigs = null;
-        if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
-            SigningInfo si = info.signingInfo;
-            sigs = si.hasMultipleSigners() ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
-        } else {
-            sigs = info.signatures;
-        }
         if (sigs != null) {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             for (Signature sig : sigs) {
@@ -156,18 +214,19 @@ final class UpdateApkValidator {
         return digests;
     }
 
-    private static Set<String> extractApkAbis(File apk) {
+    private static Set<String> extractApkAbis(File apk) throws Exception {
         Set<String> abis = new HashSet<>();
         try (ZipFile zf = new ZipFile(apk)) {
             Enumeration<? extends ZipEntry> entries = zf.entries();
             while (entries.hasMoreElements()) {
-                String name = entries.nextElement().getName();
-                if (name.startsWith("lib/") && name.endsWith(".so")) {
-                    String[] parts = name.split("/");
-                    if (parts.length >= 3) abis.add(parts[1]);
+                ZipEntry entry = entries.nextElement();
+                if (entry.isDirectory()) continue;
+                String[] parts = entry.getName().split("/");
+                if (entry.getSize() > 0 && parts.length == 3 && "lib".equals(parts[0]) && "libais.so".equals(parts[2])) {
+                    abis.add(parts[1]);
                 }
             }
-        } catch (Exception ignored) {}
+        }
         return abis;
     }
 

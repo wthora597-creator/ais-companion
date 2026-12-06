@@ -154,6 +154,31 @@ func TestExecuteWithBoundedRetrySemantics(t *testing.T) {
 		}
 	})
 
+	t.Run("slow_initial_attempt_does_not_starve_retry_budget", func(t *testing.T) {
+		slowInitialPolicy := RetryPolicy{
+			MaxTransientPermissionRetries: 1,
+			Backoffs:                      []time.Duration{10 * time.Millisecond},
+			MaxTotalBudget:                40 * time.Millisecond,
+		}
+		calls := 0
+		res, tel, err := ExecuteWithBoundedRetry(context.Background(), slowInitialPolicy, nil, nil, func(emit func(StreamChunk) error) (GenerateResult, error) {
+			calls++
+			if calls == 1 {
+				// Simulate a slow upstream attempt exceeding MaxTotalBudget before returning transient 403.
+				time.Sleep(60 * time.Millisecond)
+				return GenerateResult{}, ErrTransientPermissionDenied
+			}
+			_ = emit(StreamChunk{Text: "ok-after-slow-first"})
+			return GenerateResult{FinishReason: "stop"}, nil
+		})
+		if err != nil {
+			t.Fatalf("expected retry recovery after slow initial attempt, got err=%v tel=%+v", err, tel)
+		}
+		if calls != 2 || !tel.Retried || tel.Attempts != 2 || tel.RecoveryOutcome != string(RetryOutcomeRecovered) || res.FinishReason != "stop" {
+			t.Fatalf("unexpected telemetry after slow initial attempt: calls=%d tel=%+v res=%+v", calls, tel, res)
+		}
+	})
+
 	t.Run("respects_context_cancellation_immediately", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		slowPolicy := RetryPolicy{

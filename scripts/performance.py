@@ -35,7 +35,7 @@ def summarize(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--service', type=Path, default=ROOT / 'dist/windows-0.2.0/ais-service.exe')
+    parser.add_argument('--service', type=Path, default=ROOT / 'dist/windows-0.5.5/ais-service.exe')
     parser.add_argument('--android', metavar='ADB_SERIAL', help='Sample a device running the test APK')
     parser.add_argument('--adb', default='adb')
     parser.add_argument('--port', type=int, default=41892)

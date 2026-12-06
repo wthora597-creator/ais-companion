@@ -1,0 +1,132 @@
+{
+  "device": "Sony XQ-BQ52 (Android 13, ARM64)",
+  "version": "0.5.4",
+  "versionCode": 10,
+  "candidateApkSha256": "3f79c6291b4e20ebdfcc571480ebce299f870356db6e2ca07bc99179f531f63a",
+  "instrumentationApkSha256": "52a2f840df7b1573a66be42c19612b7d3ee33803641f46c516d451b122279057",
+  "sameSigningCertificate": true,
+  "installedInPlace": true,
+  "pairingPreserved": true,
+  "stability": {
+    "resultCode": -1,
+    "idempotentStart": true,
+    "jniConcurrentOps": 120,
+    "localHealth": {
+      "local_listener": "ok",
+      "go_core": "ok",
+      "control_channel": "ok",
+      "upstream_verified_live": false
+    },
+    "networkRecoveryTrigger": {
+      "reason": "probe_online",
+      "state": "network_recovering",
+      "sequence": 2
+    },
+    "eventLatestSeq": 8,
+    "apkValidatorNegativeChecks": "PASS",
+    "postRecoveryOfflineChat": "PASS"
+  },
+  "performance": {
+    "resultCode": -1,
+    "completedRequests": 127,
+    "requestsByWorkload": {
+      "first_request": 1,
+      "small": 10,
+      "one_mib": 10,
+      "large_history": 5,
+      "continuous": 100,
+      "after_idle_recovery": 1
+    },
+    "cancellationRecoveries": 10,
+    "serviceCycles": [
+      {
+        "stopMs": 35,
+        "readyMs": 45
+      },
+      {
+        "stopMs": 160,
+        "readyMs": 53
+      },
+      {
+        "stopMs": 129,
+        "readyMs": 51
+      },
+      {
+        "stopMs": 160,
+        "readyMs": 49
+      },
+      {
+        "stopMs": 130,
+        "readyMs": 51
+      }
+    ],
+    "backgroundSamples": [
+      {
+        "idleSeconds": 60,
+        "elapsedMs": 64430,
+        "pssKiB": 110841,
+        "goroutines": 18,
+        "wakeLockHeld": false,
+        "dozeExits": 0
+      },
+      {
+        "idleSeconds": 120,
+        "elapsedMs": 124429,
+        "pssKiB": 111378,
+        "goroutines": 18,
+        "wakeLockHeld": false,
+        "dozeExits": 1
+      },
+      {
+        "idleSeconds": 180,
+        "elapsedMs": 184429,
+        "pssKiB": 64213,
+        "goroutines": 18,
+        "wakeLockHeld": false,
+        "dozeExits": 1
+      }
+    ],
+    "finalStop": true
+  },
+  "deepDoze": {
+    "passed": true,
+    "before": {
+      "http": 200,
+      "version": "0.5.4",
+      "lifecycle": "reauth_required",
+      "accountState": "expired",
+      "onlineModels": 0,
+      "deepIdle": "ACTIVE",
+      "foregroundService": true
+    },
+    "during": {
+      "http": 200,
+      "version": "0.5.4",
+      "lifecycle": "reauth_required",
+      "accountState": "expired",
+      "onlineModels": 0,
+      "deepIdle": "IDLE",
+      "foregroundService": true
+    },
+    "after": {
+      "http": 200,
+      "version": "0.5.4",
+      "lifecycle": "reauth_required",
+      "accountState": "expired",
+      "onlineModels": 0,
+      "deepIdle": "ACTIVE",
+      "foregroundService": true
+    },
+    "forcedIdleRestored": true,
+    "sameServiceProcess": true
+  },
+  "onlineAccount": {
+    "status": "expired",
+    "models": 0,
+    "liveGenerationValidated": false
+  },
+  "phoneRestored": {
+    "deepIdleForceDisabled": true,
+    "companionServiceStopped": true
+  }
+}

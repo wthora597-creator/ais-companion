@@ -20,8 +20,8 @@ const (
 )
 
 const (
-	rateLimitCooldown   = 60 * time.Second
-	transientCooldown   = 30 * time.Second
+	rateLimitCooldown = 60 * time.Second
+	transientCooldown = 30 * time.Second
 )
 
 // ModelRecord tracks per-account model metadata and live availability state.
@@ -71,6 +71,9 @@ func (r *modelRegistry) SyncCatalog(accountID string, catalog []core.ModelInfo, 
 	seen := make(map[string]bool, len(catalog))
 	nextOrder := make([]string, 0, len(catalog))
 	for _, info := range catalog {
+		if info.ID == "" || seen[info.ID] {
+			continue
+		}
 		seen[info.ID] = true
 		nextOrder = append(nextOrder, info.ID)
 		displayName := info.DisplayName
@@ -86,8 +89,13 @@ func (r *modelRegistry) SyncCatalog(accountID string, catalog []core.ModelInfo, 
 			rec.OwnedBy = info.OwnedBy
 			rec.Capabilities = caps
 			rec.LastRefreshedMs = nowMs
-			if rec.Status == ModelStatusRetired {
-				rec.Status = ModelStatusUnverified
+			switch rec.Status {
+			case ModelStatusRetired, ModelStatusPermissionDenied, ModelStatusTemporarilyUnavailable, ModelStatusRateLimited:
+				if rec.LastSuccessMs > 0 {
+					rec.Status = ModelStatusAvailable
+				} else {
+					rec.Status = ModelStatusUnverified
+				}
 				rec.LastError = ""
 				rec.CooldownUntilMs = 0
 			}
@@ -177,9 +185,11 @@ func (r *modelRegistry) SetHidden(accountID, modelID string, hidden bool, now ti
 		return false
 	}
 	rec.Hidden = hidden
-	if hidden {
+	if hidden && rec.Status != ModelStatusRetired {
 		rec.Status = ModelStatusHidden
 	} else if rec.Status == ModelStatusHidden {
+		rec.LastError = ""
+		rec.CooldownUntilMs = 0
 		if rec.LastSuccessMs > 0 {
 			rec.Status = ModelStatusAvailable
 		} else {
@@ -275,6 +285,7 @@ func (r *modelRegistry) listLocked(accountID string, now time.Time) []ModelRecor
 				copyRec.Status = ModelStatusUnverified
 			}
 			copyRec.CooldownUntilMs = 0
+			copyRec.LastError = ""
 		}
 		out = append(out, copyRec)
 	}

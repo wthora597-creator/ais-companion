@@ -111,10 +111,10 @@ final class AccountVault {
     }
 
     static synchronized void remove(Context context) throws Exception {
-        keyStore().deleteEntry(ALIAS);
         AtomicFile file = file(context);
         file.delete();
         if (hasFiles(file)) throw new IllegalStateException("Could not remove encrypted account data");
+        try { keyStore().deleteEntry(ALIAS); } catch (Exception ignored) {}
     }
 
     private AccountVault() {}

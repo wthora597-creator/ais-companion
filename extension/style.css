@@ -17,3 +17,4 @@
 }
 #ais-companion-settings button:disabled { opacity: 0.6; }
 #ais-companion-settings code { display: block; overflow-wrap: anywhere; }
+#ais_companion_port_input { width: 5.75rem; }

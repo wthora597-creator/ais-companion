@@ -69,10 +69,10 @@ final class PairingVault {
     }
 
     static synchronized void remove(Context context) throws Exception {
-        keyStore().deleteEntry(ALIAS);
         if (!preferences(context).edit().remove(ENTRY).commit()) {
             throw new IllegalStateException("Could not remove encrypted data");
         }
+        try { keyStore().deleteEntry(ALIAS); } catch (Exception ignored) {}
     }
 
     private PairingVault() {}

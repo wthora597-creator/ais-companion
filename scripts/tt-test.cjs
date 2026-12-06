@@ -8,7 +8,7 @@ const managed = process.env.AIS_PROBE_ACCOUNT === '1';
 const model = managed ? 'ais-account-mock' : 'ais-offline';
 
 async function startWorker(key, endpoint) {
-    const service = process.env.AIS_PROBE_SERVICE || path.join(__dirname,'../dist/windows-0.2.0/ais-service.exe');
+    const service = process.env.AIS_PROBE_SERVICE || path.join(__dirname,'../dist/windows-0.5.5/ais-service.exe');
     const worker = spawn(service, { stdio:['pipe','pipe','inherit'] });
     const exited = once(worker,'exit');
     worker.stdin.write(JSON.stringify({ pairingKey:key, listen:new URL(endpoint).host }) + '\n');

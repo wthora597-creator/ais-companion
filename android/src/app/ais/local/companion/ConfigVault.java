@@ -17,25 +17,32 @@ import javax.crypto.spec.GCMParameterSpec;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-final class ConfigVault {
-    static final int DEFAULT_PORT = 41891;
-    static final int DEFAULT_QUEUE_MAX = 4;
-    static final int DEFAULT_QUEUE_TIMEOUT_SEC = 60;
+public final class ConfigVault {
+    public static final int DEFAULT_PORT = 41891;
+    public static final int DEFAULT_QUEUE_MAX = 4;
+    public static final int DEFAULT_QUEUE_TIMEOUT_SEC = 60;
     private static final String PROXY_KEY_ALIAS = "ais-companion-network-config-v1";
     private static final int NONCE = 12;
     private static final int TAG = 16;
     private static final Object LOCK = new Object();
 
-    static final class ServiceConfig {
-        int listenPort = DEFAULT_PORT;
-        int queueMaxSize = DEFAULT_QUEUE_MAX;
-        int queueTimeoutSec = DEFAULT_QUEUE_TIMEOUT_SEC;
-        String updateChannel = "stable";
-        boolean autoCheckUpdates = false;
-        int updateCheckIntervalHours = 24;
-        boolean restoreAfterBoot = false;
+    public static final class ServiceConfig {
+        public int listenPort = DEFAULT_PORT;
+        public int queueMaxSize = DEFAULT_QUEUE_MAX;
+        public int queueTimeoutSec = DEFAULT_QUEUE_TIMEOUT_SEC;
+        public String updateChannel = "stable";
+        public boolean autoCheckUpdates = false;
+        public int updateCheckIntervalHours = 24;
+        public boolean restoreAfterBoot = false;
 
-        void normalize() {
+        public JSONObject updateConfigForCore() throws JSONException {
+            normalize();
+            return new JSONObject().put("channel", updateChannel)
+                .put("auto_check_enabled", autoCheckUpdates)
+                .put("check_interval_hours", updateCheckIntervalHours);
+        }
+
+        public void normalize() {
             if (listenPort < 1024 || listenPort > 65535) listenPort = DEFAULT_PORT;
             if (queueMaxSize < 0) queueMaxSize = 0;
             if (queueMaxSize > 32) queueMaxSize = 32;
@@ -47,35 +54,59 @@ final class ConfigVault {
         }
     }
 
-    static final class ProxySettings {
-        String mode = "system";
-        String scheme = "";
-        String host = "";
-        int port = 0;
-        String username = "";
-        String password = "";
+    public static final class ProxySettings {
+        public String mode = "system";
+        public String scheme = "";
+        public String host = "";
+        public int port = 0;
+        public String username = "";
+        public String password = "";
+        public boolean loadFailed = false;
+        public String loadError = "";
 
-        JSONObject toCoreJson(String systemHint) throws JSONException {
+        public ProxySettings copy() {
+            ProxySettings out = new ProxySettings();
+            out.mode = mode;
+            out.scheme = scheme;
+            out.host = host;
+            out.port = port;
+            out.username = username;
+            out.password = password;
+            out.loadFailed = loadFailed;
+            out.loadError = loadError;
+            return out;
+        }
+
+        public JSONObject toCoreJson(String systemHint) throws JSONException {
             JSONObject obj = new JSONObject();
-            obj.put("mode", mode != null && !mode.isEmpty() ? mode : "system");
+            String normalizedMode = mode == null ? "" : mode.trim().toLowerCase(java.util.Locale.ROOT);
+            if (normalizedMode.isEmpty()) normalizedMode = "system";
+            obj.put("mode", normalizedMode);
+            if ("system".equals(normalizedMode) || "direct".equals(normalizedMode)) {
+                if ("system".equals(normalizedMode) && systemHint != null && !systemHint.isEmpty()) {
+                    obj.put("system_proxy_hint", systemHint);
+                }
+                return obj;
+            }
             obj.put("scheme", scheme != null ? scheme : "");
             obj.put("host", host != null ? host : "");
             obj.put("port", port);
             obj.put("username", username != null ? username : "");
             obj.put("password", password != null ? password : "");
-            if ("system".equals(obj.optString("mode")) && systemHint != null && !systemHint.isEmpty()) {
-                obj.put("system_proxy_hint", systemHint);
-            }
             return obj;
         }
 
-        JSONObject toRedactedJson() throws JSONException {
+        public JSONObject toRedactedJson() throws JSONException {
             JSONObject obj = new JSONObject();
             obj.put("mode", mode != null && !mode.isEmpty() ? mode : "system");
             obj.put("scheme", scheme != null ? scheme : "");
             obj.put("host", host != null ? host : "");
             obj.put("port", port);
             obj.put("has_auth", (username != null && !username.isEmpty()) || (password != null && !password.isEmpty()));
+            if (loadFailed) {
+                obj.put("load_failed", true);
+                obj.put("load_error", loadError != null ? loadError : "");
+            }
             return obj;
         }
     }
@@ -104,7 +135,6 @@ final class ConfigVault {
         synchronized (LOCK) {
             ServiceConfig cfg = new ServiceConfig();
             AtomicFile af = configFile(app);
-            if (!af.getBaseFile().exists()) return cfg;
             try {
                 byte[] raw = ManagedAccountVault.readBounded(af.openRead(), 64 * 1024);
                 JSONObject obj = new JSONObject(new String(raw, StandardCharsets.UTF_8));
@@ -141,14 +171,20 @@ final class ConfigVault {
         synchronized (LOCK) {
             ProxySettings settings = new ProxySettings();
             AtomicFile af = proxyFile(app);
-            if (!af.getBaseFile().exists()) return settings;
+            File base = af.getBaseFile();
+            boolean hasSavedFile = base.exists() || new File(base.getPath() + ".bak").exists();
+            if (!hasSavedFile) return settings;
             byte[] plain = null;
             try {
                 byte[] sealed = ManagedAccountVault.readBounded(af.openRead(), 64 * 1024);
                 KeyStore store = KeyStore.getInstance("AndroidKeyStore");
                 store.load(null);
                 SecretKey key = (SecretKey) store.getKey(PROXY_KEY_ALIAS, null);
-                if (key == null || sealed.length <= NONCE + TAG) return settings;
+                if (key == null || sealed.length <= NONCE + TAG) {
+                    settings.loadFailed = true;
+                    settings.loadError = "keystore_unavailable";
+                    return settings;
+                }
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
                 cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG * 8, sealed, 0, NONCE));
                 plain = cipher.doFinal(sealed, NONCE, sealed.length - NONCE);
@@ -159,7 +195,9 @@ final class ConfigVault {
                 settings.port = obj.optInt("port", 0);
                 settings.username = obj.optString("username", "");
                 settings.password = obj.optString("password", "");
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                settings.loadFailed = true;
+                settings.loadError = e.getClass().getSimpleName();
             } finally {
                 if (plain != null) Arrays.fill(plain, (byte) 0);
             }
@@ -167,23 +205,39 @@ final class ConfigVault {
         }
     }
 
+    private static SecretKey createFreshProxyKey(KeyStore store) throws Exception {
+        try { store.deleteEntry(PROXY_KEY_ALIAS); } catch (Exception ignored) {}
+        KeyGenerator gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        gen.init(new KeyGenParameterSpec.Builder(PROXY_KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+        return gen.generateKey();
+    }
+
     static void saveProxy(Context app, ProxySettings settings) throws Exception {
         synchronized (LOCK) {
-            if (settings == null) settings = new ProxySettings();
+            if (settings == null || settings.mode == null || settings.mode.trim().isEmpty() ||
+                    "system".equalsIgnoreCase(settings.mode.trim())) {
+                resetProxy(app);
+                return;
+            }
             KeyStore store = KeyStore.getInstance("AndroidKeyStore");
             store.load(null);
-            SecretKey key = (SecretKey) store.getKey(PROXY_KEY_ALIAS, null);
-            if (key == null) {
-                KeyGenerator gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-                gen.init(new KeyGenParameterSpec.Builder(PROXY_KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                    .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
-                key = gen.generateKey();
-            }
+            SecretKey key = null;
+            try { key = (SecretKey) store.getKey(PROXY_KEY_ALIAS, null); }
+            catch (Exception ignored) {}
+            if (key == null) key = createFreshProxyKey(store);
             byte[] plain = settings.toCoreJson("").toString().getBytes(StandardCharsets.UTF_8);
             try {
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                cipher.init(Cipher.ENCRYPT_MODE, key);
+                try {
+                    cipher.init(Cipher.ENCRYPT_MODE, key);
+                } catch (Exception invalidated) {
+                    // Self-heal permanently invalidated Android Keystore keys rather than deadlocking saves.
+                    key = createFreshProxyKey(store);
+                    cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                    cipher.init(Cipher.ENCRYPT_MODE, key);
+                }
                 byte[] nonce = cipher.getIV();
                 byte[] sealed = cipher.doFinal(plain);
                 byte[] combined = new byte[nonce.length + sealed.length];
@@ -197,7 +251,19 @@ final class ConfigVault {
     }
 
     static void resetProxy(Context app) throws Exception {
-        saveProxy(app, new ProxySettings());
+        synchronized (LOCK) {
+            AtomicFile file = proxyFile(app);
+            file.delete();
+            File base = file.getBaseFile();
+            if (base.exists() || new File(base.getPath() + ".bak").exists() || new File(base.getPath() + ".new").exists()) {
+                throw new IOException("Proxy settings delete failed");
+            }
+            try {
+                KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+                store.load(null);
+                store.deleteEntry(PROXY_KEY_ALIAS);
+            } catch (Exception ignored) {}
+        }
     }
 
     private ConfigVault() {}

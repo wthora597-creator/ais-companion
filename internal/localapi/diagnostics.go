@@ -4,6 +4,7 @@ import (
 	"errors"
 	"runtime"
 	"runtime/metrics"
+	"strings"
 	"time"
 
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/core"
@@ -25,11 +26,11 @@ func StartErrorCode(err error) string {
 // Diagnostic is an allowlist. Request content, credentials, and underlying
 // error strings must never be added to this snapshot.
 type Diagnostic struct {
-	Service              string                   `json:"service"`
-	Version              string                   `json:"version"`
-	CoreVersion          string                   `json:"core_version"`
-	ABI                  string                   `json:"abi"`
-	Engine               string                   `json:"engine"`
+	Service              string                    `json:"service"`
+	Version              string                    `json:"version"`
+	CoreVersion          string                    `json:"core_version"`
+	ABI                  string                    `json:"abi"`
+	Engine               string                    `json:"engine"`
 	Mode                 string                    `json:"mode"`
 	State                string                    `json:"state"`
 	ServiceState         ServiceState              `json:"service_state,omitempty"`
@@ -52,6 +53,7 @@ type Diagnostic struct {
 	AccountID            string                    `json:"account_id,omitempty"`
 	AccountState         string                    `json:"account_state"`
 	AccountDeviceBound   bool                      `json:"account_device_bound"`
+	AccountEnvironment   *core.EnvironmentSnapshot `json:"account_environment,omitempty"`
 	SessionRiskHint      string                    `json:"session_risk_hint,omitempty"`
 	OnlineModels         int                       `json:"online_models"`
 	Queue                *QueueSnapshot            `json:"queue,omitempty"`
@@ -123,6 +125,17 @@ func (s *Service) Diagnostics() Diagnostic {
 	} else {
 		snapshot.OnlineModels = 0
 		snapshot.Mode = "offline-fixture"
+	}
+	s.account.mu.Lock()
+	bound := s.account.bound
+	s.account.mu.Unlock()
+	if bound != nil && bound.ctx.Err() == nil {
+		if reporter, ok := bound.runtime.(core.RuntimeEnvironmentReporter); ok {
+			env := reporter.RuntimeEnvironment()
+			if env.Locale != "" || env.Timezone != "" {
+				snapshot.AccountEnvironment = &env
+			}
+		}
 	}
 	if s.scheduler != nil {
 		q := s.scheduler.Snapshot()
@@ -207,8 +220,13 @@ func (s *Service) recordCompletion(code string, hadLease bool) {
 }
 
 func effectiveProxyConfig(rt core.RuntimeConfig) core.ProxyConfig {
-	if rt.ProxyConfig.Mode != "" || rt.ProxyConfig.Host != "" || rt.ProxyConfig.SystemProxyHint != "" {
+	if rt.ProxyConfig.Mode != "" || rt.ProxyConfig.Scheme != "" || rt.ProxyConfig.Host != "" ||
+		rt.ProxyConfig.Port != 0 || rt.ProxyConfig.Username != "" || rt.ProxyConfig.Password != "" ||
+		rt.ProxyConfig.SystemProxyHint != "" {
 		return rt.ProxyConfig.Normalized()
+	}
+	if strings.EqualFold(strings.TrimSpace(rt.Proxy), "direct") {
+		return core.ProxyConfig{Mode: core.ProxyModeDirect}
 	}
 	if rt.Proxy != "" {
 		if parsed, err := core.ParseProxyURL(rt.Proxy); err == nil {

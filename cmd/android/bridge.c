@@ -11,33 +11,23 @@
 #endif
 
 JNIEXPORT jint JNICALL
-Java_app_ais_local_companion_CompanionService_startNative(
-    JNIEnv *env, jclass cls, jstring key, jlong expiresAtMillis, jstring cacheDir, jstring proxy
-) {
-    AIS_TRACE("JNI start entry");
-    if (key == NULL) return 1;
-    const char *value = (*env)->GetStringUTFChars(env, key, NULL);
-    if (value == NULL) return 1;
-    const char *cacheValue = cacheDir == NULL ? NULL : (*env)->GetStringUTFChars(env, cacheDir, NULL);
-    const char *proxyValue = proxy == NULL ? NULL : (*env)->GetStringUTFChars(env, proxy, NULL);
-    AIS_TRACE("before Go start");
-    jint status = aisStart((char *)value, (long long)expiresAtMillis, (char *)cacheValue, (char *)proxyValue);
-    AIS_TRACE("after Go start");
-    if (proxyValue != NULL) (*env)->ReleaseStringUTFChars(env, proxy, proxyValue);
-    if (cacheValue != NULL) (*env)->ReleaseStringUTFChars(env, cacheDir, cacheValue);
-    (*env)->ReleaseStringUTFChars(env, key, value);
-    return status;
-}
-
-JNIEXPORT jint JNICALL
 Java_app_ais_local_companion_CompanionService_startConfigNative(
-    JNIEnv *env, jclass cls, jstring configJson
+    JNIEnv *env, jclass cls, jbyteArray configJson
 ) {
     if (configJson == NULL) return 1;
-    const char *value = (*env)->GetStringUTFChars(env, configJson, NULL);
+    jsize length = (*env)->GetArrayLength(env, configJson);
+    if (length == 0) return 1;
+    jboolean isCopy = JNI_FALSE;
+    jbyte *value = (*env)->GetByteArrayElements(env, configJson, &isCopy);
     if (value == NULL) return 1;
-    jint status = aisStartConfig((char *)value);
-    (*env)->ReleaseStringUTFChars(env, configJson, value);
+    AIS_TRACE("before Go start");
+    jint status = aisStartConfigBytes(value, length);
+    AIS_TRACE("after Go start");
+    if (isCopy == JNI_TRUE) {
+        volatile jbyte *bytes = value;
+        for (jsize i = 0; i < length; ++i) bytes[i] = 0;
+    }
+    (*env)->ReleaseByteArrayElements(env, configJson, value, JNI_ABORT);
     return status;
 }
 
@@ -54,6 +44,7 @@ Java_app_ais_local_companion_CompanionService_stopNative(JNIEnv *env, jclass cls
 JNIEXPORT jbyteArray JNICALL
 Java_app_ais_local_companion_CompanionService_diagnosticsNative(JNIEnv *env, jclass cls) {
     char *report = aisDiagnostics();
+    if (report == NULL) return NULL;
     jsize length = (jsize)strlen(report);
     jbyteArray result = (*env)->NewByteArray(env, length);
     if (result != NULL) (*env)->SetByteArrayRegion(env, result, 0, length, (jbyte *)report);
@@ -64,10 +55,18 @@ Java_app_ais_local_companion_CompanionService_diagnosticsNative(JNIEnv *env, jcl
 JNIEXPORT jbyteArray JNICALL
 Java_app_ais_local_companion_CompanionService_controlNative(JNIEnv *env, jclass cls, jbyteArray input) {
     jsize length = input == NULL ? 0 : (*env)->GetArrayLength(env, input);
-    jbyte *data = length == 0 ? NULL : (*env)->GetByteArrayElements(env, input, NULL);
+    jboolean isCopy = JNI_FALSE;
+    jbyte *data = length == 0 ? NULL : (*env)->GetByteArrayElements(env, input, &isCopy);
     if (length != 0 && data == NULL) return NULL;
     char *reply = aisControl(data, length);
-    if (data != NULL) (*env)->ReleaseByteArrayElements(env, input, data, JNI_ABORT);
+    if (data != NULL) {
+        if (isCopy == JNI_TRUE) {
+            volatile jbyte *bytes = data;
+            for (jsize i = 0; i < length; ++i) bytes[i] = 0;
+        }
+        (*env)->ReleaseByteArrayElements(env, input, data, JNI_ABORT);
+    }
+    if (reply == NULL) return NULL;
     jsize outLen = (jsize)strlen(reply);
     jbyteArray result = (*env)->NewByteArray(env, outLen);
     if (result != NULL) (*env)->SetByteArrayRegion(env, result, 0, outLen, (jbyte *)reply);
@@ -78,6 +77,7 @@ Java_app_ais_local_companion_CompanionService_controlNative(JNIEnv *env, jclass 
 JNIEXPORT jbyteArray JNICALL
 Java_app_ais_local_companion_CompanionService_pollEventsNative(JNIEnv *env, jclass cls) {
     char *events = aisPollEvents();
+    if (events == NULL) return NULL;
     jsize length = (jsize)strlen(events);
     jbyteArray result = (*env)->NewByteArray(env, length);
     if (result != NULL) (*env)->SetByteArrayRegion(env, result, 0, length, (jbyte *)events);
@@ -88,10 +88,18 @@ Java_app_ais_local_companion_CompanionService_pollEventsNative(JNIEnv *env, jcla
 JNIEXPORT jstring JNICALL
 Java_app_ais_local_companion_CompanionService_managedAccountNative(JNIEnv *env, jclass cls, jint action, jbyteArray input) {
     jsize length = input == NULL ? 0 : (*env)->GetArrayLength(env, input);
-    jbyte *data = length == 0 ? NULL : (*env)->GetByteArrayElements(env, input, NULL);
+    jboolean isCopy = JNI_FALSE;
+    jbyte *data = length == 0 ? NULL : (*env)->GetByteArrayElements(env, input, &isCopy);
     if (length != 0 && data == NULL) return NULL;
     char *state = aisManagedAccount(action, data, length);
-    if (data != NULL) (*env)->ReleaseByteArrayElements(env, input, data, JNI_ABORT);
+    if (data != NULL) {
+        if (isCopy == JNI_TRUE) {
+            volatile jbyte *bytes = data;
+            for (jsize i = 0; i < length; ++i) bytes[i] = 0;
+        }
+        (*env)->ReleaseByteArrayElements(env, input, data, JNI_ABORT);
+    }
+    if (state == NULL) return NULL;
     jstring result = (*env)->NewStringUTF(env, state);
     free(state);
     return result;

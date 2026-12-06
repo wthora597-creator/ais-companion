@@ -21,7 +21,7 @@ $source = Join-Path $trial 'UiTestMain.cs'
 New-Item -ItemType Directory -Path $trial | Out-Null
 $package = if ($PackageDirectory) { (Resolve-Path -LiteralPath $PackageDirectory).Path } else {
     $unpacked = Join-Path $trial 'package'
-    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-0.5.3.zip') -DestinationPath $unpacked
+    Expand-Archive -LiteralPath (Join-Path $root 'dist/ais-companion-windows-x64-0.5.5.zip') -DestinationPath $unpacked
     $unpacked
 }
 Copy-Item -LiteralPath (Join-Path $package 'ais-service.exe') -Destination $trial
@@ -55,6 +55,7 @@ internal class UiTestMain {
 '@
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 /main:UiTestMain `
+    ('/win32manifest:' + (Join-Path $root 'windows/AISCompanion.manifest')) `
     /reference:System.Security.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
     ('/out:' + $launcher) (Join-Path $root 'windows/AppConfig.cs') (Join-Path $root 'windows/Companion.cs') (Join-Path $root 'windows/ManagedAccount.cs') (Join-Path $root 'windows/CompanionController.cs') $source
 if ($LASTEXITCODE) { throw 'Companion UI test build failed' }
@@ -223,5 +224,6 @@ try {
         if ($process -and !$process.HasExited -and $process.Path -eq $launcher) { $process.Kill(); $null = $process.WaitForExit(3000) }
         Write-Warning $_.Exception.Message
     }
+    if (Test-Path -LiteralPath $trial) { Remove-Item -LiteralPath $trial -Recurse -Force -ErrorAction SilentlyContinue }
 }
 $result | ConvertTo-Json -Depth 5

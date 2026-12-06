@@ -16,10 +16,10 @@ import (
 )
 
 type captureTransport struct {
-	mu       sync.Mutex
-	bodies   [][]byte
-	inputs   []aistudio.GenerateRequest
-	respond  func(callIndex int, input aistudio.GenerateRequest, body []byte) (*aistudio.RPCResponse, error)
+	mu      sync.Mutex
+	bodies  [][]byte
+	inputs  []aistudio.GenerateRequest
+	respond func(callIndex int, input aistudio.GenerateRequest, body []byte) (*aistudio.RPCResponse, error)
 }
 
 func (c *captureTransport) Do(context.Context, aistudio.RPCRequest) (*aistudio.RPCResponse, error) {
@@ -272,7 +272,7 @@ func TestMagToolCallMultiTurnSignatureAndUsage(t *testing.T) {
 	// Inspect the actual wire JSON sent to Google AI Studio on Turn 2:
 	// 1. Both thought signatures must be restored.
 	// 2. Both functionResponses must be merged into one user turn immediately after the model turn.
-	// 3. The mid-conversation developer reminder must appear AFTER the tool turn, never splitting assistant->tool.
+	// 3. The developer reminder follows both tool results without introducing a second user-role wire turn.
 	wire2 := string(tr.bodies[1])
 	if !strings.Contains(wire2, "sig-alpha-001") || !strings.Contains(wire2, "sig-beta-002") {
 		t.Fatalf("thought signatures were not restored on wire: %s", wire2)
@@ -286,8 +286,18 @@ func TestMagToolCallMultiTurnSignatureAndUsage(t *testing.T) {
 	if tr.inputs[1].Contents[1].Role != aistudio.RoleAssistant || tr.inputs[1].Contents[2].Role != aistudio.RoleTool {
 		t.Fatalf("assistant->tool adjacency violated: %#v", tr.inputs[1].Contents)
 	}
-	if len(tr.inputs[1].Contents[2].Parts) != 2 {
-		t.Fatalf("expected 2 merged FunctionResult parts in single RoleTool turn, got %d", len(tr.inputs[1].Contents[2].Parts))
+	toolParts := tr.inputs[1].Contents[2].Parts
+	if len(tr.inputs[1].Contents) != 3 || len(toolParts) != 3 {
+		t.Fatalf("expected one tool turn with two results followed by a reminder: %#v", tr.inputs[1].Contents)
+	}
+	for i, call := range gotCalls {
+		result := toolParts[i].FunctionResult
+		if result == nil || result.ID != call.ID {
+			t.Fatalf("tool result %d is out of order or missing: %#v", i, toolParts[i])
+		}
+	}
+	if got := toolParts[2].Text; got != "<system-reminder>\n作者注释：保持紧张氛围。\n</system-reminder>" {
+		t.Fatalf("developer reminder did not follow the tool results: %q", got)
 	}
 }
 
@@ -437,4 +447,67 @@ func TestMagFinishReasonsAndAbnormalErrors(t *testing.T) {
 			t.Fatalf("tool_choice=none leaked function declaration onto wire: %s", tr.bodies[0])
 		}
 	})
+}
+
+func TestMagContentPolicyAndNestedSchema(t *testing.T) {
+	err := mapUpstreamError(&aistudio.PromptFeedbackError{Reason: "safety"})
+	if !errors.Is(err, ErrContentBlocked) {
+		t.Fatalf("provider safety result was not mapped to a content block: %v", err)
+	}
+	for _, property := range []string{
+		`{"anyOf":[{"type":["string","null"]},{"type":"integer"}]}`,
+		`{"anyOf":[{"type":["string","null"],"minLength":1},{"type":["string","null"],"maxLength":5}]}`,
+		`{"oneOf":[{"type":["string","null"],"minLength":1},{"type":["string","null"],"maxLength":5}]}`,
+		`{"allOf":[{"type":["string","null"],"minLength":1}]}`,
+	} {
+		cfg := aistudio.GenerationConfig{}
+		_, err := applyResponseFormat(&cfg, &ResponseFormat{
+			Type:   "json_schema",
+			Name:   "nested",
+			Schema: json.RawMessage(`{"type":"object","properties":{"value":` + property + `}}`),
+		})
+		if err != nil {
+			t.Errorf("valid nested property %s was rejected: %v", property, err)
+		}
+	}
+}
+
+type magBrokenStream struct{}
+
+func (magBrokenStream) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestMagUsesOneRetryBudgetAndKeepsReasoningSingle(t *testing.T) {
+	const model = "gemini-2.5-pro"
+	thought, _ := json.Marshal(makeFrame([]any{makeWirePartText("thinking", true, "")}, nil, nil, ""))
+	for _, tc := range []struct {
+		name, prefix        string
+		attempts, reasoning int
+	}{
+		{"before output", "[[", 3, 0},
+		{"after reasoning", "[[" + string(thought) + ",", 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := &captureTransport{respond: func(int, aistudio.GenerateRequest, []byte) (*aistudio.RPCResponse, error) {
+				res := wireOK("")
+				res.Body = io.NopCloser(io.MultiReader(strings.NewReader(tc.prefix), magBrokenStream{}))
+				return res, nil
+			}}
+			client := newTestMagClient(t, model, tr)
+			count := 0
+			policy := DefaultRetryPolicy()
+			policy.Backoffs = nil
+			ctx := context.Background()
+			_, telemetry, err := ExecuteWithBoundedRetry(ctx, policy, nil, func(chunk StreamChunk) error {
+				if chunk.Reasoning != "" {
+					count++
+				}
+				return nil
+			}, func(emit func(StreamChunk) error) (GenerateResult, error) {
+				return generateMag(ctx, client, "test-acct", model, []Message{{Role: "user", Content: "hello"}}, GenerateOptions{}, true, nil, emit)
+			})
+			if !errors.Is(err, ErrStreamInterrupted) || telemetry.Attempts != tc.attempts || len(tr.inputs) != tc.attempts || count != tc.reasoning {
+				t.Fatalf("err=%v upstream=%d reasoning=%d telemetry=%+v", err, len(tr.inputs), count, telemetry)
+			}
+		})
+	}
 }

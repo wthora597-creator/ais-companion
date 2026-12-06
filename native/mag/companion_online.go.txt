@@ -18,6 +18,18 @@ import (
 	"github.com/Mag1cFall/AIStudio2API/internal/camoufoxnative"
 )
 
+type companionSingleAttemptKey struct{}
+
+// CompanionSingleAttempt leaves generation retries to the caller's retry policy.
+func CompanionSingleAttempt(ctx context.Context) context.Context {
+	return context.WithValue(ctx, companionSingleAttemptKey{}, true)
+}
+
+func companionSingleAttempt(ctx context.Context) bool {
+	on, _ := ctx.Value(companionSingleAttemptKey{}).(bool)
+	return on
+}
+
 var companionMemoryStorage struct {
 	mu     sync.RWMutex
 	states map[string]StorageState
@@ -136,7 +148,13 @@ func CompanionResponseSchemaMode(config GenerationConfig) (string, error) {
 // CompanionValidateFunctionSchema checks whether a function's parameters JSON
 // Schema can be encoded for Playground.
 func CompanionValidateFunctionSchema(raw json.RawMessage) error {
-	_, err := normalizeFunctionParameters(raw)
+	if _, err := normalizeFunctionParameters(raw); err != nil {
+		return err
+	}
+	_, err := encodeFunctionDeclaration(FunctionDeclaration{
+		Name:       "companion_schema_check",
+		Parameters: raw,
+	})
 	return err
 }
 
@@ -163,15 +181,24 @@ func CompanionModelDisplayName(model Model) string {
 }
 
 // CompanionModelSupportsStructuredOutput reports whether the model declares
-// structured JSON output support (defaults to true unless explicitly false).
+// structured JSON output support. Checks real ListModels ToolCompatibility
+// ("structured_output") when present, as well as any explicit capability flags,
+// defaulting to true for legacy/offline catalogs lacking compatibility metadata.
 func CompanionModelSupportsStructuredOutput(model Model) bool {
-	if model.Capabilities == nil {
-		return true
-	}
-	for _, key := range []string{"structured_outputs", "response_schema", "json_mode"} {
-		if v, exists := model.Capabilities[key]; exists {
-			return v
+	if model.Capabilities != nil {
+		for _, key := range []string{"structured_output", "structured_outputs", "response_schema", "json_mode"} {
+			if v, exists := model.Capabilities[key]; exists {
+				return v
+			}
 		}
+	}
+	if len(model.ToolCompatibility) > 0 {
+		for _, pair := range model.ToolCompatibility {
+			if pair[0] == "structured_output" || pair[1] == "structured_output" {
+				return true
+			}
+		}
+		return false
 	}
 	return true
 }
@@ -182,7 +209,7 @@ func CompanionModelSupportsThinking(model Model) bool {
 		return true
 	}
 	if model.Capabilities != nil {
-		for _, key := range []string{"thinking", "reasoning", "thought_summaries"} {
+		for _, key := range []string{"thinking", "reasoning", "thinking_budget", "thinking_level", "thinking_summaries", "thought_summaries"} {
 			if v, exists := model.Capabilities[key]; exists {
 				return v
 			}
@@ -201,6 +228,43 @@ func CompanionClearModelTurns(client *Client) {
 	defer client.turns.mu.Unlock()
 	clear(client.turns.entries)
 	client.turns.order.Init()
+}
+
+// CompanionForgetAccountPageRuns removes recorded pageRuns entries for accountID
+// so a failed GenerateContent attempt followed by a same-account bounded retry
+// runs as a normal RunProof instead of being misclassified as an in-page Rerun
+// on a cleared failed page.
+func CompanionForgetAccountPageRuns(transport *WorkerProtectedTransport, accountID string) {
+	if transport == nil || transport.runs == nil || accountID == "" {
+		return
+	}
+	runs := transport.runs
+	runs.mu.Lock()
+	defer runs.mu.Unlock()
+	kept := runs.order[:0]
+	for _, key := range runs.order {
+		if key.accountID == accountID {
+			delete(runs.entries, key)
+			continue
+		}
+		kept = append(kept, key)
+	}
+	for i := len(kept); i < len(runs.order); i++ {
+		runs.order[i] = pageRunKey{}
+	}
+	runs.order = kept
+}
+
+// CompanionCloseWorkerIdleConnections closes idle HTTP/TLS connections owned by
+// the NativeWorker's underlying SpiderMonkey WAA HTTP client, which handles
+// protected GenerateContent requests separately from MakerSuiteHTTPTransport.
+func CompanionCloseWorkerIdleConnections(worker *NativeWorker) {
+	if worker == nil {
+		return
+	}
+	if goRT, ok := worker.current().(*goWAARuntime); ok && goRT != nil && goRT.client != nil {
+		goRT.client.CloseIdleConnections()
+	}
 }
 
 // CompanionFilterChatModels selects text/chat generation models from a live
@@ -275,7 +339,33 @@ func CompanionIsRestrictedError(err error) bool {
 		return true
 	}
 	var rpcErr *RPCError
-	if errors.As(err, &rpcErr) && rpcErr.accessDenial() != nil {
+	if errors.As(err, &rpcErr) {
+		if rpcErr.accessDenial() != nil {
+			return true
+		}
+		if rpcErr.HTTPStatus() == http.StatusForbidden || rpcErr.Code == 7 {
+			lower := strings.ToLower(strings.TrimSpace(rpcErr.Message))
+			for _, marker := range []string{
+				"region not supported",
+				"location is not supported",
+				"user location is not supported",
+				"country is not supported",
+				"account must be verified",
+				"account not supported",
+				"workspace",
+				"suspended",
+				"banned",
+			} {
+				if strings.Contains(lower, marker) {
+					return true
+				}
+			}
+			if rpcErr.Method == "ListModels" || rpcErr.Method == "GetLoggingContext" {
+				return true
+			}
+		}
+	}
+	if strings.Contains(err.Error(), "AI Studio 页面返回 HTTP 403") {
 		return true
 	}
 	return false
@@ -388,6 +478,7 @@ func CompanionIsProxyError(err error) bool {
 	lower := strings.ToLower(err.Error())
 	return strings.Contains(lower, "proxyconnect") ||
 		strings.Contains(lower, "socks5") ||
+		strings.Contains(lower, "代理 connect 返回") ||
 		strings.Contains(lower, "代理不可达") ||
 		strings.Contains(lower, "代理协议") ||
 		strings.Contains(lower, "代理 url")

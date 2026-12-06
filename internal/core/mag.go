@@ -135,13 +135,6 @@ func mapUpstreamError(err error) error {
 			Message: "上游运行时会话状态已过期，正在尝试恢复运行时。",
 		}
 	}
-	if aistudio.CompanionIsProxyError(err) {
-		return &UpstreamError{
-			Cause:   ErrProxyConnect,
-			Code:    "proxy_connect_error",
-			Message: "无法通过当前代理连接 Google AI Studio，请检查代理地址、端口及认证设置。",
-		}
-	}
 	if aistudio.CompanionIsQuotaError(err) {
 		return ErrQuota
 	}
@@ -151,6 +144,13 @@ func mapUpstreamError(err error) error {
 	if errors.Is(err, aistudio.ErrModelNotFound) {
 		return ErrModelNotFound
 	}
+	if reason, _, ok := aistudio.CompanionContentBlockReason(err); ok {
+		return &UpstreamError{
+			Cause:   ErrContentBlocked,
+			Code:    "upstream_blocked_" + reason,
+			Message: "The request or output was blocked by the provider content policy.",
+		}
+	}
 	if aistudio.CompanionIsInvalidArgument(err) {
 		return &UpstreamError{
 			Cause:   ErrInvalidInput,
@@ -158,11 +158,11 @@ func mapUpstreamError(err error) error {
 			Message: "The request parameters, tools, or schema are invalid for the selected model.",
 		}
 	}
-	if reason, _, ok := aistudio.CompanionContentBlockReason(err); ok {
+	if aistudio.CompanionIsProxyError(err) {
 		return &UpstreamError{
-			Cause:   ErrContentBlocked,
-			Code:    "upstream_blocked_" + reason,
-			Message: "The request or output was blocked by the provider content policy.",
+			Cause:   ErrProxyConnect,
+			Code:    "proxy_connect_error",
+			Message: "无法通过当前代理连接 Google AI Studio，请检查代理地址、端口及认证设置。",
 		}
 	}
 	if aistudio.CompanionIsStreamInterrupted(err) {
@@ -209,6 +209,8 @@ func normalizeFinishReason(reason string, toolCallCount int, legacyFunctions boo
 	case "safety", "recitation", "blocklist", "prohibited_content", "spii",
 		"content_filter", "image_safety", "image_prohibited_content", "image_recitation":
 		return "content_filter", ""
+	case "malformed_function_call", "unexpected_tool_call", "malformed_response":
+		return "", lower
 	case "stop", "stop_sequence":
 		if toolCallCount > 0 {
 			if legacyFunctions {
@@ -291,7 +293,7 @@ func generateMag(
 		return GenerateResult{}, err
 	}
 
-	events, err := client.Generate(ctx, input)
+	events, err := client.Generate(aistudio.CompanionSingleAttempt(ctx), input)
 	if err != nil {
 		return GenerateResult{}, mapUpstreamError(err)
 	}
@@ -376,7 +378,7 @@ func generateMag(
 	}
 
 	if sigs != nil && len(toolCalls) > 0 {
-		sigs.Remember(toolCalls)
+		sigs.Remember(model, toolCalls)
 	}
 
 	if streamErr != nil {

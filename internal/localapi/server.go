@@ -43,16 +43,17 @@ type Options struct {
 	RecoveryDebounce     time.Duration
 	Update               UpdateConfig
 	OnAccountChange      func(AccountSnapshot)
-	OnEvent              func(ControlEvent)
+	OnEvent              func(ControlEvent) // Called in sequence order, so callbacks should return promptly.
 }
 
 type Service struct {
-	netMu       sync.RWMutex
-	listener    net.Listener
-	server      *http.Server
-	listenAddr  string
-	listenPort  int
-	serveDone   chan struct{}
+	netMu      sync.RWMutex
+	listener   net.Listener
+	server     *http.Server
+	listenAddr string
+	listenPort int
+	serveDone  chan struct{}
+	draining   sync.WaitGroup
 
 	engine          core.Generator
 	startedAt       time.Time
@@ -68,6 +69,7 @@ type Service struct {
 	stateMu         sync.RWMutex
 	lifecycleState  ServiceState
 	lifecycleReason string
+	eventMu         sync.Mutex
 	eventSeq        atomic.Uint64
 	droppedEvents   atomic.Uint64
 	diagMu          sync.Mutex
@@ -169,11 +171,10 @@ func startWithOptions(address, token string, factory func() (core.Generator, err
 	}
 	s.recovery = newRecoveryCoordinator(s, opts.RecoveryDebounce)
 	s.updater = newUpdateManager(s, opts.Update)
-	s.scheduler = newRequestScheduler(schedCfg, func(q QueueSnapshot) {
+	s.scheduler = newRequestScheduler(schedCfg, func(QueueSnapshot) {
 		s.emitEvent(ControlEvent{
 			Type:        EventQueueStateChanged,
 			TimestampMs: time.Now().UnixMilli(),
-			Payload:     q,
 		})
 	})
 	s.models = newModelRegistry(func(accountID string, records []ModelRecord) {
@@ -248,6 +249,14 @@ func (s *Service) setLifecycleState(next ServiceState, reason string) {
 	s.stateMu.Lock()
 	prev := s.lifecycleState
 	prevReason := s.lifecycleReason
+	if prev == StateStopped && next != StateStopped {
+		s.stateMu.Unlock()
+		return
+	}
+	if prev == StateStopping && next != StateStopping && next != StateStopped {
+		s.stateMu.Unlock()
+		return
+	}
 	s.lifecycleState = next
 	s.lifecycleReason = reason
 	s.stateMu.Unlock()
@@ -349,10 +358,11 @@ func (s *Service) RebindPort(port int) error {
 	if err := ValidateCustomPort(port); err != nil {
 		return err
 	}
+	s.netMu.Lock()
 	if s.lifetime.Err() != nil {
+		s.netMu.Unlock()
 		return ErrServiceStopping
 	}
-	s.netMu.Lock()
 	if s.listenPort == port {
 		s.netMu.Unlock()
 		return nil
@@ -376,25 +386,24 @@ func (s *Service) RebindPort(port int) error {
 	s.serveDone = nextDone
 	newBaseURL := "http://" + s.listenAddr + "/v1"
 	newPort := s.listenPort
+	s.diagMu.Lock()
+	s.diag.ListenPort = newPort
+	s.diag.BaseURL = newBaseURL
+	s.diagMu.Unlock()
+	s.draining.Add(1)
+	_ = prevListener.Close()
 	s.netMu.Unlock()
 
 	go func() { defer close(nextDone); _ = nextServer.Serve(nextListener) }()
 
 	// Gracefully close previous listener/server without interrupting active handlers.
 	go func() {
-		_ = prevListener.Close()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if err := prevServer.Shutdown(shutdownCtx); err != nil {
+		defer s.draining.Done()
+		if err := prevServer.Shutdown(s.lifetime); err != nil {
 			_ = prevServer.Close()
 		}
 		<-prevDone
 	}()
-
-	s.diagMu.Lock()
-	s.diag.ListenPort = newPort
-	s.diag.BaseURL = newBaseURL
-	s.diagMu.Unlock()
 
 	s.emitEvent(ControlEvent{
 		Type:        EventConfigChanged,
@@ -414,8 +423,7 @@ func (s *Service) currentRuntimeConfig() core.RuntimeConfig {
 	return s.runtimeCfg
 }
 
-// UpdateProxyConfig validates and saves the runtime proxy settings. Callers
-// should follow with RebuildActiveOnlineRuntime if an online account is active.
+// UpdateProxyConfig validates and saves the runtime proxy settings.
 func (s *Service) UpdateProxyConfig(cfg core.ProxyConfig) (core.RedactedProxyConfig, error) {
 	if err := core.ValidateProxyConfig(cfg); err != nil {
 		return core.RedactedProxyConfig{}, err
@@ -427,6 +435,9 @@ func (s *Service) UpdateProxyConfig(cfg core.ProxyConfig) (core.RedactedProxyCon
 	s.configMu.Unlock()
 
 	redacted := core.RedactProxyConfig(normalized)
+	if s.recovery != nil {
+		s.recovery.SyncProxyApplied(redacted.RedactedEndpoint)
+	}
 	s.emitEvent(ControlEvent{
 		Type:        EventConfigChanged,
 		TimestampMs: time.Now().UnixMilli(),
@@ -569,6 +580,7 @@ func (s *Service) stopAndDrain() {
 		_ = srv.Close()
 	}
 	<-done
+	s.draining.Wait()
 
 	s.stateMu.Lock()
 	s.lifecycleState = StateStopped
@@ -608,7 +620,8 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	auth := r.Header.Get("Authorization")
 	provided, bearer := strings.CutPrefix(auth, "Bearer ")
 	hash := sha256.Sum256([]byte(provided))
-	if r.Header.Get("Origin") != "" || !bearer || !core.ValidToken(provided) || subtle.ConstantTimeCompare(hash[:], s.key[:]) != 1 {
+	keyOK := subtle.ConstantTimeCompare(hash[:], s.key[:]) == 1
+	if r.Header.Get("Origin") != "" || !bearer || !keyOK || !core.ValidToken(provided) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		writeError(w, http.StatusUnauthorized, "unauthorized", "Use the companion pairing key.")
 		return
@@ -740,10 +753,13 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		hadLease := lease != nil
 		if lease != nil {
 			releaseStatus := "completed"
-			if code == "cancelled" {
+			if code == "cancelled" || code == "account_session_ended" || code == "fixture_session_ended" {
 				releaseStatus = "cancelled"
 			}
 			lease.Release(releaseStatus)
+		}
+		if code == "" && bound != nil && bound.runtime.Online() {
+			s.clearStaleAccountError(bound.accountID)
 		}
 		if retryInfo != nil {
 			retryInfo.FinalErrorCode = code
@@ -821,7 +837,6 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, code, "Provide a JSON Chat Completions request.")
 		return
 	}
-	modelID = input.Model
 	messages, opts, verr := parseChatRequest(input)
 	if verr != nil {
 		code = verr.code
@@ -839,12 +854,16 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		var known bool
 		expectedBound, accountID, state, known = s.inspectAccountModel(input.Model)
 		if expectedBound == nil {
+			if known {
+				modelID = input.Model
+			}
 			statusLabel = "failed"
 			code = s.writeAccountUnavailableError(w, input.Model, state, known)
 			return
 		}
 	}
 
+	modelID = input.Model
 	var waitDur time.Duration
 	lease, waitDur, err = s.scheduler.Acquire(r.Context(), reqID, accountID, input.Model)
 	queueWaitMs = waitDur.Milliseconds()
@@ -858,6 +877,11 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 			code = "queue_timeout"
 			statusLabel = "queue_timeout"
 			writeError(w, http.StatusGatewayTimeout, code, "请求在本地队列中等待超时，请稍后重试。")
+		case errors.Is(err, ErrQueueCancelled):
+			code, statusLabel = "cancelled", "cancelled"
+			if r.Context().Err() == nil {
+				writeError(w, 499, code, "排队中的请求已被伴侣取消。")
+			}
 		case errors.Is(err, ErrAccountSwitched):
 			code = "account_session_ended"
 			statusLabel = "cancelled"
@@ -1020,6 +1044,9 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		statusLabel = "failed"
 		endedStatus = http.StatusForbidden
 		endedMessage = "当前 Google 账户被 AI Studio 限制访问，请检查账户状态或更换账户。"
+	} else if s.lifetime.Err() != nil || r.Context().Err() != nil {
+		code = "cancelled"
+		statusLabel = "cancelled"
 	} else if bound != nil && session.Err() != nil {
 		code = "account_session_ended"
 		statusLabel = "cancelled"
@@ -1054,12 +1081,25 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ctx.Err() != nil {
+		code, statusLabel = "cancelled", "cancelled"
+		const message = "请求已被伴侣取消。"
+		if sw.started {
+			_ = sendEvent(w, errorBody(code, message))
+		} else {
+			writeError(w, 499, code, message)
+		}
 		return
 	}
 	if writeFailed {
 		code = "client_write_failed"
 		statusLabel = "failed"
 		return
+	}
+	if err == nil && res.FinishReason == "" {
+		switch res.ProviderFinishReason {
+		case "malformed_function_call", "unexpected_tool_call", "malformed_response":
+			err = &core.UpstreamError{Cause: core.ErrAbnormalFinish, Code: "upstream_abnormal_" + res.ProviderFinishReason}
+		}
 	}
 	if err != nil || res.FinishReason == "" {
 		statusLabel = "failed"
@@ -1072,8 +1112,16 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, core.ErrModelPermissionDenied):
 			clientCode = "model_permission_denied"
 			code = "model_permission_denied"
+			detail := core.UpstreamDiagnosticCode(err)
+			if detail != "" && detail != "model_permission_denied" {
+				code = detail
+			}
 			status = http.StatusForbidden
-			modelFailStatus = ModelStatusPermissionDenied
+			if detail == "model_permission_denied:budget_exceeded" {
+				modelFailStatus = ModelStatusTemporarilyUnavailable
+			} else {
+				modelFailStatus = ModelStatusPermissionDenied
+			}
 			if custom := core.ProtocolErrorMessage(err); custom != "" {
 				msg = custom
 			} else {
@@ -1161,6 +1209,7 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 			clientCode = "generation_failed"
 			code = "generation_failed"
 			if detail := core.UpstreamDiagnosticCode(err); detail != "" {
+				clientCode = detail
 				code = "generation_failed:" + detail
 			}
 			status = http.StatusBadGateway
@@ -1257,12 +1306,15 @@ func (s *Service) chat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) writeAccountUnavailableError(w http.ResponseWriter, model string, state core.AccountState, known bool) string {
-	isGoogleModel := strings.HasPrefix(model, "gemini") || strings.HasPrefix(model, "gemma")
+	isFixtureModel := model == core.Model || model == core.SessionFixtureModel
+	isGoogleModel := strings.HasPrefix(model, "gemini") || strings.HasPrefix(model, "gemma") ||
+		strings.HasPrefix(model, "learnlm") || strings.HasPrefix(model, "imagen") ||
+		strings.HasPrefix(model, "models/")
 	switch {
 	case state == core.AccountVerifying:
 		writeError(w, http.StatusServiceUnavailable, "account_verifying", "正在在线验证本机账户并获取模型列表，请稍候片刻再重试。")
 		return "account_verifying"
-	case state == core.AccountExpired && (known || isGoogleModel):
+	case state == core.AccountExpired && (known || !isFixtureModel):
 		status := http.StatusUnauthorized
 		msg := "Google 账户登录状态已失效。请在伴侣中重新导入 Cookie 或会话文件。"
 		if model == core.AccountModel {
@@ -1271,15 +1323,24 @@ func (s *Service) writeAccountUnavailableError(w http.ResponseWriter, model stri
 		}
 		writeError(w, status, "account_auth_expired", msg)
 		return "account_auth_expired"
-	case state == core.AccountRestricted && (known || isGoogleModel):
+	case state == core.AccountRestricted && (known || !isFixtureModel):
 		writeError(w, http.StatusForbidden, "account_restricted", "当前 Google 账户被 AI Studio 限制访问，请检查账户状态或更换账户。")
 		return "account_restricted"
-	case state == core.AccountNetworkError && (known || isGoogleModel):
+	case state == core.AccountNetworkError && (known || !isFixtureModel):
 		writeError(w, http.StatusBadGateway, "network_error", "本机账户尚未完成在线连接。请检查网络或代理后在伴侣点击重新验证。")
 		return "network_error"
+	case state == core.AccountRateLimited && (known || !isFixtureModel):
+		writeError(w, http.StatusTooManyRequests, "quota", "当前 Google 账户触发上游限流（429），请稍后重试。")
+		return "quota"
+	case state == core.AccountRuntimeError && (known || !isFixtureModel):
+		writeError(w, http.StatusBadGateway, "core_initialization_failed", "伴侣核心运行时异常，请检查诊断信息或重启服务。")
+		return "core_initialization_failed"
 	case state == core.AccountEmpty && isGoogleModel:
 		writeError(w, http.StatusForbidden, "account_not_configured", "尚未配置活动 Google 账户，请先在伴侣中导入并启用账户。")
 		return "account_not_configured"
+	case !known && (state == core.AccountOnlineReady || state == core.AccountMockReady):
+		writeError(w, http.StatusNotFound, "model_not_found", "Requested model was not found in the active account catalog.")
+		return "model_not_found"
 	case !known:
 		writeError(w, http.StatusBadRequest, "invalid_input", "Choose an available companion model.")
 		return "invalid_input"

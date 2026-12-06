@@ -72,6 +72,8 @@ func TestProxyConfigValidationAndPrecedence(t *testing.T) {
 		{Mode: ProxyModeHTTP, Host: "127.0.0.1", Port: 70000},
 		{Mode: ProxyModeHTTP, Scheme: "ftp", Host: "127.0.0.1", Port: 8080},
 		{Mode: ProxyModeSOCKS5, Host: "bad host", Port: 1080},
+		{Mode: ProxyModeHTTP, Host: "[::1]", Port: 8080},
+		{Mode: ProxyModeHTTP, Host: "localhost:3128", Port: 8080},
 		{Mode: ProxyModeHTTP, Host: "127.0.0.1", Port: 8080, Username: "bad\r\nuser"},
 		{Mode: "unknown", Host: "127.0.0.1", Port: 8080},
 	} {

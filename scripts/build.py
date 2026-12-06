@@ -5,18 +5,38 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
+import tempfile
 import urllib.request
 import zipfile
+
+from mag_overlay import build_generation_overlays, replace_once
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".work"
 DIST = ROOT / "dist"
-VERSION = "0.5.4"
+VERSION = "0.5.5"
+ANDROID_VERSION_CODE = 11
 MAG = "3a85bded75697e23025a9ac7875b27005d7732e2"
 SPIDERMONKEY = "v158.0.1-aistudio2api.2"
 WEBP = "v1.6.0-aistudio2api.1"
+WINDOWS_PAYLOAD = (
+    "AIS Companion.exe",
+    "ais-service.exe",
+    "Uninstall.ps1",
+    "Update.ps1",
+    "LICENSE-upstream.txt",
+)
+EXTENSION_FILES = ("manifest.json", "index.js", "style.css")
+FORBIDDEN_KEY_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".dpapi")
+SOURCE_EXCLUDED_SUFFIXES = FORBIDDEN_KEY_SUFFIXES + (".tmp", ".log", ".pyc", ".pyo", ".bak", ".swp")
+SOURCE_EXCLUDED_DIRS = {"__pycache__", ".git", ".pytest_cache"}
+EXPECTED_ELF_MACHINE = {
+    "arm64-v8a": "AArch64",
+    "x86_64": "X86-64",
+}
 ASSETS = {
     ("firefox", SPIDERMONKEY, "spidermonkey", "windows-amd64"):
         "017bc187ca2f77bfa44783ebb8dbbfcbea5f69850198e701e47c4c418da6f50d",
@@ -26,12 +46,19 @@ ASSETS = {
         "ca38ca4cfae9bfe5808dbcfa11707d81efd534d723d2b7622cd32ef1114dea1d",
 }
 
+
 def run(*args, env=None, cwd=ROOT, check=True):
     return subprocess.run([str(a) for a in args], cwd=cwd, env=env, check=check)
 
-def sha(path):
+
+def sha(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def sha_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
 
 def mag_source():
     mag = WORK / "mag"
@@ -41,7 +68,11 @@ def mag_source():
     actual = subprocess.check_output(["git", "-C", str(mag), "rev-parse", "HEAD"], text=True).strip()
     if actual != MAG:
         raise SystemExit("Unexpected Mag source revision")
+    dirty = subprocess.check_output(["git", "-C", str(mag), "status", "--porcelain", "--untracked-files=no"], text=True).strip()
+    if dirty:
+        raise SystemExit("Dirty tracked files detected in .work/mag:\n" + dirty)
     return mag
+
 
 def asset(repo, version, name, platform):
     basename = f"{name}-{version}-{platform}.tar.gz"
@@ -55,21 +86,70 @@ def asset(repo, version, name, platform):
         temporary.replace(archive)
     if sha(archive) != ASSETS[repo, version, name, platform]:
         raise SystemExit(f"Bad hash for {basename}")
-    base = WORK / f"{name}-{platform}"
+    base = WORK / f"{name}-{version}-{platform}"
     base.mkdir(exist_ok=True)
     run("tar", "-xf", archive, "-C", base)
     return base
+
 
 def zip_files(dest, entries):
     with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as package:
         for path, name in entries:
             package.write(path, name)
 
+
+def find_llvm_readelf(sdk: Path | None) -> Path | None:
+    if sdk is not None:
+        ndk_root = sdk / "ndk"
+        if ndk_root.is_dir():
+            candidates = sorted(
+                (p for p in ndk_root.glob("*/toolchains/llvm/prebuilt/*/bin/llvm-readelf*")
+                 if p.is_file() and p.suffix.lower() in ("", ".exe")),
+                reverse=True,
+            )
+            if candidates:
+                return candidates[0]
+    found = shutil.which("llvm-readelf")
+    return Path(found) if found else None
+
+
+def verify_elf_so(readelf: Path, so_path: Path, expected_abi: str, *, forbid_libcpp_shared: bool = False) -> list[str]:
+    problems: list[str] = []
+    output = subprocess.check_output(
+        [str(readelf), "-hlWd", str(so_path)],
+        encoding="utf-8",
+        errors="replace",
+    )
+    machine_match = re.search(r"^\s*Machine:\s*(.+?)\s*$", output, re.MULTILINE)
+    expected_machine = EXPECTED_ELF_MACHINE[expected_abi]
+    if not machine_match or expected_machine not in machine_match.group(1):
+        actual = machine_match.group(1) if machine_match else "<missing>"
+        problems.append(
+            f"ELF Machine mismatch for {so_path.name} ({expected_abi}): expected {expected_machine}, got {actual}"
+        )
+    load_aligns: list[str] = []
+    for line in output.splitlines():
+        m = re.match(r"^\s*LOAD\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+[RWE ]+\s+(0x[0-9a-fA-F]+)\s*$", line)
+        if m:
+            load_aligns.append(m.group(1))
+    if not load_aligns:
+        problems.append(f"No PT_LOAD segments found in {so_path.name}")
+    else:
+        bad = [align for align in load_aligns if int(align, 16) != 0x4000]
+        if bad:
+            problems.append(
+                f"PT_LOAD alignment mismatch in {so_path.name}: expected all 0x4000, found {load_aligns}"
+            )
+    if forbid_libcpp_shared and re.search(r"\(NEEDED\).*libc\+\+_shared\.so", output):
+        problems.append(f"Unexpected dynamic dependency on libc++_shared.so in {so_path.name}")
+    return problems
+
+
 def build_windows(args, *, service_only=False):
     mag = mag_source()
     moz = asset("firefox", SPIDERMONKEY, "spidermonkey", "windows-amd64")
     webp = asset("libwebp", WEBP, "libwebp", "windows-amd64")
-    mingw = args.mingw / "bin"
+    mingw = args.mingw.resolve() / "bin"
     env = os.environ | {
         "GOOS": "windows", "GOARCH": "amd64", "CGO_ENABLED": "1",
         "CC": str(mingw / "x86_64-w64-mingw32-clang.exe"),
@@ -87,23 +167,24 @@ def build_windows(args, *, service_only=False):
     auth_text = auth_src.read_text(encoding="utf-8")
     load_sig = "func LoadStorageState(filePath string) (StorageState, error) {"
     write_sig = "func WriteStorageState(filePath string, state StorageState) error {"
-    if load_sig not in auth_text or write_sig not in auth_text:
-        raise SystemExit("Unexpected Mag auth.go structure")
-    auth_text = auth_text.replace(
+    auth_text = replace_once(
+        auth_text,
         load_sig,
         load_sig + "\n\tif state, ok := companionLoadMemoryStorage(filePath); ok {\n\t\treturn state, nil\n\t}",
-        1,
-    ).replace(
+    )
+    auth_text = replace_once(
+        auth_text,
         write_sig,
         write_sig + "\n\tif err := state.Validate(); err != nil {\n\t\treturn err\n\t}\n\tif companionWriteMemoryStorage(filePath, state) {\n\t\treturn nil\n\t}",
-        1,
     )
     auth_patched.write_text(auth_text, encoding="utf-8")
     overlay_json = WORK / "mag-windows-overlay.json"
-    overlay_json.write_text(json.dumps({"Replace": {str(auth_src): str(auth_patched)}}), encoding="utf-8")
+    replacements = build_generation_overlays(mag, WORK)
+    replacements[str(auth_src)] = str(auth_patched)
+    overlay_json.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
     modfile = WORK / "mag-companion.mod"
     modfile.write_text(
-        (ROOT / "go.mod").read_text().replace("go 1.26.6", "go 1.27.4") +
+        (ROOT / "go.mod").read_text(encoding="utf-8").replace("go 1.26.6", "go 1.27.4") +
         '\nrequire github.com/Mag1cFall/AIStudio2API v0.0.0\n'
         'replace github.com/Mag1cFall/AIStudio2API => ./.work/mag\n', encoding="utf-8")
     shutil.copyfile(mag / "go.sum", modfile.with_suffix(".sum"))
@@ -114,8 +195,17 @@ def build_windows(args, *, service_only=False):
         "-o", output / "ais-service.exe", "./cmd/service", env=env)
     if service_only:
         return
+    # Gate packaging on Go tests (with -race when CGO is active on host Windows amd64)
+    # and the upstream SpiderMonkey lifecycle test BEFORE emitting the release ZIP.
+    race_flags = ["-race"] if env.get("CGO_ENABLED") == "1" and os.name == "nt" else []
+    run(args.go, "test", "-mod=readonly", f"-overlay={overlay_json}", "-trimpath", "./internal/aistudio",
+        "-run", "^TestAISPluginOfflineLifecycle$", "-count=1", "-v", env=env, cwd=mag)
+    run(args.go, "test", *race_flags, f"-modfile={modfile}", "-mod=mod", f"-overlay={overlay_json}",
+        "-tags=mag", "-trimpath", "-count=1", "-v", "./internal/...", "./cmd/service", env=env)
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    manifest = ROOT / "windows" / "AISCompanion.manifest"
     run(csc, "/nologo", "/codepage:65001", "/target:winexe", "/optimize+", "/platform:x64",
+        f"/win32manifest:{manifest}",
         "/reference:System.Security.dll", "/reference:System.Windows.Forms.dll",
         "/reference:System.Drawing.dll", "/reference:System.Web.Extensions.dll",
         f"/out:{output / 'AIS Companion.exe'}", *sorted((ROOT / "windows").glob("*.cs")))
@@ -123,14 +213,13 @@ def build_windows(args, *, service_only=False):
         content = (ROOT / "windows" / name).read_text(encoding="utf-8-sig")
         (output / name).write_text(content, encoding="utf-8-sig")
     shutil.copyfile(mag / "LICENSE", output / "LICENSE-upstream.txt")
-    payload = ["AIS Companion.exe", "ais-service.exe", "Uninstall.ps1", "Update.ps1", "LICENSE-upstream.txt"]
-    (output / "payload.json").write_text(json.dumps({name:sha(output / name) for name in payload}, indent=2))
+    (output / "payload.json").write_text(
+        json.dumps({name: sha(output / name) for name in WINDOWS_PAYLOAD}, indent=2),
+        encoding="utf-8",
+    )
     zip_files(DIST / f"ais-companion-windows-x64-{VERSION}.zip",
-              [(output / name, name) for name in [*payload, "Install.ps1", "payload.json"]])
-    run(args.go, "test", "-mod=readonly", f"-overlay={overlay_json}", "-trimpath", "./internal/aistudio",
-        "-run", "^TestAISPluginOfflineLifecycle$", "-count=1", "-v", env=env, cwd=mag)
-    run(args.go, "test", f"-modfile={modfile}", "-mod=mod", f"-overlay={overlay_json}", "-tags=mag", "-trimpath",
-        "-count=1", "-v", "./internal/core", "./internal/localapi", env=env)
+              [(output / name, name) for name in (*WINDOWS_PAYLOAD, "Install.ps1", "payload.json")])
+
 
 def build_android(args):
     env = os.environ | {"JAVA_HOME": str(args.java), "GOOS": "android", "CGO_ENABLED": "1",
@@ -138,6 +227,7 @@ def build_android(args):
     sdk = args.sdk
     tools = sdk / "build-tools/36.0.0"
     llvm = sdk / "ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/bin"
+    readelf = find_llvm_readelf(sdk) or (llvm / "llvm-readelf.exe")
     android_jar = sdk / "platforms/android-36/android.jar"
     java_bin = args.java / "bin"
     android_work = WORK / "android"
@@ -149,14 +239,25 @@ def build_android(args):
     if (args.mag_cxx_runtime and not args.mag_library) or (args.mag_library and args.emulator):
         raise SystemExit("A Mag variant requires its matching C++ runtime and uses only one ABI")
     if args.mag_library:
-        readelf = llvm / "llvm-readelf.exe"
         needed = subprocess.check_output([str(readelf), "-d", str(args.mag_library)])
         if b"libc++_shared.so" in needed and not args.mag_cxx_runtime:
             raise SystemExit("Provide the matching NDK libc++_shared.so for this Mag library")
+        elf_problems = verify_elf_so(readelf, args.mag_library, args.mag_abi)
+        if elf_problems:
+            raise SystemExit("; ".join(elf_problems))
         activity = next(path for path in java_sources if path.name == "MainActivity.java")
         branded = android_work / "MainActivity.java"
-        branded.write_text(activity.read_text(encoding="utf-8").replace(
-            "Mag 接收侧夹具", "Mag Client + SpiderMonkey"), encoding="utf-8")
+        activity_text = activity.read_text(encoding="utf-8")
+        probe_label = "Mag 接收侧夹具"
+        if activity_text.count(probe_label) != 1:
+            raise SystemExit(
+                f"Expected exactly 1 occurrence of {probe_label!r} in MainActivity.java, "
+                f"found {activity_text.count(probe_label)}"
+            )
+        branded.write_text(
+            activity_text.replace(probe_label, "Mag Client + SpiderMonkey", 1),
+            encoding="utf-8",
+        )
         java_sources[java_sources.index(activity)] = branded
     run(java_bin / "javac.exe", "-encoding", "UTF-8", "--release", "8", "-classpath", android_jar,
         "-d", classes, *java_sources, env=env)
@@ -178,7 +279,7 @@ def build_android(args):
     with zipfile.ZipFile(unsigned, "a") as apk:
         apk.write(dex, "classes.dex", compress_type=zipfile.ZIP_DEFLATED)
         for abi, go_arch, clang_arch in targets:
-            build_env = env | {"GOARCH":go_arch, "CC":str(llvm / "clang.exe") + f" --target={clang_arch}-linux-android26"}
+            build_env = env | {"GOARCH": go_arch, "CC": str(llvm / "clang.exe") + f" --target={clang_arch}-linux-android26"}
             so = android_work / abi / "libais.so"
             so.parent.mkdir(exist_ok=True)
             if args.mag_library:
@@ -187,8 +288,14 @@ def build_android(args):
                 run(args.go, "build", "-mod=readonly", "-trimpath", "-buildmode=c-shared",
                     "-ldflags=-s -w -extldflags '-Wl,-z,max-page-size=16384'",
                     "-o", so, "./cmd/android", env=build_env)
+            elf_problems = verify_elf_so(readelf, so, abi)
+            if elf_problems:
+                raise SystemExit("; ".join(elf_problems))
             apk.write(so, f"lib/{abi}/libais.so", compress_type=zipfile.ZIP_STORED)
         if args.mag_cxx_runtime:
+            elf_problems = verify_elf_so(readelf, args.mag_cxx_runtime, args.mag_abi)
+            if elf_problems:
+                raise SystemExit("; ".join(elf_problems))
             apk.write(args.mag_cxx_runtime, f"lib/{args.mag_abi}/libc++_shared.so", compress_type=zipfile.ZIP_STORED)
         apk.write(ROOT / "internal/receive/LICENSE-upstream.txt", "assets/LICENSE-upstream.txt")
     aligned = android_work / "aligned.apk"
@@ -208,11 +315,11 @@ def build_android(args):
         "--out", apk, aligned, env=env)
     run(tools / "apksigner.bat", "verify", "--verbose", "--print-certs", apk, env=env)
     run(tools / "zipalign.exe", "-c", "-P", "16", "4", apk, env=env)
-    readelf = llvm / "llvm-readelf.exe"
     for abi, _, _ in targets:
-        run(readelf, "-lWd", android_work / abi / "libais.so", env=env)
+        run(readelf, "-hlWd", android_work / abi / "libais.so", env=env)
     if args.mag_cxx_runtime:
-        run(readelf, "-lWd", args.mag_cxx_runtime, env=env)
+        run(readelf, "-hlWd", args.mag_cxx_runtime, env=env)
+
 
 def build_android_test(args):
     base = WORK / "android"
@@ -239,6 +346,7 @@ def build_android_test(args):
         "--ks", base / "debug.jks", "--ks-pass", "pass:android",
         "--out", base / "test.apk", aligned, env=env)
 
+
 def probe_android_runtime(args):
     mag = mag_source()
     moz = asset("firefox", SPIDERMONKEY, "spidermonkey", "linux-arm64")
@@ -251,52 +359,368 @@ def probe_android_runtime(args):
         "-ljs_static", "-ljsrust", "-o", WORK / "libais_musl_bionic_probe.so", check=False)
     return result.returncode
 
-def audit_release():
-    import re
-    issues = []
+
+def release_artifact_names():
+    return (
+        f"ais-companion-windows-x64-{VERSION}.zip",
+        f"ais-companion-android-arm64-mag-v{ANDROID_VERSION_CODE}-debug.apk",
+        f"ais-companion-st-extension-{VERSION}.zip",
+        f"ais-companion-source-{VERSION}.zip",
+    )
+
+
+def write_checksums():
+    artifacts = {p.name: sha(p) for p in sorted(DIST.iterdir()) if p.is_file() and p.suffix in (".apk", ".zip")}
+    (DIST / "SHA256SUMS").write_text("".join(f"{digest}  {name}\n" for name, digest in artifacts.items()), encoding="ascii")
+    missing = [name for name in release_artifact_names() if name not in artifacts]
+    if missing:
+        print("Versioned checksums require these release artifacts: " + ", ".join(missing))
+        return
+    version_sums = "".join(f"{artifacts[name]}  {name}\n" for name in release_artifact_names())
+    (DIST / f"SHA256SUMS-{VERSION}").write_text(version_sums, encoding="ascii")
+    (ROOT / "evidence" / f"SHA256SUMS-{VERSION}.txt").write_text(version_sums, encoding="ascii")
+
+
+def audit_checksums():
+    names = release_artifact_names()
+    expected = {name: sha(DIST / name) for name in names if (DIST / name).is_file()}
+    issues = [f"Missing release artifact: {name}" for name in names if name not in expected]
+    manifests = (DIST / "SHA256SUMS", DIST / f"SHA256SUMS-{VERSION}", ROOT / "evidence" / f"SHA256SUMS-{VERSION}.txt")
+    for manifest in manifests:
+        label = manifest.relative_to(ROOT).as_posix()
+        try:
+            lines = manifest.read_text(encoding="utf-8-sig").splitlines()
+        except (OSError, UnicodeError):
+            issues.append(f"Could not read {label}")
+            continue
+        recorded = {}
+        for line in lines:
+            fields = line.split(maxsplit=1)
+            if len(fields) != 2:
+                continue
+            digest, filename = fields
+            filename = filename.lstrip("*")
+            if filename in recorded:
+                issues.append(f"Duplicate checksum in {label}: {filename}")
+            recorded[filename] = digest.lower()
+        for name, digest in expected.items():
+            if recorded.get(name) != digest:
+                issues.append(f"Missing or mismatched checksum in {label}: {name}")
+    return issues
+
+
+def audit_doc_references() -> list[str]:
+    issues: list[str] = []
+    stale_literals = (
+        "0.2.0.zip",
+        "0.5.3.zip",
+        "0.5.4.zip",
+        "mag-v3-debug.apk",
+        "mag-v9-debug.apk",
+        "mag-v10-debug.apk",
+        "st-extension-0.5.1.zip",
+    )
+    zip_re = re.compile(r"ais-companion-(?:windows-x64|st-extension|source)-(\d+\.\d+\.\d+)\.zip")
+    apk_re = re.compile(r"ais-companion-android-(?:arm64|x86_64)-mag-v(\d+)-debug\.apk")
+    for rel in ("README.md", "docs/GUIDE.md"):
+        path = ROOT / rel
+        if not path.is_file():
+            issues.append(f"Missing required documentation file: {rel}")
+            continue
+        text = path.read_text(encoding="utf-8")
+        for literal in stale_literals:
+            if literal in text:
+                issues.append(f"Stale release package reference {literal!r} in {rel}")
+        for m in zip_re.finditer(text):
+            if m.group(1) != VERSION:
+                issues.append(f"Outdated archive reference {m.group(0)!r} in {rel} (expected {VERSION})")
+        for m in apk_re.finditer(text):
+            if int(m.group(1)) != ANDROID_VERSION_CODE:
+                issues.append(
+                    f"Outdated APK reference {m.group(0)!r} in {rel} (expected v{ANDROID_VERSION_CODE})"
+                )
+    return issues
+
+
+def audit_archives() -> list[str]:
+    issues: list[str] = []
+    win_dir = DIST / f"windows-{VERSION}"
+    win_zip = DIST / f"ais-companion-windows-x64-{VERSION}.zip"
+    if win_dir.is_dir():
+        for name in ("Install.ps1", "Uninstall.ps1", "Update.ps1"):
+            disk_file = win_dir / name
+            source_file = ROOT / "windows" / name
+            if (not disk_file.is_file() or
+                    disk_file.read_text(encoding="utf-8-sig") != source_file.read_text(encoding="utf-8-sig")):
+                issues.append(f"dist/windows-{VERSION}/{name} differs from windows/{name}")
+        payload_file = win_dir / "payload.json"
+        if not payload_file.is_file():
+            issues.append(f"Missing {payload_file.relative_to(ROOT).as_posix()}")
+        else:
+            try:
+                recorded = json.loads(payload_file.read_text(encoding="utf-8-sig"))
+            except (OSError, json.JSONDecodeError) as exc:
+                issues.append(f"Invalid payload.json in dist/windows-{VERSION}: {exc}")
+                recorded = None
+            if isinstance(recorded, dict):
+                if set(recorded.keys()) != set(WINDOWS_PAYLOAD):
+                    issues.append(
+                        f"dist/windows-{VERSION}/payload.json keys mismatch: "
+                        f"expected {sorted(WINDOWS_PAYLOAD)}, got {sorted(recorded.keys())}"
+                    )
+                for name in WINDOWS_PAYLOAD:
+                    disk_file = win_dir / name
+                    if not disk_file.is_file():
+                        issues.append(f"Missing file in dist/windows-{VERSION}: {name}")
+                    elif str(recorded.get(name, "")).lower() != sha(disk_file):
+                        issues.append(f"dist/windows-{VERSION}/payload.json hash mismatch for {name}")
+        if win_zip.is_file():
+            expected_entries = (*WINDOWS_PAYLOAD, "Install.ps1", "payload.json")
+            try:
+                with zipfile.ZipFile(win_zip) as zf:
+                    names = sorted(zf.namelist())
+                    if names != sorted(expected_entries):
+                        issues.append(
+                            f"{win_zip.name} entries mismatch: expected {sorted(expected_entries)}, got {names}"
+                        )
+                    for name in expected_entries:
+                        disk_file = win_dir / name
+                        if name in names and disk_file.is_file():
+                            if sha_bytes(zf.read(name)) != sha(disk_file):
+                                issues.append(
+                                    f"{win_zip.name} entry {name} differs from dist/windows-{VERSION}/{name}"
+                                )
+            except (OSError, zipfile.BadZipFile) as exc:
+                issues.append(f"Could not inspect {win_zip.name}: {exc}")
+    elif win_zip.is_file():
+        issues.append(f"Missing staging directory for Windows archive: {win_dir.name}")
+
+    ext_zip = DIST / f"ais-companion-st-extension-{VERSION}.zip"
+    if ext_zip.is_file():
+        expected_ext = [f"ais-companion/{name}" for name in EXTENSION_FILES]
+        try:
+            with zipfile.ZipFile(ext_zip) as zf:
+                names = sorted(zf.namelist())
+                if names != sorted(expected_ext):
+                    issues.append(
+                        f"{ext_zip.name} entries mismatch: expected {sorted(expected_ext)}, got {names}"
+                    )
+                for name in EXTENSION_FILES:
+                    arcname = f"ais-companion/{name}"
+                    src_file = ROOT / "extension" / name
+                    if arcname in names and src_file.is_file():
+                        if zf.read(arcname) != src_file.read_bytes():
+                            issues.append(f"{ext_zip.name} entry {arcname} differs from extension/{name}")
+        except (OSError, zipfile.BadZipFile) as exc:
+            issues.append(f"Could not inspect {ext_zip.name}: {exc}")
+
+    source_zip = DIST / f"ais-companion-source-{VERSION}.zip"
+    if source_zip.is_file():
+        expected_source = {name: path for path, name in source_archive_entries()}
+        try:
+            with zipfile.ZipFile(source_zip) as zf:
+                names = zf.namelist()
+                present = set(names)
+                if len(names) != len(present):
+                    issues.append(f"Duplicate entries in {source_zip.name}")
+                for name in sorted(expected_source.keys() - present):
+                    issues.append(f"{source_zip.name} is missing {name}")
+                for name in sorted(present - expected_source.keys()):
+                    issues.append(f"Unexpected entry in {source_zip.name}: {name}")
+                for name in sorted(expected_source.keys() & present):
+                    if sha_bytes(zf.read(name)) != sha(expected_source[name]):
+                        issues.append(f"{source_zip.name} entry {name} differs from the source tree")
+        except (OSError, zipfile.BadZipFile) as exc:
+            issues.append(f"Could not inspect {source_zip.name}: {exc}")
+    return issues
+
+
+def source_archive_entries() -> list[tuple[Path, str]]:
+    files = [ROOT / name for name in ("README.md", "go.mod", ".gitignore")]
+    for directory in ("android", "cmd", "docs", "extension", "internal", "native", "scripts", "windows"):
+        for path in (ROOT / directory).rglob("*"):
+            if not path.is_file() or SOURCE_EXCLUDED_DIRS.intersection(path.parts):
+                continue
+            if path.suffix.lower() in SOURCE_EXCLUDED_SUFFIXES or path.name.endswith("~"):
+                continue
+            files.append(path)
+    return [(path, f"ais-companion/{path.relative_to(ROOT).as_posix()}") for path in sorted(files)]
+
+
+def audit_android_apk(args, apk_path: Path) -> list[str]:
+    issues: list[str] = []
+    sdk_tools = args.sdk / "build-tools/36.0.0"
+    java_env = os.environ | ({"JAVA_HOME": str(args.java)} if args.java and args.java.exists() else {})
+    aapt2 = sdk_tools / ("aapt2.exe" if os.name == "nt" else "aapt2")
+    dexdump = sdk_tools / ("dexdump.exe" if os.name == "nt" else "dexdump")
+    zipalign = sdk_tools / ("zipalign.exe" if os.name == "nt" else "zipalign")
+    apksigner = sdk_tools / ("apksigner.bat" if os.name == "nt" else "apksigner")
+    readelf = find_llvm_readelf(args.sdk)
+    try:
+        if aapt2.is_file():
+            manifest = subprocess.check_output(
+                [str(aapt2), "dump", "badging", str(apk_path)],
+                encoding="utf-8", errors="replace", stderr=subprocess.STDOUT,
+            )
+            package_line = next(line for line in manifest.splitlines() if line.startswith("package:"))
+            if "name='app.ais.local.companion'" not in package_line:
+                issues.append(f"Android APK package name mismatch: {package_line}")
+            if f"versionCode='{ANDROID_VERSION_CODE}'" not in package_line:
+                issues.append(f"Android APK versionCode mismatch (expected {ANDROID_VERSION_CODE}): {package_line}")
+            if f"versionName='{VERSION}'" not in package_line:
+                issues.append(f"Android APK versionName mismatch (expected {VERSION}): {package_line}")
+        else:
+            issues.append(f"Android SDK aapt2 not found at {aapt2}")
+
+        if zipalign.is_file():
+            res = subprocess.run(
+                [str(zipalign), "-c", "-P", "16", "4", str(apk_path)],
+                capture_output=True, text=True,
+            )
+            if res.returncode != 0:
+                issues.append(f"Android APK failed zipalign -c -P 16 4: {(res.stderr or res.stdout).strip()}")
+
+        if apksigner.is_file():
+            res = subprocess.run(
+                [str(apksigner), "verify", str(apk_path)],
+                env=java_env, capture_output=True, text=True,
+            )
+            if res.returncode != 0:
+                issues.append(f"Android APK failed apksigner verify: {(res.stderr or res.stdout).strip()}")
+
+        with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(apk_path) as apk:
+            if dexdump.is_file():
+                dex = Path(tmp) / "classes.dex"
+                dex.write_bytes(apk.read("classes.dex"))
+                disassembly = subprocess.check_output(
+                    [str(dexdump), "-d", str(dex)],
+                    encoding="utf-8", errors="replace", stderr=subprocess.STDOUT,
+                )
+                activity_dex = next(
+                    section for section in disassembly.split("Class #")
+                    if "Class descriptor  : 'Lapp/ais/local/companion/MainActivity;'" in section
+                )
+                if ("PackageManager;.getPackageInfo:" not in activity_dex or
+                    "PackageInfo;.versionName:" not in activity_dex or
+                    re.search(r'const-string[^\n]*"v?\d+\.\d+\.\d+ 完整在线版', activity_dex)):
+                    issues.append("Android APK header does not read the installed package version")
+
+            arm64_entry = "lib/arm64-v8a/libais.so"
+            if arm64_entry not in apk.namelist():
+                issues.append(f"Android APK missing {arm64_entry}")
+            elif readelf and readelf.is_file():
+                so_file = Path(tmp) / "libais.so"
+                so_file.write_bytes(apk.read(arm64_entry))
+                issues.extend(verify_elf_so(readelf, so_file, "arm64-v8a"))
+    except (OSError, KeyError, StopIteration, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
+        issues.append(f"Could not audit Android APK ({apk_path.name}): {exc}")
+    return issues
+
+
+def audit_release(args):
+    issues = audit_checksums()
     # 1. Verify upstream license files exist.
     for rel in ("internal/receive/LICENSE-upstream.txt",):
         if not (ROOT / rel).is_file():
             issues.append(f"Missing required license file: {rel}")
-    # 2. Scan source and docs/evidence for accidental Google cookie or private key leaks.
+
+    # 2. Scan source, root README.md, and docs/evidence for secrets or forbidden key/DPAPI files.
+    cookie_names = r"(?:__Secure-1PSID|__Secure-3PSID|SAPISID|__Secure-1PAPISID|__Secure-3PAPISID|__Secure-1PSIDTS)"
+    canary_guard = r"(?!(?:ais-canary-|canary-secret-))"
     secret_patterns = [
         ("google_sid_value", re.compile(r"__Secure-1PSID[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9._-]{25,}")),
         ("google_sapisid_value", re.compile(r"SAPISID[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/_-]{20,}")),
+        (
+            "google_cookie_json_value",
+            re.compile(
+                rf'"name"\s*:\s*"{cookie_names}"[^{{}}]{{0,256}}"value"\s*:\s*"{canary_guard}(?=\S)[^"]+"'
+            ),
+        ),
+        (
+            "google_cookie_json_value_reversed",
+            re.compile(
+                rf'"value"\s*:\s*"{canary_guard}(?=\S)[^"]+"[^{{}}]{{0,256}}"name"\s*:\s*"{cookie_names}"'
+            ),
+        ),
         ("private_key_block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
         ("github_pat", re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}")),
     ]
     scan_roots = ("android", "cmd", "docs", "evidence", "extension", "internal", "native", "scripts", "windows")
-    scanned = 0
+    scan_files: list[Path] = []
+    for top_file in sorted(ROOT.iterdir()):
+        if top_file.is_file():
+            if top_file.suffix.lower() in FORBIDDEN_KEY_SUFFIXES:
+                issues.append(f"Forbidden key/DPAPI file in repository root: {top_file.name}")
+            if top_file.name == "README.md":
+                scan_files.append(top_file)
     for d in scan_roots:
         for p in (ROOT / d).rglob("*"):
-            if not p.is_file() or "__pycache__" in p.parts or p.suffix.lower() in (".png", ".jpg", ".zip", ".apk", ".exe", ".so", ".pyc"):
+            if not p.is_file() or "__pycache__" in p.parts:
                 continue
-            scanned += 1
-            try:
-                text = p.read_text(encoding="utf-8", errors="ignore")
-            except Exception:
+            if p.suffix.lower() in FORBIDDEN_KEY_SUFFIXES:
+                issues.append(f"Forbidden key/DPAPI file in source tree: {p.relative_to(ROOT).as_posix()}")
                 continue
-            for label, pat in secret_patterns:
-                if pat.search(text):
-                    issues.append(f"Potential secret ({label}) in {p.relative_to(ROOT).as_posix()}")
-    # 3. Verify version consistency across core, Windows, extension, and build script.
+            if p.suffix.lower() in (".png", ".jpg", ".zip", ".apk", ".exe", ".so", ".pyc"):
+                continue
+            scan_files.append(p)
+    scanned = 0
+    for p in scan_files:
+        scanned += 1
+        try:
+            text = p.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        for label, pat in secret_patterns:
+            if pat.search(text):
+                issues.append(f"Potential secret ({label}) in {p.relative_to(ROOT).as_posix()}")
+
+    # 3. Verify version consistency across core, Windows (Companion.cs + Install.ps1), extension, and docs.
     core_text = (ROOT / "internal/core/core.go").read_text(encoding="utf-8")
     win_text = (ROOT / "windows/Companion.cs").read_text(encoding="utf-8")
+    install_text = (ROOT / "windows/Install.ps1").read_text(encoding="utf-8-sig")
     ext_manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
     if f'const Version = "{VERSION}"' not in core_text:
         issues.append("internal/core/core.go version mismatch")
     if f'private const string Version = "{VERSION}";' not in win_text:
         issues.append("windows/Companion.cs version mismatch")
+    if f'[assembly: AssemblyVersion("{VERSION}.0")]' not in win_text:
+        issues.append("windows/Companion.cs AssemblyVersion mismatch")
+    install_ver_match = re.search(r"version\.txt'\)\s+-Value\s+'([^']+)'", install_text)
+    if not install_ver_match or install_ver_match.group(1) != VERSION:
+        actual = install_ver_match.group(1) if install_ver_match else "<missing>"
+        issues.append(f"windows/Install.ps1 version mismatch (expected {VERSION}, got {actual})")
     if ext_manifest.get("version") != VERSION:
         issues.append("extension/manifest.json version mismatch")
+    activity = (ROOT / "android/src/app/ais/local/companion/MainActivity.java").read_text(encoding="utf-8")
+    if "installedVersion() +" not in activity or ".versionName" not in activity:
+        issues.append("Android header must read the installed package version")
+    issues.extend(audit_doc_references())
+
+    # 4. Verify Android APK (explicit --android-apk or auto-detected default dist APK).
+    default_apk = DIST / f"ais-companion-android-arm64-mag-v{ANDROID_VERSION_CODE}-debug.apk"
+    apk_to_audit = args.android_apk if args.android_apk else (default_apk if default_apk.is_file() else None)
+    if apk_to_audit is not None:
+        if not apk_to_audit.is_file():
+            issues.append(f"Specified Android APK not found: {apk_to_audit}")
+        else:
+            issues.extend(audit_android_apk(args, apk_to_audit))
+    elif args.require_artifacts:
+        issues.append(f"Default Android APK not found for audit: {default_apk.relative_to(ROOT).as_posix()}")
+
+    # 5. Verify archive and payload consistency against source/staging trees.
+    issues.extend(audit_archives())
+
     report = {
         "version": VERSION,
+        "android_version_code": ANDROID_VERSION_CODE,
+        "audited_apk": apk_to_audit.relative_to(ROOT).as_posix() if apk_to_audit and apk_to_audit.is_relative_to(ROOT) else (str(apk_to_audit) if apk_to_audit else None),
         "scanned_files": scanned,
         "issues": issues,
         "passed": len(issues) == 0,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if not issues else 1
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -305,12 +729,14 @@ def main():
     parser.add_argument("--sdk", type=Path, default=Path("D:/android-sdk"))
     parser.add_argument("--java", type=Path, default=Path("D:/airi-toolchain/jdk21/jdk-21.0.12.1+1"))
     parser.add_argument("--mingw", type=Path, default=WORK / "llvm-mingw-20261020-ucrt-x86_64")
+    parser.add_argument("--android-apk", type=Path, help="Android APK to inspect in audit-release")
+    parser.add_argument("--require-artifacts", action="store_true", help="Fail audit-release if default dist artifacts are missing")
     parser.add_argument("--windows-output", type=Path, help="Optional Windows build output directory")
     parser.add_argument("--emulator", action="store_true", help="Include x86_64 JNI for an emulator")
     parser.add_argument("--mag-library", type=Path, help="Shared library output from build-android-mag.sh")
-    parser.add_argument("--mag-abi", choices=("arm64-v8a","x86_64"), default="arm64-v8a")
+    parser.add_argument("--mag-abi", choices=("arm64-v8a", "x86_64"), default="arm64-v8a")
     parser.add_argument("--mag-cxx-runtime", type=Path, help="Matching r30 NDK libc++_shared.so")
-    parser.add_argument("--version-code", type=int, default=10)
+    parser.add_argument("--version-code", type=int, default=ANDROID_VERSION_CODE)
     parser.add_argument("--version-name", default=VERSION)
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True)
@@ -322,23 +748,23 @@ def main():
     elif args.target == "android-test":
         build_android_test(args)
     elif args.target == "extension":
-        zip_files(DIST / f"ais-companion-st-extension-{VERSION}.zip",
-            [(path,f"ais-companion/{path.name}") for path in sorted((ROOT / "extension").iterdir())])
+        entries = []
+        for name in EXTENSION_FILES:
+            src = ROOT / "extension" / name
+            if not src.is_file():
+                raise SystemExit(f"Missing required extension file: {src}")
+            entries.append((src, f"ais-companion/{name}"))
+        zip_files(DIST / f"ais-companion-st-extension-{VERSION}.zip", entries)
     elif args.target == "source":
-        files = []
-        for name in ("android", "cmd", "docs", "evidence", "extension", "internal", "native", "scripts", "windows"):
-            files.extend(p for p in (ROOT / name).rglob("*") if p.is_file() and "__pycache__" not in p.parts)
-        files.extend(ROOT / name for name in ("README.md", "go.mod", ".gitignore"))
-        zip_files(DIST / f"ais-companion-source-{VERSION}.zip",
-            [(path, "ais-companion/" + path.relative_to(ROOT).as_posix()) for path in sorted(files)])
+        zip_files(DIST / f"ais-companion-source-{VERSION}.zip", source_archive_entries())
     elif args.target == "checksums":
-        files = [p for p in sorted(DIST.iterdir()) if p.suffix in (".apk", ".zip")]
-        (DIST / "SHA256SUMS").write_text("".join(f"{sha(path)}  {path.name}\n" for path in files), encoding="ascii")
+        write_checksums()
     elif args.target == "audit-release":
-        return audit_release()
+        return audit_release(args)
     else:
         return probe_android_runtime(args)
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

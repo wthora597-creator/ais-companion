@@ -63,7 +63,7 @@ func buildGenerateRequest(
 			continue
 		}
 
-		content, err := buildContentTurn(message, sigs)
+		content, err := buildContentTurn(model, message, sigs)
 		if err != nil {
 			return aistudio.GenerateRequest{}, SchemaModeNone, err
 		}
@@ -71,10 +71,13 @@ func buildGenerateRequest(
 			continue
 		}
 
-		// Merge consecutive tool result messages into one RoleTool turn so
-		// parallel tool responses stay together immediately after the model turn.
-		if content.Role == aistudio.RoleTool && len(input.Contents) > 0 &&
-			input.Contents[len(input.Contents)-1].Role == aistudio.RoleTool {
+		// Merge consecutive same-role turns so parallel tool responses stay
+		// together and adjacent user/assistant messages never emit duplicate roles.
+		if len(input.Contents) > 0 && input.Contents[len(input.Contents)-1].Role == content.Role {
+			if content.Role == aistudio.RoleUser && len(reminders) > 0 {
+				content.Parts = slices.Concat(reminders, content.Parts)
+				reminders = nil
+			}
 			last := &input.Contents[len(input.Contents)-1]
 			last.Parts = append(last.Parts, content.Parts...)
 			continue
@@ -84,10 +87,15 @@ func buildGenerateRequest(
 	}
 
 	if len(reminders) > 0 {
-		input.Contents = append(input.Contents, aistudio.Content{
-			Role:  aistudio.RoleUser,
-			Parts: reminders,
-		})
+		if last := len(input.Contents) - 1; last >= 0 &&
+			(input.Contents[last].Role == aistudio.RoleUser || input.Contents[last].Role == aistudio.RoleTool) {
+			input.Contents[last].Parts = append(input.Contents[last].Parts, reminders...)
+		} else {
+			input.Contents = append(input.Contents, aistudio.Content{
+				Role:  aistudio.RoleUser,
+				Parts: reminders,
+			})
+		}
 	}
 	if len(system) > 0 {
 		input.System = []string{strings.Join(system, "\n")}
@@ -110,7 +118,7 @@ func buildGenerateRequest(
 	return input, schemaMode, nil
 }
 
-func buildContentTurn(message Message, sigs *ThoughtSignatureStore) (aistudio.Content, error) {
+func buildContentTurn(model string, message Message, sigs *ThoughtSignatureStore) (aistudio.Content, error) {
 	switch message.Role {
 	case "tool", "function":
 		return aistudio.Content{
@@ -139,7 +147,7 @@ func buildContentTurn(message Message, sigs *ThoughtSignatureStore) (aistudio.Co
 		for _, call := range message.ToolCalls {
 			sig := call.ThoughtSignature
 			if sig == "" && sigs != nil {
-				sig = sigs.Lookup(call)
+				sig = sigs.Lookup(model, call)
 			}
 			parts = append(parts, aistudio.Part{
 				FunctionCall: &aistudio.FunctionCall{
@@ -154,7 +162,7 @@ func buildContentTurn(message Message, sigs *ThoughtSignatureStore) (aistudio.Co
 		if message.FunctionCall != nil {
 			sig := message.FunctionCall.ThoughtSignature
 			if sig == "" && sigs != nil {
-				sig = sigs.Lookup(*message.FunctionCall)
+				sig = sigs.Lookup(model, *message.FunctionCall)
 			}
 			parts = append(parts, aistudio.Part{
 				FunctionCall: &aistudio.FunctionCall{
@@ -326,7 +334,7 @@ func describeResponseSchema(schema json.RawMessage, name, description string) (j
 	prefix := strings.TrimSpace(description)
 	if name = strings.TrimSpace(name); name != "" && prefix == "" {
 		// Preserve schema name as gentle context only if no explicit description was provided.
-		prefix = ""
+		prefix = "Schema: " + name
 	}
 	if prefix == "" {
 		return schema, nil

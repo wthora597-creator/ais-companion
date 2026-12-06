@@ -8,6 +8,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.SecureRandom;
@@ -23,27 +24,27 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-final class ManagedAccountVault {
-    static final int MAX_BYTES = 256 * 1024;
+public final class ManagedAccountVault {
+    public static final int MAX_BYTES = 256 * 1024;
     private static final String LEGACY_ALIAS = "ais-companion-managed-account-v1";
     private static final String V2_ALIAS = "ais-companion-managed-account-v2";
     private static final int NONCE = 12;
     private static final int TAG = 16;
     private static final Object LOCK = new Object();
 
-    static final class AccountRecord {
-        String id;
-        String displayName;
-        long createdAtMs;
-        long lastUsedAtMs;
-        long lastVerifiedAtMs;
-        String state;
-        boolean deviceBound;
-        String lastError;
-        int modelCount;
-        boolean active;
+    public static final class AccountRecord {
+        public String id;
+        public String displayName;
+        public long createdAtMs;
+        public long lastUsedAtMs;
+        public long lastVerifiedAtMs;
+        public String state;
+        public boolean deviceBound;
+        public String lastError;
+        public int modelCount;
+        public boolean active;
 
-        JSONObject toJson() throws JSONException {
+        public JSONObject toJson() throws JSONException {
             JSONObject obj = new JSONObject();
             obj.put("id", id);
             obj.put("displayName", displayName);
@@ -77,8 +78,7 @@ final class ManagedAccountVault {
 
     private static boolean atomicExists(AtomicFile af) {
         File base = af.getBaseFile();
-        return base.exists() || new File(base.getPath() + ".bak").exists()
-            || new File(base.getPath() + ".new").exists();
+        return base.exists() || new File(base.getPath() + ".bak").exists();
     }
 
     private static String generateAccountId() {
@@ -95,15 +95,21 @@ final class ManagedAccountVault {
         return store;
     }
 
+    private static SecretKey createFreshKey(String alias) throws Exception {
+        KeyStore store = keyStore();
+        try { store.deleteEntry(alias); } catch (Exception ignored) {}
+        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+        return generator.generateKey();
+    }
+
     private static SecretKey getOrCreateKey(String alias) throws Exception {
-        SecretKey key = (SecretKey) keyStore().getKey(alias, null);
-        if (key == null) {
-            KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-            generator.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                .setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
-            key = generator.generateKey();
-        }
+        SecretKey key = null;
+        try { key = (SecretKey) keyStore().getKey(alias, null); }
+        catch (Exception ignored) {}
+        if (key == null) key = createFreshKey(alias);
         return key;
     }
 
@@ -152,7 +158,24 @@ final class ManagedAccountVault {
         if (input == null || input.length == 0 || input.length > MAX_BYTES) throw new IOException("Invalid length");
         SecretKey key = getOrCreateKey(V2_ALIAS);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, key);
+        try {
+            cipher.init(Cipher.ENCRYPT_MODE, key);
+        } catch (Exception invalidated) {
+            // Self-heal permanently invalidated Keystore key when no readable encrypted accounts exist.
+            File dir = accountsDir(app);
+            File[] existing = dir.exists() ? dir.listFiles() : null;
+            boolean hasOtherCreds = false;
+            if (existing != null) {
+                String selfName = accountId + ".sealed";
+                for (File f : existing) {
+                    if (f.isFile() && !f.getName().equals(selfName)) { hasOtherCreds = true; break; }
+                }
+            }
+            if (hasOtherCreds) throw invalidated;
+            key = createFreshKey(V2_ALIAS);
+            cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, key);
+        }
         cipher.updateAAD(accountId.getBytes(StandardCharsets.UTF_8));
         byte[] nonce = cipher.getIV();
         if (nonce.length != NONCE) throw new IOException("Unexpected nonce");
@@ -217,15 +240,30 @@ final class ManagedAccountVault {
     static boolean exists(Context app) {
         synchronized (LOCK) {
             migrateLegacyIfNeeded(app);
-            if (!listAccountsLocked(app, new String[1]).isEmpty()) return true;
+            try {
+                if (!listAccountsLocked(app, new String[1]).isEmpty()) return true;
+            } catch (IllegalStateException e) {
+                return true;
+            }
             return atomicExists(legacyFile(app));
+        }
+    }
+
+    public static boolean isIndexUnreadable(Context app) {
+        synchronized (LOCK) {
+            try {
+                listAccountsLocked(app, new String[1], true);
+                return false;
+            } catch (IllegalStateException e) {
+                return true;
+            }
         }
     }
 
     static List<AccountRecord> listAccounts(Context app) {
         synchronized (LOCK) {
             migrateLegacyIfNeeded(app);
-            return listAccountsLocked(app, new String[1]);
+            return listAccountsLocked(app, new String[1], false);
         }
     }
 
@@ -233,7 +271,7 @@ final class ManagedAccountVault {
         synchronized (LOCK) {
             migrateLegacyIfNeeded(app);
             String[] activeOut = new String[1];
-            List<AccountRecord> list = listAccountsLocked(app, activeOut);
+            List<AccountRecord> list = listAccountsLocked(app, activeOut, false);
             if (list.isEmpty()) return null;
             for (AccountRecord rec : list) {
                 if (rec.id.equals(activeOut[0])) return rec;
@@ -393,8 +431,6 @@ final class ManagedAccountVault {
 
     static void clear(Context app) throws Exception {
         synchronized (LOCK) {
-            try { keyStore().deleteEntry(V2_ALIAS); } catch (Exception ignored) {}
-            try { keyStore().deleteEntry(LEGACY_ALIAS); } catch (Exception ignored) {}
             File dir = accountsDir(app);
             if (dir.exists()) {
                 File[] files = dir.listFiles();
@@ -405,11 +441,22 @@ final class ManagedAccountVault {
             }
             indexFile(app).delete();
             legacyFile(app).delete();
-            if (exists(app)) throw new IOException("Account delete failed");
+            if (dir.exists() || atomicExists(indexFile(app)) || atomicExists(legacyFile(app))) {
+                throw new IOException("Account delete failed");
+            }
+            try {
+                KeyStore store = keyStore();
+                store.deleteEntry(V2_ALIAS);
+                store.deleteEntry(LEGACY_ALIAS);
+            } catch (Exception ignored) {}
         }
     }
 
     private static List<AccountRecord> listAccountsLocked(Context app, String[] activeIdOut) {
+        return listAccountsLocked(app, activeIdOut, true);
+    }
+
+    private static List<AccountRecord> listAccountsLocked(Context app, String[] activeIdOut, boolean requireValid) {
         List<AccountRecord> result = new ArrayList<>();
         String activeId = "";
         if (!atomicExists(indexFile(app))) {
@@ -418,15 +465,15 @@ final class ManagedAccountVault {
         }
         try {
             byte[] raw = readBounded(indexFile(app).openRead(), 512 * 1024);
-            JSONObject root = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+            JSONObject root = new JSONObject(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString());
             activeId = root.optString("activeAccountId", "");
-            JSONArray arr = root.optJSONArray("accounts");
-            if (arr != null) {
+            JSONArray arr = root.getJSONArray("accounts");
+            java.util.Set<String> ids = new java.util.HashSet<>();
+            {
                 for (int i = 0; i < arr.length(); i++) {
-                    JSONObject item = arr.optJSONObject(i);
-                    if (item == null) continue;
-                    String id = item.optString("id", "");
-                    if (id.isEmpty()) continue;
+                    JSONObject item = arr.getJSONObject(i);
+                    String id = item.getString("id");
+                    if (id.isEmpty() || !ids.add(id)) throw new IOException("Invalid account id");
                     AccountRecord rec = new AccountRecord();
                     rec.id = id;
                     rec.displayName = item.optString("displayName", id);
@@ -441,7 +488,11 @@ final class ManagedAccountVault {
                     result.add(rec);
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            if (requireValid) throw new IllegalStateException("无法读取账户索引，已保留现有账户数据。", e);
+            activeIdOut[0] = "";
+            return new ArrayList<>();
+        }
         activeIdOut[0] = activeId;
         return result;
     }

@@ -50,6 +50,11 @@ type ControlResponse struct {
 }
 
 func (s *Service) emitEvent(evt ControlEvent) {
+	s.eventMu.Lock()
+	defer s.eventMu.Unlock()
+	if evt.Type == EventQueueStateChanged {
+		evt.Payload = s.scheduler.Snapshot()
+	}
 	if evt.Seq == 0 {
 		evt.Seq = s.eventSeq.Add(1)
 	}
@@ -207,43 +212,56 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 			"reconfigure_client_hint": true,
 		})
 
-	case "config.update_proxy":
+	case "config.validate_proxy":
+		return ValidateProxyControl(req)
+
+	case "config.update_proxy", "config.reset_proxy":
 		var p struct {
-			Proxy             core.ProxyConfig `json:"proxy"`
-			CredentialsBase64 string           `json:"credentials_base64,omitempty"`
-			ForceCancel       bool             `json:"force_cancel,omitempty"`
+			Proxy             *core.ProxyConfig `json:"proxy"`
+			CredentialsBase64 string            `json:"credentials_base64,omitempty"`
+			ForceCancel       bool              `json:"force_cancel,omitempty"`
 		}
-		if err := json.Unmarshal(req.Params, &p); err != nil {
-			return ctrlError(req.ID, "proxy_config_error", "Invalid proxy configuration JSON.")
+		if len(req.Params) != 0 {
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				return ctrlError(req.ID, "proxy_config_error", "Invalid proxy configuration JSON.")
+			}
 		}
-		redacted, err := s.UpdateProxyConfig(p.Proxy)
+		proxy := core.DefaultProxyConfig()
+		if req.Method == "config.update_proxy" {
+			if p.Proxy == nil {
+				return ctrlError(req.ID, "proxy_config_error", "Missing proxy configuration.")
+			}
+			proxy = *p.Proxy
+		}
+		var creds []byte
+		if p.CredentialsBase64 != "" {
+			var err error
+			creds, err = base64.StdEncoding.DecodeString(p.CredentialsBase64)
+			defer clear(creds)
+			if err != nil {
+				return ctrlError(req.ID, "invalid_input", "Invalid Base64 account credentials.")
+			}
+		}
+		if err := core.ValidateProxyConfig(proxy); err != nil {
+			return ctrlError(req.ID, "proxy_config_error", err.Error())
+		}
+		redacted, acct, err := s.updateProxyForAccount(proxy, creds, p.ForceCancel)
+		if errors.Is(err, ErrAccountBusy) {
+			return ctrlError(req.ID, "busy", "Active request in progress; cancel or wait before rebuilding proxy runtime.")
+		}
+		if errors.Is(err, errProxyCredentialsRequired) {
+			return ctrlError(req.ID, "invalid_input", "Account credentials are required to rebuild the online proxy runtime.")
+		}
 		if err != nil {
 			return ctrlError(req.ID, "proxy_config_error", err.Error())
 		}
-		var acct AccountSnapshot
-		if p.CredentialsBase64 != "" {
-			creds, derr := base64.StdEncoding.DecodeString(p.CredentialsBase64)
-			if derr == nil {
-				defer clear(creds)
-				acct, err = s.RebuildActiveOnlineRuntime(creds, p.ForceCancel)
-				if errors.Is(err, ErrAccountBusy) {
-					return ctrlError(req.ID, "busy", "Active request in progress; cancel or wait before rebuilding proxy runtime.")
-				}
-			}
-		} else {
-			acct = s.AccountInfo()
+		if acct.State == core.AccountInvalid || acct.State == core.AccountUnsupported {
+			return ctrlError(req.ID, "invalid_input", "Account credentials cannot be used to rebuild the proxy runtime.")
 		}
 		return ctrlOK(req.ID, map[string]any{
 			"proxy":   redacted,
 			"account": acct,
 		})
-
-	case "config.reset_proxy":
-		redacted, err := s.UpdateProxyConfig(core.DefaultProxyConfig())
-		if err != nil {
-			return ctrlError(req.ID, "proxy_config_error", err.Error())
-		}
-		return ctrlOK(req.ID, map[string]any{"proxy": redacted})
 
 	case "config.test_proxy":
 		var p struct {
@@ -307,6 +325,9 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 		return ctrlOK(req.ID, s.VerifyAccount(s.lifetime, p.AccountID, creds))
 
 	case "account.refresh":
+		if acct := s.AccountInfo(); acct.State == core.AccountOnlineReady && s.scheduler != nil && s.scheduler.BusyForAccount(acct.AccountID) {
+			return ctrlError(req.ID, "busy", "Active account has running or queued requests.")
+		}
 		state := s.RefreshAccount()
 		snap := s.AccountInfo()
 		snap.State = state
@@ -420,4 +441,18 @@ func ctrlError(id, code, message string) ControlResponse {
 		Error:       message,
 		Explanation: &exp,
 	}
+}
+
+// ValidateProxyControl validates the same configuration for stopped and running hosts.
+func ValidateProxyControl(req ControlRequest) ControlResponse {
+	var p struct {
+		Proxy *core.ProxyConfig `json:"proxy"`
+	}
+	if err := json.Unmarshal(req.Params, &p); err != nil || p.Proxy == nil {
+		return ctrlError(req.ID, "proxy_config_error", "Invalid proxy configuration JSON.")
+	}
+	if err := core.ValidateProxyConfig(*p.Proxy); err != nil {
+		return ctrlError(req.ID, "proxy_config_error", err.Error())
+	}
+	return ctrlOK(req.ID, core.RedactProxyConfig(*p.Proxy))
 }

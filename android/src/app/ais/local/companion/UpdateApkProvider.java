@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.util.List;
 
 /**
  * Minimal read-only ContentProvider that exposes verified APK files inside
@@ -31,23 +32,24 @@ public final class UpdateApkProvider extends ContentProvider {
     private File resolveSafeApk(Uri uri) throws FileNotFoundException {
         Context ctx = getContext();
         if (ctx == null || uri == null) throw new FileNotFoundException("Missing context");
-        String fileName = uri.getLastPathSegment();
-        if (fileName == null || fileName.isEmpty() || !fileName.endsWith(".apk") ||
-            fileName.contains("/") || fileName.contains("\\") || fileName.contains("..")) {
+        List<String> segments = uri.getPathSegments();
+        if (segments.size() != 2 || !"updates".equals(segments.get(0))) {
             throw new FileNotFoundException("Invalid APK path");
         }
-        File dir = new File(ctx.getNoBackupFilesDir(), "updates");
-        File target = new File(dir, fileName);
+        String fileName = segments.get(1);
+        if (!fileName.endsWith(".apk") || fileName.contains("/") || fileName.contains("\\")) {
+            throw new FileNotFoundException("Invalid APK path");
+        }
         try {
-            String canonicalDir = dir.getCanonicalPath() + File.separator;
-            String canonicalFile = target.getCanonicalPath();
-            if (!canonicalFile.startsWith(canonicalDir) || !target.isFile()) {
+            File dir = new File(ctx.getNoBackupFilesDir(), "updates").getCanonicalFile();
+            File target = new File(dir, fileName);
+            if (!target.getCanonicalFile().equals(target) || !target.isFile()) {
                 throw new FileNotFoundException("APK not found");
             }
+            return target;
         } catch (Exception e) {
             throw new FileNotFoundException("Cannot resolve APK");
         }
-        return target;
     }
 
     @Override public boolean onCreate() { return true; }

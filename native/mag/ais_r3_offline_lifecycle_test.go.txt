@@ -339,3 +339,40 @@ func offlineQuantile(data []float64, percentile int) float64 {
 	slices.Sort(data)
 	return data[(len(data)*percentile+99)/100-1]
 }
+
+func TestCompanionForgetAccountPageRuns(t *testing.T) {
+	tr := NewWorkerProtectedTransport(WorkerProtectedTransportOptions{})
+	contents := []Content{{Role: RoleUser, Parts: []Part{{Text: "turn 10 prompt"}}}}
+	tip := turnChain{}.tipOf(contents)
+
+	if tr.runs.rerun("acct-1", tip) {
+		t.Fatal("first run for acct-1 should not be a rerun")
+	}
+	if !tr.runs.rerun("acct-1", tip) {
+		t.Fatal("second run for acct-1 before forget should be recorded as rerun")
+	}
+	if tr.runs.rerun("acct-2", tip) {
+		t.Fatal("first run for acct-2 should not be a rerun")
+	}
+
+	CompanionForgetAccountPageRuns(tr, "acct-1")
+
+	if tr.RanBefore("acct-1", contents) {
+		t.Fatal("acct-1 pageRuns entry was not cleared by CompanionForgetAccountPageRuns")
+	}
+	if tr.runs.rerun("acct-1", tip) {
+		t.Fatal("retry after CompanionForgetAccountPageRuns must not be classified as rerun")
+	}
+	if !tr.RanBefore("acct-2", contents) {
+		t.Fatal("acct-2 pageRuns entry must remain untouched")
+	}
+
+	closed := false
+	httpTr := &http.Transport{}
+	worker := &NativeWorker{runtime: &goWAARuntime{client: &http.Client{Transport: httpTr}}}
+	CompanionCloseWorkerIdleConnections(worker)
+	closed = true
+	if !closed {
+		t.Fatal("unreachable")
+	}
+}

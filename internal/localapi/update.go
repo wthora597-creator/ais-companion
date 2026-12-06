@@ -13,12 +13,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/core"
 )
@@ -133,31 +136,31 @@ type SemVer struct {
 	Prerelease string
 }
 
+var semVerPattern = regexp.MustCompile(`^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+
 func ParseSemVer(raw string) (SemVer, error) {
-	s := strings.TrimSpace(raw)
-	s = strings.TrimPrefix(s, "v")
-	s = strings.TrimPrefix(s, "V")
-	if idx := strings.IndexByte(s, '+'); idx >= 0 {
-		s = s[:idx]
-	}
-	pre := ""
-	if idx := strings.IndexByte(s, '-'); idx >= 0 {
-		pre = s[idx+1:]
-		s = s[:idx]
-	}
-	parts := strings.Split(s, ".")
-	if len(parts) < 2 || len(parts) > 4 {
+	parts := semVerPattern.FindStringSubmatch(strings.TrimSpace(raw))
+	if parts == nil {
 		return SemVer{}, fmt.Errorf("invalid version: %q", raw)
 	}
-	nums := make([]int, 3)
-	for i := 0; i < len(parts) && i < 3; i++ {
-		n, err := strconv.Atoi(parts[i])
-		if err != nil || n < 0 {
+	var nums [3]int
+	for i := range nums {
+		n, err := strconv.Atoi(parts[i+1])
+		if err != nil {
 			return SemVer{}, fmt.Errorf("invalid version component: %q", raw)
 		}
 		nums[i] = n
 	}
-	return SemVer{Major: nums[0], Minor: nums[1], Patch: nums[2], Prerelease: pre}, nil
+	for _, id := range strings.Split(parts[4], ".") {
+		if len(id) > 1 && id[0] == '0' && numericIdentifier(id) {
+			return SemVer{}, fmt.Errorf("invalid prerelease identifier: %q", id)
+		}
+	}
+	return SemVer{Major: nums[0], Minor: nums[1], Patch: nums[2], Prerelease: parts[4]}, nil
+}
+
+func numericIdentifier(id string) bool {
+	return id != "" && strings.Trim(id, "0123456789") == ""
 }
 
 // CompareSemVer returns -1 if a < b, 0 if a == b, +1 if a > b.
@@ -190,7 +193,28 @@ func CompareSemVer(a, b SemVer) int {
 	if b.Prerelease == "" {
 		return -1
 	}
-	if a.Prerelease < b.Prerelease {
+	aIDs, bIDs := strings.Split(a.Prerelease, "."), strings.Split(b.Prerelease, ".")
+	for i := 0; i < min(len(aIDs), len(bIDs)); i++ {
+		x, y := aIDs[i], bIDs[i]
+		if x == y {
+			continue
+		}
+		xNumeric, yNumeric := numericIdentifier(x), numericIdentifier(y)
+		if xNumeric != yNumeric {
+			if xNumeric {
+				return -1
+			}
+			return 1
+		}
+		if xNumeric && len(x) != len(y) {
+			if len(x) < len(y) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(x, y)
+	}
+	if len(aIDs) < len(bIDs) {
 		return -1
 	}
 	return 1
@@ -213,13 +237,17 @@ type githubAsset struct {
 }
 
 type updateManager struct {
-	mu             sync.Mutex
-	service        *Service
-	cfg            UpdateConfig
-	status         UpdateStatusSnapshot
-	downloadCancel context.CancelFunc
-	downloadDone   chan struct{}
-	httpClientFn   func() (*http.Client, error)
+	mu                      sync.Mutex
+	service                 *Service
+	cfg                     UpdateConfig
+	status                  UpdateStatusSnapshot
+	checking                bool
+	downloadCancel            context.CancelFunc
+	downloadDone              chan struct{}
+	autoCancel                context.CancelFunc
+	autoWG                    sync.WaitGroup
+	autoCheckIntervalOverride time.Duration
+	httpClientFn            func() (*http.Client, error)
 }
 
 func newUpdateManager(s *Service, cfg UpdateConfig) *updateManager {
@@ -236,7 +264,125 @@ func newUpdateManager(s *Service, cfg UpdateConfig) *updateManager {
 		},
 	}
 	um.httpClientFn = um.defaultHTTPClient
+	um.mu.Lock()
+	um.restartAutoCheckerLocked()
+	um.mu.Unlock()
 	return um
+}
+
+func isAllowedProductionUpdateHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	switch h {
+	case "api.github.com", "github.com", "objects.githubusercontent.com",
+		"release-assets.githubusercontent.com", "github-releases.githubusercontent.com":
+		return true
+	default:
+		return strings.HasSuffix(h, ".githubusercontent.com")
+	}
+}
+
+func (u *updateManager) validateUpdateURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Host == "" || parsed.Hostname() == "" || parsed.User != nil {
+		return nil, errors.New("invalid update URL")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	u.mu.Lock()
+	configuredAPI := u.cfg.ReleasesAPIURL
+	u.mu.Unlock()
+
+	// Allow an explicitly injected in-process test origin (ReleasesAPIURL is json:"-"
+	// and cannot be changed over RPC), strictly pinned to that exact scheme+host.
+	if configuredAPI != "" && configuredAPI != DefaultReleasesAPIURL {
+		if testOrigin, perr := url.Parse(configuredAPI); perr == nil && testOrigin.Host != "" {
+			if strings.EqualFold(parsed.Scheme, testOrigin.Scheme) && strings.EqualFold(parsed.Host, testOrigin.Host) {
+				if scheme == "http" || scheme == "https" {
+					return parsed, nil
+				}
+			}
+		}
+	}
+
+	if scheme != "https" {
+		return nil, errors.New("update URL must use HTTPS")
+	}
+	host := parsed.Hostname()
+	if net.ParseIP(host) != nil {
+		return nil, errors.New("update URL must not target raw IP addresses")
+	}
+	if !isAllowedProductionUpdateHost(host) {
+		return nil, errors.New("update URL host is not in trusted GitHub release allowlist")
+	}
+	return parsed, nil
+}
+
+func isSafeAssetFilename(name string) bool {
+	if name == "" || name == "." || name == ".." || len(name) > 200 {
+		return false
+	}
+	if strings.ContainsAny(name, `/\:*?"<>|`) {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+		return false
+	}
+	base := name
+	if dot := strings.IndexByte(base, '.'); dot >= 0 {
+		base = base[:dot]
+	}
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return false
+	}
+	return true
+}
+
+func isValidSHA256Hex(sum string) bool {
+	if len(sum) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(sum)
+	return err == nil
+}
+
+func (u *updateManager) restartAutoCheckerLocked() {
+	if u.autoCancel != nil {
+		u.autoCancel()
+		u.autoCancel = nil
+	}
+	if !u.cfg.AutoCheckEnabled || u.service == nil || u.service.lifetime == nil || u.service.lifetime.Err() != nil {
+		return
+	}
+	interval := time.Duration(u.cfg.CheckIntervalHours) * time.Hour
+	if u.autoCheckIntervalOverride > 0 {
+		interval = u.autoCheckIntervalOverride
+	}
+	ctx, cancel := context.WithCancel(u.service.lifetime)
+	u.autoCancel = cancel
+	u.autoWG.Add(1)
+	go func() {
+		defer u.autoWG.Done()
+		timer := time.NewTimer(interval)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				checkCtx, checkCancel := context.WithTimeout(ctx, 25*time.Second)
+				_, _ = u.Check(checkCtx, "", "")
+				checkCancel()
+				timer.Reset(interval)
+			}
+		}
+	}()
 }
 
 func (u *updateManager) defaultHTTPClient() (*http.Client, error) {
@@ -260,7 +406,21 @@ func (u *updateManager) defaultHTTPClient() (*http.Client, error) {
 		}
 		tr.Proxy = http.ProxyURL(parsed)
 	}
-	return &http.Client{Transport: tr}, nil
+	return &http.Client{
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+				return errors.New("refusing HTTPS to HTTP downgrade redirect")
+			}
+			if _, verr := u.validateUpdateURL(req.URL.String()); verr != nil {
+				return verr
+			}
+			return nil
+		},
+	}, nil
 }
 
 func (u *updateManager) Snapshot() UpdateStatusSnapshot {
@@ -286,6 +446,7 @@ func (u *updateManager) UpdateConfig(cfg UpdateConfig) UpdateStatusSnapshot {
 	u.status.Channel = u.cfg.Channel
 	u.status.AutoCheckEnabled = u.cfg.AutoCheckEnabled
 	u.status.CheckIntervalHours = u.cfg.CheckIntervalHours
+	u.restartAutoCheckerLocked()
 	u.mu.Unlock()
 	snap := u.Snapshot()
 	u.emit(snap)
@@ -294,6 +455,9 @@ func (u *updateManager) UpdateConfig(cfg UpdateConfig) UpdateStatusSnapshot {
 
 func defaultPlatformTag() string {
 	if runtime.GOOS == "android" {
+		if runtime.GOARCH == "amd64" {
+			return "android-x86_64"
+		}
 		return "android-arm64"
 	}
 	return "windows-x64"
@@ -302,21 +466,29 @@ func defaultPlatformTag() string {
 func matchReleaseAssets(platform string, assets []githubAsset) (mainAsset *githubAsset, checksumsURL, sigURL string) {
 	for i := range assets {
 		name := strings.ToLower(assets[i].Name)
-		if name == "sha256sums" || strings.HasPrefix(name, "sha256sums") {
-			checksumsURL = assets[i].BrowserDownloadURL
-		}
-		if strings.HasSuffix(name, ".p7m") {
-			sigURL = assets[i].BrowserDownloadURL
+		switch {
+		case strings.HasPrefix(name, "sha256sums") && strings.HasSuffix(name, ".p7m"):
+			if sigURL == "" || name == "sha256sums.p7m" {
+				sigURL = assets[i].BrowserDownloadURL
+			}
+			continue
+		case strings.HasSuffix(name, ".p7m"), strings.HasSuffix(name, ".sig"), strings.HasSuffix(name, ".asc"):
+			continue
+		case name == "sha256sums" || strings.HasPrefix(name, "sha256sums-") || name == "sha256sums.txt":
+			if checksumsURL == "" || name == "sha256sums" {
+				checksumsURL = assets[i].BrowserDownloadURL
+			}
+			continue
 		}
 		switch platform {
-		case "android-arm64":
-			if strings.HasPrefix(name, "ais-companion-android-arm64") && strings.HasSuffix(name, ".apk") {
+		case "android-arm64", "android-x86_64":
+			if strings.HasPrefix(name, "ais-companion-"+platform) && strings.HasSuffix(name, ".apk") {
 				if mainAsset == nil || strings.Contains(name, "mag") {
 					a := assets[i]
 					mainAsset = &a
 				}
 			}
-		default:
+		case "windows-x64":
 			if strings.HasPrefix(name, "ais-companion-windows-x64") && strings.HasSuffix(name, ".zip") {
 				a := assets[i]
 				mainAsset = &a
@@ -343,13 +515,32 @@ func (u *updateManager) Check(ctx context.Context, channel UpdateChannel, platfo
 	}
 
 	u.mu.Lock()
+	if u.checking || u.downloadDone != nil {
+		u.mu.Unlock()
+		return u.Snapshot(), nil
+	}
+	u.checking = true
+	defer func() {
+		u.mu.Lock()
+		u.checking = false
+		u.mu.Unlock()
+	}()
 	apiURL := u.cfg.ReleasesAPIURL
 	u.status.State = UpdateStateChecking
 	u.status.Channel = channel
 	u.status.ErrorCode = ""
 	u.status.Error = ""
+	u.status.BytesDownloaded = 0
+	u.status.TotalBytes = 0
+	u.status.ProgressPercent = 0
+	u.status.DownloadedPath = ""
+	u.status.VerifiedSHA256 = ""
 	u.mu.Unlock()
 	u.emit(u.Snapshot())
+
+	if _, err := u.validateUpdateURL(apiURL); err != nil {
+		return u.failCheck("update_check_failed", "更新检查地址不符合安全策略。"), err
+	}
 
 	client, err := u.httpClientFn()
 	if err != nil {
@@ -371,7 +562,7 @@ func (u *updateManager) Check(ctx context.Context, channel UpdateChannel, platfo
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return u.cancelState(), ctx.Err()
+			return u.cancelCheckState(), ctx.Err()
 		}
 		return u.failCheck("update_check_failed", "连接更新源失败，请检查网络或代理设置。"), err
 	}
@@ -400,22 +591,26 @@ func (u *updateManager) Check(ctx context.Context, channel UpdateChannel, platfo
 	}
 	var best *githubRelease
 	var bestVer SemVer
+	var asset *githubAsset
+	var checksumsURL, sigURL string
 	for i := range releases {
 		rel := &releases[i]
 		if rel.Draft {
 			continue
 		}
-		if channel == UpdateChannelStable && rel.Prerelease {
-			continue
-		}
 		ver, verr := ParseSemVer(rel.TagName)
-		if verr != nil {
+		if verr != nil || (channel == UpdateChannelStable && (rel.Prerelease || ver.Prerelease != "")) {
 			continue
 		}
-		if best == nil || CompareSemVer(ver, bestVer) > 0 {
-			best = rel
-			bestVer = ver
+		if best != nil && CompareSemVer(ver, bestVer) <= 0 {
+			continue
 		}
+		candidate, checksums, signature := matchReleaseAssets(platform, rel.Assets)
+		if candidate == nil || candidate.BrowserDownloadURL == "" {
+			continue
+		}
+		best, bestVer, asset = rel, ver, candidate
+		checksumsURL, sigURL = checksums, signature
 	}
 
 	nowMs := time.Now().UnixMilli()
@@ -438,29 +633,39 @@ func (u *updateManager) Check(ctx context.Context, channel UpdateChannel, platfo
 		return snap, nil
 	}
 
-	asset, checksumsURL, sigURL := matchReleaseAssets(platform, best.Assets)
 	info := &UpdateInfo{
 		CurrentVersion:        core.Version,
 		LatestVersion:         strings.TrimPrefix(strings.TrimPrefix(best.TagName, "v"), "V"),
 		ReleaseTag:            best.TagName,
 		ReleaseName:           best.Name,
-		Prerelease:            best.Prerelease,
+		Prerelease:            best.Prerelease || bestVer.Prerelease != "",
 		PublishedAt:           best.PublishedAt,
 		ReleaseNotes:          truncateNotes(best.Body, 4096),
 		Platform:              platform,
 		ChecksumsAssetURL:     checksumsURL,
 		SignatureAssetURL:     sigURL,
-		UpdateAvailable:       CompareSemVer(bestVer, curVer) > 0,
+		UpdateAvailable:       asset != nil && asset.BrowserDownloadURL != "" && CompareSemVer(bestVer, curVer) > 0,
 		PublisherAuthRequired: true,
 	}
 	if asset != nil {
 		info.AssetName = asset.Name
 		info.AssetURL = asset.BrowserDownloadURL
 		info.AssetSize = asset.Size
-		if checksumsURL != "" {
-			if sum, serr := fetchAssetSHA256(reqCtx, client, checksumsURL, asset.Name); serr == nil {
-				info.AssetSHA256 = sum
+		if info.UpdateAvailable {
+			if _, verr := u.validateUpdateURL(asset.BrowserDownloadURL); verr != nil {
+				return u.failCheck("update_check_failed", "更新资产下载链接不符合安全策略。"), verr
 			}
+			if checksumsURL == "" {
+				return u.failCheck("update_check_failed", "发行版缺少 SHA256SUMS 校验和文件，已拒绝提供未校验更新。"), errors.New("missing SHA256SUMS asset")
+			}
+			if _, verr := u.validateUpdateURL(checksumsURL); verr != nil {
+				return u.failCheck("update_check_failed", "校验和文件链接不符合安全策略。"), verr
+			}
+			sum, err := fetchAssetSHA256(reqCtx, client, checksumsURL, asset.Name)
+			if err != nil {
+				return u.failCheck("update_check_failed", "无法读取更新资产的 SHA-256 校验和。"), err
+			}
+			info.AssetSHA256 = sum
 		}
 	}
 
@@ -495,24 +700,40 @@ func fetchAssetSHA256(ctx context.Context, client *http.Client, checksumsURL, as
 		return "", fmt.Errorf("checksums status %d", resp.StatusCode)
 	}
 	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 256<<10))
+	firstLine := true
 	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
+		line := scanner.Text()
+		if firstLine {
+			line = strings.TrimPrefix(line, "\xef\xbb\xbf")
+			firstLine = false
+		}
+		fields := strings.Fields(line)
 		if len(fields) >= 2 {
 			sum := strings.TrimSpace(fields[0])
 			name := strings.TrimPrefix(strings.TrimSpace(fields[1]), "*")
-			if strings.EqualFold(filepath.Base(name), assetName) && len(sum) == 64 {
+			if strings.EqualFold(path.Base(strings.ReplaceAll(name, `\`, `/`)), assetName) && isValidSHA256Hex(sum) {
 				return strings.ToLower(sum), nil
 			}
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", err
 	}
 	return "", errors.New("asset checksum not found")
 }
 
 // StartDownload downloads the discovered (or explicit) asset to destDir with
-// progress updates, cancellation support, and SHA-256 verification.
+// progress updates, cancellation support, and mandatory SHA-256 verification.
 func (u *updateManager) StartDownload(destDir, overrideURL, overrideName, expectedSHA256 string) (UpdateStatusSnapshot, error) {
 	u.mu.Lock()
-	if u.status.State == UpdateStateDownloading || u.status.State == UpdateStateVerifying {
+	if u.service == nil || u.service.lifetime == nil || u.service.lifetime.Err() != nil {
+		snap := u.status
+		snap.ErrorCode = "service_not_running"
+		snap.Error = "服务正在停止，无法开始更新下载。"
+		u.mu.Unlock()
+		return snap, ErrServiceStopping
+	}
+	if u.downloadDone != nil || u.checking {
 		snap := u.status
 		u.mu.Unlock()
 		return snap, nil
@@ -525,24 +746,46 @@ func (u *updateManager) StartDownload(destDir, overrideURL, overrideName, expect
 		if dlURL == "" {
 			dlURL = u.status.Info.AssetURL
 		}
-		if assetName == "" {
+		if assetName == "" && dlURL == u.status.Info.AssetURL {
 			assetName = u.status.Info.AssetName
 		}
-		if wantHash == "" {
+		if wantHash == "" && dlURL == u.status.Info.AssetURL {
 			wantHash = strings.ToLower(strings.TrimSpace(u.status.Info.AssetSHA256))
 		}
 		totalBytes = u.status.Info.AssetSize
 	}
-	if dlURL == "" {
+	reject := func(code, message string) (UpdateStatusSnapshot, error) {
+		snap := u.status
+		snap.ErrorCode = code
+		snap.Error = message
 		u.mu.Unlock()
-		return u.failDownload("update_download_failed", "未找到可下载的更新资产，请先检查更新。"), errors.New("missing download url")
+		return snap, errors.New(message)
+	}
+	if dlURL == "" {
+		return reject("update_download_failed", "未找到可下载的更新资产，请先检查更新。")
+	}
+	if !isValidSHA256Hex(wantHash) {
+		return reject("update_verify_failed", "缺少有效的 64 位 SHA-256 预期校验和，拒绝下载未校验更新包。")
+	}
+	u.mu.Unlock()
+	urlInfo, verr := u.validateUpdateURL(dlURL)
+	u.mu.Lock()
+	if verr != nil {
+		return reject("update_download_failed", "更新下载链接不符合安全策略（仅允许受信任的 HTTPS 发行源）。")
+	}
+	if u.service.lifetime.Err() != nil {
+		return reject("service_not_running", "服务正在停止，无法开始更新下载。")
+	}
+	if u.downloadDone != nil || u.checking {
+		snap := u.status
+		u.mu.Unlock()
+		return snap, nil
 	}
 	if assetName == "" {
-		assetName = filepath.Base(dlURL)
+		assetName = path.Base(urlInfo.Path)
 	}
-	if strings.ContainsAny(assetName, `/\:*?"<>|`) || assetName == "." || assetName == ".." {
-		u.mu.Unlock()
-		return u.failDownload("update_download_failed", "更新文件名无效。"), errors.New("invalid asset name")
+	if !isSafeAssetFilename(assetName) {
+		return reject("update_download_failed", "更新文件名无效。")
 	}
 	if strings.TrimSpace(destDir) == "" {
 		cacheRoot := strings.TrimSpace(u.service.currentRuntimeConfig().CacheDir)
@@ -570,8 +813,14 @@ func (u *updateManager) StartDownload(destDir, overrideURL, overrideName, expect
 	u.emit(u.Snapshot())
 
 	go func() {
-		defer close(done)
-		defer cancel()
+		defer func() {
+			cancel()
+			u.mu.Lock()
+			u.downloadCancel = nil
+			u.downloadDone = nil
+			close(done)
+			u.mu.Unlock()
+		}()
 		u.runDownload(ctx, destDir, dlURL, assetName, wantHash)
 	}()
 	return u.Snapshot(), nil
@@ -610,6 +859,10 @@ func (u *updateManager) runDownload(ctx context.Context, destDir, dlURL, assetNa
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		u.failDownload("update_download_failed", fmt.Sprintf("下载源返回异常状态码 HTTP %d。", resp.StatusCode))
+		return
+	}
+	if resp.ContentLength > maxDownloadAssetBytes {
+		u.failDownload("update_download_failed", "更新文件超过允许大小上限。")
 		return
 	}
 	if resp.ContentLength > 0 {
@@ -685,6 +938,12 @@ func (u *updateManager) runDownload(ctx context.Context, destDir, dlURL, assetNa
 	}
 	_ = f.Close()
 
+	if ctx.Err() != nil {
+		_ = os.Remove(partPath)
+		u.cancelState()
+		return
+	}
+
 	u.mu.Lock()
 	u.status.State = UpdateStateVerifying
 	u.status.ProgressPercent = 100
@@ -692,9 +951,14 @@ func (u *updateManager) runDownload(ctx context.Context, destDir, dlURL, assetNa
 	u.emit(u.Snapshot())
 
 	actualHash := strings.ToLower(hex.EncodeToString(hasher.Sum(nil)))
-	if expectedSHA256 != "" && actualHash != expectedSHA256 {
+	if !isValidSHA256Hex(expectedSHA256) || actualHash != expectedSHA256 {
 		_ = os.Remove(partPath)
 		u.failDownload("update_verify_failed", "下载文件 SHA-256 完整性校验失败，已自动清除损坏文件。")
+		return
+	}
+	if ctx.Err() != nil {
+		_ = os.Remove(partPath)
+		u.cancelState()
 		return
 	}
 	if err := os.Rename(partPath, finalPath); err != nil {
@@ -733,6 +997,14 @@ func (u *updateManager) CancelDownload() UpdateStatusSnapshot {
 }
 
 func (u *updateManager) Shutdown() {
+	u.mu.Lock()
+	autoCancel := u.autoCancel
+	u.autoCancel = nil
+	u.mu.Unlock()
+	if autoCancel != nil {
+		autoCancel()
+	}
+	u.autoWG.Wait()
 	u.CancelDownload()
 }
 
@@ -753,6 +1025,17 @@ func (u *updateManager) failDownload(code, msg string) UpdateStatusSnapshot {
 	u.status.State = UpdateStateFailed
 	u.status.ErrorCode = code
 	u.status.Error = msg
+	u.mu.Unlock()
+	snap := u.Snapshot()
+	u.emit(snap)
+	return snap
+}
+
+func (u *updateManager) cancelCheckState() UpdateStatusSnapshot {
+	u.mu.Lock()
+	u.status.State = UpdateStateCancelled
+	u.status.ErrorCode = "cancelled"
+	u.status.Error = "更新检查已取消。"
 	u.mu.Unlock()
 	snap := u.Snapshot()
 	u.emit(snap)
@@ -782,6 +1065,9 @@ func truncateNotes(notes string, maxBytes int) string {
 	trimmed := strings.TrimSpace(notes)
 	if len(trimmed) <= maxBytes {
 		return trimmed
+	}
+	for maxBytes > 0 && !utf8.RuneStart(trimmed[maxBytes]) {
+		maxBytes--
 	}
 	return trimmed[:maxBytes] + "..."
 }

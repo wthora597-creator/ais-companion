@@ -14,7 +14,45 @@ foreach ($pinEntry in $trustedPins) {
         throw 'Each trusted signer pin must be a 64-character SHA-256 hex digest.'
     }
 }
-$parent = (Resolve-Path -LiteralPath $ProgramsDirectory).Path
+if (-not ('AisUpdateNative' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class AisUpdateNative {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint buffer);
+    public static string NormalizeLongPath(string path) {
+        string full = System.IO.Path.GetFullPath(path);
+        var sb = new StringBuilder(Math.Max(260, full.Length + 64));
+        uint len = GetLongPathName(full, sb, (uint)sb.Capacity);
+        if (len > sb.Capacity) {
+            sb = new StringBuilder((int)len + 1);
+            len = GetLongPathName(full, sb, (uint)sb.Capacity);
+        }
+        string resolved = (len > 0 && len < sb.Capacity) ? sb.ToString() : full;
+        string root = System.IO.Path.GetPathRoot(resolved);
+        if (!string.Equals(resolved, root, StringComparison.OrdinalIgnoreCase)) {
+            resolved = resolved.TrimEnd('\\', '/');
+        }
+        return resolved;
+    }
+}
+'@
+}
+function Get-ScopedShutdownEventName([string]$dir) {
+    $norm = [AisUpdateNative]::NormalizeLongPath($dir).ToUpperInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($norm))
+        return 'Local\AisCompanionShutdown_' + ([BitConverter]::ToString($bytes, 0, 8).Replace('-', '').ToLowerInvariant())
+    } finally { $sha.Dispose() }
+}
+$parent = [AisUpdateNative]::NormalizeLongPath((Resolve-Path -LiteralPath $ProgramsDirectory).Path)
+$parentItem = Get-Item -LiteralPath $parent -Force
+if (!$parentItem.PSIsContainer -or ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'The companion programs directory must be a local directory.'
+}
 $target = Join-Path $parent 'AIS Companion Prototype'
 $journalPath = Join-Path $parent 'AIS Companion Update Journal.json'
 
@@ -27,26 +65,53 @@ function Write-UpdateJournal([string]$phase, [string]$stageDir, [string]$priorDi
         target_version = $targetVersion
         updated_utc = [DateTime]::UtcNow.ToString('o')
     }
-    [IO.File]::WriteAllText($tmp, ($obj | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
-    Move-Item -LiteralPath $tmp -Destination $journalPath -Force
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($obj | ConvertTo-Json -Compress))
+    $file = [IO.File]::Create($tmp)
+    try {
+        $file.Write($bytes, 0, $bytes.Length)
+        $file.Flush($true)
+    } finally { $file.Dispose() }
+    if ([IO.File]::Exists($journalPath)) { [IO.File]::Replace($tmp, $journalPath, [System.Management.Automation.Language.NullString]::Value) }
+    else { [IO.File]::Move($tmp, $journalPath) }
 }
 
 function Recover-InterruptedUpdate {
     if (!(Test-Path -LiteralPath $journalPath -PathType Leaf)) { return }
-    try {
-        $j = Get-Content -LiteralPath $journalPath -Raw | ConvertFrom-Json
-        if ($j.phase -in @('swapping', 'verifying') -and
-            !(Test-Path -LiteralPath $target) -and
-            $j.prior -and (Test-Path -LiteralPath $j.prior -PathType Container)) {
-            Move-Item -LiteralPath $j.prior -Destination $target
-        }
-        if ($j.stage -and (Test-Path -LiteralPath $j.stage -PathType Container) -and
-            (Split-Path -Leaf $j.stage) -like 'AIS Companion Stage *') {
-            Remove-Item -LiteralPath $j.stage -Recurse -Force -ErrorAction SilentlyContinue
-        }
-    } finally {
-        Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
+    $j = [IO.File]::ReadAllText($journalPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+    if ($j.phase -notin @('swapping', 'verifying', 'rolling_back', 'committed')) {
+        throw 'The update journal has an unknown phase.'
     }
+    foreach ($entry in @(@{Path=$j.stage; Prefix='AIS Companion Stage '}, @{Path=$j.prior; Prefix='AIS Companion Rollback '})) {
+        $entryPath = [IO.Path]::GetFullPath($entry.Path)
+        if ($entryPath -ne $entry.Path -or [IO.Path]::GetDirectoryName($entryPath) -ne $parent -or
+            !(Split-Path -Leaf $entryPath).StartsWith($entry.Prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'The update journal refers to an invalid recovery path.'
+        }
+        if (Test-Path -LiteralPath $entryPath) {
+            $item = Get-Item -LiteralPath $entryPath -Force
+            if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'A recovery path is not a local directory.'
+            }
+        }
+    }
+    if ($j.phase -ne 'committed' -and (Test-Path -LiteralPath $j.prior -PathType Container)) {
+        Write-UpdateJournal 'rolling_back' $j.stage $j.prior $j.target_version
+        if (Test-Path -LiteralPath $target) {
+            $item = Get-Item -LiteralPath $target -Force
+            if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                (Test-Path -LiteralPath $j.stage)) {
+                throw 'Update rollback cannot move the unverified installation safely.'
+            }
+            Move-Item -LiteralPath $target -Destination $j.stage
+        }
+        Move-Item -LiteralPath $j.prior -Destination $target
+    } elseif ($j.phase -eq 'verifying' -or !(Test-Path -LiteralPath $target -PathType Container)) {
+        throw 'The interrupted update could not locate the previous installation.'
+    }
+    if (Test-Path -LiteralPath $j.stage -PathType Container) {
+        Remove-Item -LiteralPath $j.stage -Recurse -Force
+    }
+    Remove-Item -LiteralPath $journalPath -Force
 }
 
 $commit = [Threading.Mutex]::new($false, 'Local\AisCompanionUpdate')
@@ -60,10 +125,13 @@ try {
     if ($ownsCommit) { $commit.ReleaseMutex(); $ownsCommit = $false }
 }
 
-$installed = Get-Item -LiteralPath $target
-if (!$installed.PSIsContainer -or ($installed.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    throw 'The companion installation must be a local directory.'
+function Assert-LocalDirectory([string]$directory) {
+    $item = Get-Item -LiteralPath $directory
+    if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The companion installation and staging paths must be local directories.'
+    }
 }
+Assert-LocalDirectory $target
 if (!(Test-Path -LiteralPath (Join-Path $target 'AIS Companion.exe') -PathType Leaf) -or
     !(Test-Path -LiteralPath (Join-Path $target 'ais-service.exe') -PathType Leaf)) {
     throw 'The selected directory does not contain a companion installation.'
@@ -87,15 +155,50 @@ if ($now -lt $signer.Certificate.NotBefore -or $now -gt $signer.Certificate.NotA
 }
 $package.CheckSignature($true)
 $manifest = [Text.Encoding]::UTF8.GetString($package.ContentInfo.Content) | ConvertFrom-Json
+function Compare-SemVer([string]$left, [string]$right) {
+    $pattern = '^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
+    $a = [regex]::Match($left.Trim(), $pattern)
+    $b = [regex]::Match($right.Trim(), $pattern)
+    if (!$a.Success -or !$b.Success) { throw 'Invalid SemVer version.' }
+    $aPre = $a.Groups[4].Value
+    $bPre = $b.Groups[4].Value
+    foreach ($pre in @($aPre, $bPre)) {
+        if ($pre.Split('.') -match '^0[0-9]+$') { throw 'Invalid SemVer prerelease identifier.' }
+    }
+    for ($i = 1; $i -le 3; $i++) {
+        $x = $a.Groups[$i].Value
+        $y = $b.Groups[$i].Value
+        if ($x.Length -ne $y.Length) { return $x.Length.CompareTo($y.Length) }
+        if ($x -cne $y) { return [string]::CompareOrdinal($x, $y) }
+    }
+    if ($aPre -ceq $bPre) { return 0 }
+    if (!$aPre) { return 1 }
+    if (!$bPre) { return -1 }
+    $aParts = $aPre.Split('.')
+    $bParts = $bPre.Split('.')
+    for ($i = 0; $i -lt [Math]::Min($aParts.Length, $bParts.Length); $i++) {
+        $x, $y = $aParts[$i], $bParts[$i]
+        if ($x -ceq $y) { continue }
+        $xNumeric = $x -match '^[0-9]+$'
+        $yNumeric = $y -match '^[0-9]+$'
+        if ($xNumeric -ne $yNumeric) { if ($xNumeric) { return -1 } else { return 1 } }
+        if ($xNumeric -and $x.Length -ne $y.Length) { return $x.Length.CompareTo($y.Length) }
+        return [string]::CompareOrdinal($x, $y)
+    }
+    return $aParts.Length.CompareTo($bParts.Length)
+}
+
 $versionFile = Join-Path $target 'version.txt'
 function Get-InstalledVersion {
     if (Test-Path -LiteralPath $versionFile) {
-        return [version](Get-Content -LiteralPath $versionFile -Raw).Trim()
+        $version = [IO.File]::ReadAllText($versionFile).Trim()
+        if (!$version) { throw 'The installed version file is empty.' }
+        return $version
     }
-    return [version]'0.1.0'
+    return '0.1.0'
 }
 if ($manifest.product -ne 'ais-companion-windows-x64' -or $manifest.protocol -ne 1 -or
-    [version]$manifest.version -le (Get-InstalledVersion)) {
+    (Compare-SemVer $manifest.version (Get-InstalledVersion)) -le 0) {
     throw 'The update product, protocol or version is incompatible with this installation.'
 }
 $payload = @('AIS Companion.exe', 'ais-service.exe', 'Uninstall.ps1', 'Update.ps1', 'LICENSE-upstream.txt')
@@ -113,8 +216,13 @@ $reopened = $false
 $installedVersion = $null
 
 function Get-InstallProcesses {
+    $expectedApp = [AisUpdateNative]::NormalizeLongPath((Join-Path $target 'AIS Companion.exe'))
+    $expectedWorker = [AisUpdateNative]::NormalizeLongPath((Join-Path $target 'ais-service.exe'))
     Get-Process 'AIS Companion','ais-service' -ErrorAction SilentlyContinue | Where-Object {
-        $_.Path -and $_.Path -in @((Join-Path $target 'AIS Companion.exe'), (Join-Path $target 'ais-service.exe'))
+        if (!$_.Path) { return $false }
+        $procPath = [AisUpdateNative]::NormalizeLongPath($_.Path)
+        $procPath.Equals($expectedApp, [StringComparison]::OrdinalIgnoreCase) -or
+            $procPath.Equals($expectedWorker, [StringComparison]::OrdinalIgnoreCase)
     }
 }
 
@@ -179,7 +287,11 @@ try {
     try { $ownsCommit = $commit.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $ownsCommit = $true }
     if (!$ownsCommit) { throw 'Another companion update is in progress.' }
-    if ([version]$manifest.version -le (Get-InstalledVersion)) {
+    Recover-InterruptedUpdate
+    Assert-LocalDirectory $parent
+    Assert-LocalDirectory $target
+    Assert-LocalDirectory $stage
+    if ((Compare-SemVer $manifest.version (Get-InstalledVersion)) -le 0) {
         throw 'The installed version changed while preparing the update.'
     }
     Test-StagedWorker
@@ -188,16 +300,25 @@ try {
     $hadWorker = [bool]($running | Where-Object ProcessName -eq 'ais-service')
     if ($window.Count -gt 0) {
         $restartApp = $true
+        $scopedEvent = Get-ScopedShutdownEventName $target
         try {
-            $sig = [Threading.EventWaitHandle]::OpenExisting('Local\AisCompanionShutdown')
+            $sig = [Threading.EventWaitHandle]::OpenExisting($scopedEvent)
             try { $null = $sig.Set() } finally { $sig.Dispose() }
         } catch {}
         foreach ($process in $window) { $null = $process.CloseMainWindow() }
+    } elseif ($hadWorker) {
+        # Orphan ais-service.exe belonging solely to this installation directory with no GUI owner.
+        foreach ($orphan in @($running | Where-Object ProcessName -eq 'ais-service')) {
+            try { Stop-Process -Id $orphan.Id -Force -ErrorAction SilentlyContinue } catch {}
+        }
     }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ((Get-InstallProcesses) -and $clock.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 150 }
     if (Get-InstallProcesses) { throw 'Close the companion and its worker before updating.' }
     $restartService = $restartApp -and $hadWorker
+    Assert-LocalDirectory $parent
+    Assert-LocalDirectory $target
+    Assert-LocalDirectory $stage
     if ((Resolve-Path -LiteralPath $target).Path -ne $target -or
         (Resolve-Path -LiteralPath $stage).Path -ne $stage -or
         (Test-Path -LiteralPath $prior)) {
@@ -206,18 +327,16 @@ try {
     Set-OutsideWorkingDirectory
     Write-UpdateJournal 'swapping' $stage $prior $manifest.version
     Move-Item -LiteralPath $target -Destination $prior
-    $promoted = $false
     try {
         if (Test-Path -LiteralPath $target) { throw 'The installation path became occupied during the update.' }
         Move-Item -LiteralPath $stage -Destination $target
-        $promoted = $true
         Write-UpdateJournal 'verifying' $stage $prior $manifest.version
         foreach ($name in $payload) {
             if ((Get-FileHash -LiteralPath (Join-Path $target $name)).Hash -ne $manifest.files.$name) {
                 throw "Installed update verification failed for $name."
             }
         }
-        if ((Get-InstalledVersion) -ne [version]$manifest.version) { throw 'Installed update version verification failed.' }
+        if ((Get-InstalledVersion) -cne $manifest.version) { throw 'Installed update version verification failed.' }
         $installedVersion = $manifest.version
         Write-UpdateJournal 'committed' $stage $prior $manifest.version
         Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
@@ -225,10 +344,7 @@ try {
             Remove-Item -LiteralPath $prior -Recurse -Force -ErrorAction SilentlyContinue
         }
     } catch {
-        if ($promoted) { Move-Item -LiteralPath $target -Destination $stage }
-        if (Test-Path -LiteralPath $target) { throw "Update could not restore the installation. Previous version remains at $prior." }
-        Move-Item -LiteralPath $prior -Destination $target
-        Remove-Item -LiteralPath $journalPath -Force -ErrorAction SilentlyContinue
+        Recover-InterruptedUpdate
         throw
     }
 } finally {

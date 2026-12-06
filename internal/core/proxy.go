@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -67,9 +68,7 @@ func (c ProxyConfig) Normalized() ProxyConfig {
 	mode := ProxyMode(strings.ToLower(strings.TrimSpace(string(c.Mode))))
 	if mode == "https" {
 		mode = ProxyModeHTTP
-		if strings.TrimSpace(out.Scheme) == "" {
-			out.Scheme = "https"
-		}
+		out.Scheme = "https"
 	}
 	if mode == "" {
 		mode = ProxyModeSystem
@@ -111,11 +110,21 @@ func ValidateProxyConfig(cfg ProxyConfig) error {
 	default:
 		return fmt.Errorf("%w: unsupported proxy mode", ErrProxyConfig)
 	}
-	if c.Host == "" || strings.ContainsAny(c.Host, " \t\r\n/@?#") {
+	if c.Host == "" || strings.ContainsAny(c.Host, " \t\r\n/@?#[]\\") {
 		return fmt.Errorf("%w: invalid proxy host", ErrProxyConfig)
+	}
+	if strings.Contains(c.Host, ":") {
+		addr, err := netip.ParseAddr(c.Host)
+		if err != nil || !addr.Is6() {
+			return fmt.Errorf("%w: proxy host must not include a port", ErrProxyConfig)
+		}
 	}
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("%w: proxy port must be between 1 and 65535", ErrProxyConfig)
+	}
+	endpoint := url.URL{Scheme: c.Scheme, Host: net.JoinHostPort(c.Host, strconv.Itoa(c.Port))}
+	if _, err := parseAndValidateProxyURL(endpoint.String()); err != nil {
+		return err
 	}
 	if strings.ContainsAny(c.Username, "\r\n") || strings.ContainsAny(c.Password, "\r\n") {
 		return fmt.Errorf("%w: proxy credentials contain control characters", ErrProxyConfig)
@@ -133,11 +142,18 @@ func ParseProxyURL(raw string) (ProxyConfig, error) {
 	if err != nil {
 		return ProxyConfig{}, err
 	}
-	port, err := strconv.Atoi(u.Port())
-	if err != nil || port < 1 || port > 65535 {
-		return ProxyConfig{}, fmt.Errorf("%w: proxy URL requires an explicit valid port", ErrProxyConfig)
-	}
 	scheme := strings.ToLower(u.Scheme)
+	port, _ := strconv.Atoi(u.Port()) // parseAndValidateProxyURL checks explicit ports.
+	if port == 0 {
+		switch scheme {
+		case "http":
+			port = 80
+		case "https":
+			port = 443
+		case "socks5":
+			port = 1080
+		}
+	}
 	mode := ProxyModeHTTP
 	if scheme == "socks5" {
 		mode = ProxyModeSOCKS5
@@ -178,17 +194,20 @@ func parseAndValidateProxyURL(raw string) (*url.URL, error) {
 //  1. Explicit ProxyConfig (direct -> "", manual -> manual URL, system -> platform/env)
 //  2. Legacy RuntimeConfig.Proxy string (if ProxyConfig.Mode is empty)
 func ResolveRuntimeProxy(cfg RuntimeConfig) (string, error) {
-	if cfg.ProxyConfig.Mode != "" || cfg.ProxyConfig.Host != "" || cfg.ProxyConfig.SystemProxyHint != "" {
+	if cfg.ProxyConfig.Mode != "" || cfg.ProxyConfig.Scheme != "" || cfg.ProxyConfig.Host != "" ||
+		cfg.ProxyConfig.Port != 0 || cfg.ProxyConfig.Username != "" || cfg.ProxyConfig.Password != "" ||
+		cfg.ProxyConfig.SystemProxyHint != "" {
 		return ResolveProxyConfig(cfg.ProxyConfig)
 	}
 	if trimmed := strings.TrimSpace(cfg.Proxy); trimmed != "" {
 		if strings.EqualFold(trimmed, "direct") {
 			return "", nil
 		}
-		if _, err := parseAndValidateProxyURL(trimmed); err != nil {
+		proxy, err := ParseProxyURL(trimmed)
+		if err != nil {
 			return "", err
 		}
-		return trimmed, nil
+		return ResolveProxyConfig(proxy)
 	}
 	return ResolveProxyConfig(DefaultProxyConfig())
 }
@@ -218,16 +237,24 @@ func ResolveProxyConfig(cfg ProxyConfig) (string, error) {
 		// 2. OS system proxy (Windows WinINet registry)
 		// 3. Process environment proxy (HTTPS_PROXY / ALL_PROXY / HTTP_PROXY)
 		if c.SystemProxyHint != "" {
-			return c.SystemProxyHint, nil
+			parsed, err := ParseProxyURL(c.SystemProxyHint)
+			if err != nil {
+				return "", err
+			}
+			return ResolveProxyConfig(parsed)
 		}
 		if sys := platformSystemProxy(); sys != "" {
-			if _, err := parseAndValidateProxyURL(sys); err == nil {
-				return sys, nil
+			if parsed, err := ParseProxyURL(sys); err == nil {
+				if resolved, err := ResolveProxyConfig(parsed); err == nil {
+					return resolved, nil
+				}
 			}
 		}
 		if env := envProxyURL(); env != "" {
-			if _, err := parseAndValidateProxyURL(env); err == nil {
-				return env, nil
+			if parsed, err := ParseProxyURL(env); err == nil {
+				if resolved, err := ResolveProxyConfig(parsed); err == nil {
+					return resolved, nil
+				}
 			}
 		}
 		return "", nil
@@ -344,6 +371,8 @@ func TestProxyConnection(ctx context.Context, cfg ProxyConfig) ProxyCheckResult 
 		}
 	}
 	defer conn.Close()
+	stopOnCancel := context.AfterFunc(dialCtx, func() { _ = conn.Close() })
+	defer stopOnCancel()
 	if deadline, ok := dialCtx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
@@ -379,12 +408,16 @@ func TestProxyConnection(ctx context.Context, cfg ProxyConfig) ProxyCheckResult 
 		}
 	}
 
+	message := "代理服务器连接正常。"
+	if u.Scheme == "http" || u.Scheme == "https" {
+		message = "代理端口可连接。此检查未验证 HTTP 代理转发。"
+	}
 	return ProxyCheckResult{
 		OK:               true,
 		EffectiveMode:    strings.ToLower(u.Scheme),
 		RedactedEndpoint: redacted,
 		LatencyMs:        time.Since(start).Milliseconds(),
-		Message:          "代理服务器连接正常。",
+		Message:          message,
 	}
 }
 

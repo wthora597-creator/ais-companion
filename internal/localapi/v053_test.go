@@ -234,6 +234,45 @@ func TestSchedulerFIFOQueueFullTimeoutAndCancel(t *testing.T) {
 	}
 }
 
+func TestCancelActiveDuringQueueHandoff(t *testing.T) {
+	queued := make(chan struct{})
+	resume := make(chan struct{})
+	rs := newRequestScheduler(DefaultSchedulerConfig(), func(snap QueueSnapshot) {
+		if snap.Queued == 1 {
+			close(queued)
+			<-resume
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	first, _, err := rs.Acquire(ctx, "first", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		next, _, err := rs.Acquire(ctx, "next", "", "")
+		if err == nil {
+			err = next.Ctx.Err()
+			next.Release("cancelled")
+		}
+		done <- err
+	}()
+	select {
+	case <-queued:
+	case <-ctx.Done():
+		close(resume)
+		first.Release("cancelled")
+		t.Fatal("second request did not queue")
+	}
+	first.Release("completed")
+	cancelled := rs.CancelActive()
+	close(resume)
+	if err := <-done; !cancelled || !errors.Is(err, context.Canceled) {
+		t.Fatalf("handed-off lease was not cancelled: cancelled=%v err=%v", cancelled, err)
+	}
+}
+
 func TestPortRebindAndRollback(t *testing.T) {
 	key := pairingKey(t)
 	s, err := Start("127.0.0.1:0", key)

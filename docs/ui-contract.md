@@ -189,6 +189,7 @@
 ### 6. 既有核心数据结构（100% 向后兼容 v0.5.3）
 
 - **账户元数据（`AccountRecord` / `AccountSnapshot`）**：含 `id`, `displayName`, `createdAtMs`, `lastUsedAtMs`, `lastVerifiedAtMs`, `state`, `deviceBound`, `session_risk_hint`, `lastError`, `modelCount`, `active`。
+- `models.set_hidden` 控制 `/v1/models` 的目录展示。已知模型 ID 的调用继续遵循现有账户权限和可用状态。
 - **模型记录（`ModelRecord`）**：含 `id`, `display_name`, `owned_by`, `account_id`, `capabilities`, `status`, `last_refreshed_ms`, `last_success_ms`, `last_error`, `hidden`, `cooldown_until_ms`。
 - **队列快照（`QueueSnapshot`）**：含 `running`, `queued`, `max_queue_size`, `queue_timeout_ms`, `current_*`, `completed`, `cancelled`, `timed_out`, `rejected_full`。
 - **请求历史（`RequestHistoryEntry`，内存上限 100 条）**：在 v0.5.3 全量字段基础上向后兼容新增 `raw_error_category`, `retried`, `attempts`, `recovery_outcome`。

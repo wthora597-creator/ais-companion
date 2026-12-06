@@ -39,12 +39,15 @@ var activeServicePtr atomic.Pointer[localapi.Service]
 
 var eventBuf struct {
 	sync.Mutex
-	events       []localapi.ControlEvent
-	droppedCount uint64
-	lastSeq      uint64
+	events            []localapi.ControlEvent
+	unconsumedDropped uint64
+	totalDropped      uint64
+	seqBase           uint64
+	lastSeq           uint64
+	subscribed        bool
 }
 
-func startServiceInternal(key string, expiresAtMillis int64, cachePath, proxyURL string, port int, proxyCfg core.ProxyConfig, maxQueue int, queueTimeoutMs int64) C.int {
+func startServiceInternal(key string, expiresAtMillis int64, cachePath, proxyURL string, port int, proxyCfg core.ProxyConfig, locale, timezone string, maxQueue int, queueTimeoutMs int64, updateCfg localapi.UpdateConfig) C.int {
 	owner.Lock()
 	defer owner.Unlock()
 	if owner.service != nil {
@@ -64,9 +67,16 @@ func startServiceInternal(key string, expiresAtMillis int64, cachePath, proxyURL
 		sched.QueueTimeout = time.Duration(queueTimeoutMs) * time.Millisecond
 	}
 	eventBuf.Lock()
-	eventBuf.events = nil
-	eventBuf.droppedCount = 0
-	eventBuf.lastSeq = 0
+	if eventBuf.lastSeq > eventBuf.seqBase {
+		eventBuf.seqBase = eventBuf.lastSeq
+	}
+	seqBase := eventBuf.seqBase
+	// Preserve process-level subscription state and monotonic seq across restarts.
+	// While unsubscribed, keep buffer empty so no spurious drops accumulate.
+	if !eventBuf.subscribed {
+		eventBuf.events = nil
+		eventBuf.unconsumedDropped = 0
+	}
 	eventBuf.Unlock()
 
 	service, err := localapi.StartWithOptions(listenAddr, key, localapi.Options{
@@ -75,18 +85,34 @@ func startServiceInternal(key string, expiresAtMillis int64, cachePath, proxyURL
 			CacheDir:    cachePath,
 			Proxy:       proxyURL,
 			ProxyConfig: proxyCfg,
+			Locale:      locale,
+			Timezone:    timezone,
 		},
 		Scheduler: sched,
+		Update:    updateCfg,
 		OnEvent: func(evt localapi.ControlEvent) {
 			eventBuf.Lock()
-			if evt.Seq > eventBuf.lastSeq {
-				eventBuf.lastSeq = evt.Seq
+			if evt.Seq > 0 {
+				evt.Seq += seqBase
+			} else {
+				evt.Seq = eventBuf.lastSeq + 1
+			}
+			if evt.Seq <= eventBuf.lastSeq {
+				evt.Seq = eventBuf.lastSeq + 1
+			}
+			eventBuf.lastSeq = evt.Seq
+			// A consumer starts by polling and resynchronizing its snapshot.
+			// Do not record delivery drops while no host is consuming events.
+			if !eventBuf.subscribed {
+				eventBuf.Unlock()
+				return
 			}
 			overflowed := false
 			if len(eventBuf.events) >= maxBufferedEvents {
 				copy(eventBuf.events, eventBuf.events[1:])
 				eventBuf.events[len(eventBuf.events)-1] = evt
-				eventBuf.droppedCount++
+				eventBuf.unconsumedDropped++
+				eventBuf.totalDropped++
 				overflowed = true
 			} else {
 				eventBuf.events = append(eventBuf.events, evt)
@@ -123,25 +149,24 @@ func aisStart(key *C.char, expiresAtMillis C.longlong, cacheDir *C.char, proxy *
 	if proxy != nil {
 		proxyURL = C.GoString(proxy)
 	}
-	return startServiceInternal(C.GoString(key), int64(expiresAtMillis), cachePath, proxyURL, core.DefaultPort, core.ProxyConfig{}, localapi.DefaultMaxQueueSize, localapi.DefaultQueueTimeout.Milliseconds())
+	return startServiceInternal(C.GoString(key), int64(expiresAtMillis), cachePath, proxyURL, core.DefaultPort, core.ProxyConfig{}, "", "", localapi.DefaultMaxQueueSize, localapi.DefaultQueueTimeout.Milliseconds(), localapi.DefaultUpdateConfig())
 }
 
-//export aisStartConfig
-func aisStartConfig(configJSON *C.char) C.int {
-	if configJSON == nil {
-		return 1
-	}
+func startConfigJSONBytes(raw []byte) C.int {
 	var cfg struct {
-		PairingKey           string           `json:"pairingKey"`
-		ListenPort           int              `json:"listenPort"`
-		FixtureSessionExpiry int64            `json:"fixtureSessionExpiry"`
-		CacheDir             string           `json:"cacheDir"`
-		Proxy                string           `json:"proxy"`
-		ProxyConfig          core.ProxyConfig `json:"proxyConfig"`
-		MaxQueueSize         *int             `json:"maxQueueSize"`
-		QueueTimeoutMs       *int64           `json:"queueTimeoutMs"`
+		PairingKey           string                `json:"pairingKey"`
+		ListenPort           int                   `json:"listenPort"`
+		FixtureSessionExpiry int64                 `json:"fixtureSessionExpiry"`
+		CacheDir             string                `json:"cacheDir"`
+		Proxy                string                `json:"proxy"`
+		ProxyConfig          core.ProxyConfig      `json:"proxyConfig"`
+		Locale               string                `json:"locale"`
+		Timezone             string                `json:"timezone"`
+		MaxQueueSize         *int                  `json:"maxQueueSize"`
+		UpdateConfig         localapi.UpdateConfig `json:"updateConfig"`
+		QueueTimeoutMs       *int64                `json:"queueTimeoutMs"`
 	}
-	if err := json.Unmarshal([]byte(C.GoString(configJSON)), &cfg); err != nil {
+	if err := json.Unmarshal(raw, &cfg); err != nil {
 		owner.Lock()
 		owner.lastReport = localapi.IdleDiagnostics()
 		owner.lastReport.State = "failed"
@@ -157,7 +182,32 @@ func aisStartConfig(configJSON *C.char) C.int {
 	if cfg.QueueTimeoutMs != nil && *cfg.QueueTimeoutMs > 0 {
 		qTimeout = *cfg.QueueTimeoutMs
 	}
-	return startServiceInternal(cfg.PairingKey, cfg.FixtureSessionExpiry, cfg.CacheDir, cfg.Proxy, cfg.ListenPort, cfg.ProxyConfig, maxQ, qTimeout)
+	return startServiceInternal(cfg.PairingKey, cfg.FixtureSessionExpiry, cfg.CacheDir, cfg.Proxy, cfg.ListenPort, cfg.ProxyConfig, cfg.Locale, cfg.Timezone, maxQ, qTimeout, cfg.UpdateConfig)
+}
+
+//export aisStartConfig
+func aisStartConfig(configJSON *C.char) C.int {
+	if configJSON == nil {
+		return 1
+	}
+	raw := []byte(C.GoString(configJSON))
+	defer clear(raw)
+	return startConfigJSONBytes(raw)
+}
+
+//export aisStartConfigBytes
+func aisStartConfigBytes(raw unsafe.Pointer, length C.int) C.int {
+	if raw == nil || length <= 0 || length > core.MaxAccountBytes*2 {
+		owner.Lock()
+		owner.lastReport = localapi.IdleDiagnostics()
+		owner.lastReport.State = "failed"
+		owner.lastReport.LastError = "invalid_settings"
+		owner.Unlock()
+		return 1
+	}
+	data := C.GoBytes(raw, length)
+	defer clear(data)
+	return startConfigJSONBytes(data)
 }
 
 //export aisSetFixtureSession
@@ -172,16 +222,12 @@ func aisSetFixtureSession(expiresAtMillis C.longlong) {
 //export aisStop
 func aisStop() {
 	owner.Lock()
-	service := owner.service
-	owner.service = nil
-	activeServicePtr.Store(nil)
-	owner.Unlock()
-	if service != nil {
+	defer owner.Unlock()
+	if service := owner.service; service != nil {
+		activeServicePtr.Store(nil)
 		service.Stop()
-		report := service.Diagnostics()
-		owner.Lock()
-		owner.lastReport = report
-		owner.Unlock()
+		owner.lastReport = service.Diagnostics()
+		owner.service = nil
 	}
 }
 
@@ -201,8 +247,20 @@ func aisDiagnostics() *C.char {
 
 //export aisControl
 func aisControl(raw unsafe.Pointer, length C.int) *C.char {
+	if length < 0 {
+		exp := localapi.ExplainError("invalid_input")
+		resp := localapi.ControlResponse{OK: false, ErrorCode: "invalid_input", Error: exp.Message, Explanation: &exp}
+		encoded, _ := json.Marshal(resp)
+		return C.CString(string(encoded))
+	}
+	if length > core.MaxAccountBytes*2 {
+		exp := localapi.ExplainError("body_too_large")
+		resp := localapi.ControlResponse{OK: false, ErrorCode: "body_too_large", Error: exp.Message, Explanation: &exp}
+		encoded, _ := json.Marshal(resp)
+		return C.CString(string(encoded))
+	}
 	var data []byte
-	if raw != nil && length > 0 && length <= core.MaxAccountBytes*2 {
+	if raw != nil && length > 0 {
 		data = C.GoBytes(raw, length)
 		defer clear(data)
 	}
@@ -216,10 +274,14 @@ func aisControl(raw unsafe.Pointer, length C.int) *C.char {
 		var req localapi.ControlRequest
 		if json.Unmarshal(data, &req) == nil {
 			switch req.Method {
+			case "config.validate_proxy":
+				resp = localapi.ValidateProxyControl(req)
 			case "errors.catalog":
 				resp = localapi.ControlResponse{ID: req.ID, OK: true, Result: localapi.AllErrorCatalog()}
 			case "errors.explain":
-				var p struct{ Code string `json:"code"` }
+				var p struct {
+					Code string `json:"code"`
+				}
 				_ = json.Unmarshal(req.Params, &p)
 				resp = localapi.ControlResponse{ID: req.ID, OK: true, Result: localapi.ExplainError(p.Code)}
 			default:
@@ -232,6 +294,60 @@ func aisControl(raw unsafe.Pointer, length C.int) *C.char {
 		}
 	} else {
 		resp = service.HandleControl(data)
+		if resp.OK {
+			var req localapi.ControlRequest
+			if json.Unmarshal(data, &req) == nil && (req.Method == "events.status" || req.Method == "service.status") {
+				if m, ok := resp.Result.(map[string]any); ok {
+					eventBuf.Lock()
+					seqBase := eventBuf.seqBase
+					lastSeq := eventBuf.lastSeq
+					unconsumed := eventBuf.unconsumedDropped
+					totalDropped := eventBuf.totalDropped
+					eventBuf.Unlock()
+
+					if req.Method == "events.status" {
+						var svcSeq uint64
+						if v, ok := m["latest_seq"].(uint64); ok {
+							svcSeq = v
+						}
+						latest := seqBase + svcSeq
+						if lastSeq > latest {
+							latest = lastSeq
+						}
+						var svcDropped uint64
+						if v, ok := m["dropped_events"].(uint64); ok {
+							svcDropped = v
+						}
+						dropped := totalDropped
+						if svcDropped > dropped {
+							dropped = svcDropped
+						}
+						m["latest_seq"] = latest
+						m["dropped_events"] = dropped
+						m["resync_required"] = unconsumed > 0
+					} else {
+						var svcSeq uint64
+						if v, ok := m["latest_event_seq"].(uint64); ok {
+							svcSeq = v
+						}
+						latest := seqBase + svcSeq
+						if lastSeq > latest {
+							latest = lastSeq
+						}
+						var svcDropped uint64
+						if v, ok := m["dropped_events"].(uint64); ok {
+							svcDropped = v
+						}
+						dropped := totalDropped
+						if svcDropped > dropped {
+							dropped = svcDropped
+						}
+						m["latest_event_seq"] = latest
+						m["dropped_events"] = dropped
+					}
+				}
+			}
+		}
 	}
 	encoded, _ := json.Marshal(resp)
 	return C.CString(string(encoded))
@@ -240,10 +356,11 @@ func aisControl(raw unsafe.Pointer, length C.int) *C.char {
 //export aisPollEvents
 func aisPollEvents() *C.char {
 	eventBuf.Lock()
+	eventBuf.subscribed = true
 	events := eventBuf.events
 	eventBuf.events = nil
-	dropped := eventBuf.droppedCount
-	eventBuf.droppedCount = 0
+	dropped := eventBuf.unconsumedDropped
+	eventBuf.unconsumedDropped = 0
 	latestSeq := eventBuf.lastSeq
 	eventBuf.Unlock()
 

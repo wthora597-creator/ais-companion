@@ -81,9 +81,10 @@ public final class MainActivity extends Activity {
         });
         setContentView(scroll);
         addText(content, "AIS 本地伴侣", 28);
-        addText(content, "0.5.3 完整在线版 · " + PROBE, 16);
+        addText(content, installedVersion() + " 完整在线版 · " + PROBE, 16);
         addText(content, "本机账户（多账户管理）", 20);
         managedView = addText(content, "正在读取账户状态…", 16);
+        addButton(content, "打开 Google AI Studio", this::openGoogleAiStudio);
         importAccountFile = addButton(content, "导入会话文件", this::pickAccountFile);
         pasteAccount = addButton(content, "输入 Cookie", this::pasteAccount);
         addButton(content, "切换 / 管理账户", this::manageAccountsDialog);
@@ -135,9 +136,27 @@ public final class MainActivity extends Activity {
         addButton(content, "导出脱敏诊断", () -> diagnostics(true));
     }
 
+    private void openGoogleAiStudio() {
+        Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/"));
+        browser.addCategory(Intent.CATEGORY_BROWSABLE);
+        try {
+            startActivity(browser);
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            toast("无法打开浏览器。请在浏览器中访问 aistudio.google.com。");
+        }
+    }
+
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
         if (request == NOTIFICATIONS) command(CompanionService.START);
+    }
+
+    private String installedVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return "";
+        }
     }
 
     @Override protected void onResume() {
@@ -145,6 +164,10 @@ public final class MainActivity extends Activity {
         resumed = true;
         CompanionService.listen(showStatus);
         updateServiceStatus();
+        if ("stopped".equals(CompanionService.state) && CompanionService.wasRunning(this) &&
+                getSharedPreferences("companion-service", MODE_PRIVATE).getBoolean("boot_recovery_deferred", false)) {
+            command(CompanionService.START);
+        }
         account(CompanionService.AccountAction.READ);
         flushPendingClipboardClear();
     }
@@ -198,7 +221,7 @@ public final class MainActivity extends Activity {
     private void updateServiceStatus() {
         String state = CompanionService.state;
         boolean busy = "starting".equals(state) || "stopping".equals(state);
-        boolean running = "running".equals(state);
+        boolean running = CompanionService.isRunningLikeState(state);
         if ("stopped".equals(state) && CompanionService.wasRunning(this)) {
             statusView.setText("上次服务已结束。点击启动可恢复连接。");
         } else {
@@ -230,15 +253,42 @@ public final class MainActivity extends Activity {
             .setPositiveButton("导入", (ignored, which) -> {
                 byte[] bytes = input.getText().toString().getBytes(StandardCharsets.UTF_8);
                 input.getText().clear();
-                importManaged(app -> bytes);
+                importManaged(app -> bytes, () -> java.util.Arrays.fill(bytes, (byte) 0));
             }).create();
+        dialog.setOnDismissListener(d -> input.getText().clear());
         if (dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
     }
 
     private void importManaged(CompanionService.AccountInput input) {
+        importManaged(input, () -> {});
+    }
+
+    private void importManaged(CompanionService.AccountInput input, Runnable discard) {
+        if (ManagedAccountVault.getActiveAccount(this) == null) {
+            importManaged(input, false);
+            return;
+        }
+        boolean[] submitted = {false};
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("导入账户")
+            .setMessage("添加新账户，或更新当前活动账户的凭据。")
+            .setPositiveButton("添加账户", (d, w) -> {
+                submitted[0] = true;
+                importManaged(input, true);
+            })
+            .setNeutralButton("更新当前账户", (d, w) -> {
+                submitted[0] = true;
+                importManaged(input, false);
+            })
+            .setNegativeButton("取消", null)
+            .create();
+        dialog.setOnDismissListener(d -> { if (!submitted[0]) discard.run(); });
+        dialog.show();
+    }
+
+    private void importManaged(CompanionService.AccountInput input, boolean addAsNew) {
         setManagedBusy(true);
-        CompanionService.importManagedAccount(this, input, result -> {
+        CompanionService.importManagedAccount(this, null, addAsNew, input, result -> {
             setManagedBusy(false);
             if (resumed) {
                 boolean deviceBoundNotice = result != null && result.endsWith(":bound");
@@ -249,7 +299,7 @@ public final class MainActivity extends Activity {
                     case "expired": toast("此虚拟会话已失效。"); break;
                     case "unavailable": toast("无法读取、保存或恢复本机账户。"); break;
                 }
-                if (deviceBoundNotice && !isFinishing()) {
+                if (deviceBoundNotice && !isFinishing() && !isDestroyed()) {
                     new AlertDialog.Builder(this).setTitle("已导入设备绑定会话")
                         .setMessage("检测到此 Cookie 含设备绑定字段（__Secure-1PSIDRTS），已放行并继续验证。\n\n该会话绑定原浏览器设备，通常约 2 小时后可能失效，失效后重新导出导入即可；如需更长有效期，建议改用 Firefox 或无痕窗口重新登录 Google AI Studio 后导出。")
                         .setPositiveButton("知道了", null)
@@ -261,7 +311,7 @@ public final class MainActivity extends Activity {
     }
 
     private void verifyManaged() {
-        if (!"running".equals(CompanionService.state)) {
+        if (!CompanionService.isRunningLikeState(CompanionService.state)) {
             toast("请先启动本机服务。");
             return;
         }
@@ -288,6 +338,7 @@ public final class MainActivity extends Activity {
                 ManagedAccountVault.AccountRecord selected = list.get(idx);
                 if (!selected.active) {
                     CompanionService.switchManagedAccount(this, selected.id, false, reply -> {
+                        if (isFinishing() || isDestroyed()) return;
                         if (reply != null && !reply.optBoolean("ok") && "busy".equals(reply.optString("error_code"))) {
                             new AlertDialog.Builder(this).setTitle("账户忙碌")
                                 .setMessage("当前账户仍有进行中或排队中的请求，是否取消并切换？")
@@ -349,10 +400,17 @@ public final class MainActivity extends Activity {
                     ConfigVault.ProxySettings nextProxy = new ConfigVault.ProxySettings();
                     nextProxy.mode = modeEdit.getText().toString().trim();
                     if (nextProxy.mode.isEmpty()) nextProxy.mode = "system";
-                    nextProxy.scheme = "socks5".equalsIgnoreCase(nextProxy.mode) ? "socks5" : "http";
+                    nextProxy.scheme = nextProxy.mode.equalsIgnoreCase(proxyCfg.mode) ? proxyCfg.scheme : "";
+                    if ("http".equalsIgnoreCase(nextProxy.mode) || "socks5".equalsIgnoreCase(nextProxy.mode)) {
+                        nextProxy.username = proxyCfg.username;
+                        nextProxy.password = proxyCfg.password;
+                    }
                     nextProxy.host = hostEdit.getText().toString().trim();
                     String pp = proxyPortEdit.getText().toString().trim();
                     nextProxy.port = pp.isEmpty() ? 0 : Integer.parseInt(pp);
+                    if (nextProxy.mode.equalsIgnoreCase(proxyCfg.mode) && nextProxy.host.equals(proxyCfg.host) &&
+                            nextProxy.port == proxyCfg.port && nextProxy.username.equals(proxyCfg.username) &&
+                            nextProxy.password.equals(proxyCfg.password)) return;
                     CompanionService.updateProxyConfig(this, nextProxy, false, reply -> {
                         if (reply != null && !reply.optBoolean("ok")) {
                             toast("代理配置无效，未应用。");
@@ -393,7 +451,7 @@ public final class MainActivity extends Activity {
 
     private void showManagedAccount(String result) {
         handler.removeCallbacks(checkManaged);
-        boolean running = "running".equals(CompanionService.state);
+        boolean running = CompanionService.isRunningLikeState(CompanionService.state);
         clearManaged.setEnabled(!"empty".equals(result));
         refreshManaged.setEnabled(running && !"empty".equals(result) && !"verifying".equals(result) && !"mock_ready".equals(result));
         boolean deviceBound = CompanionService.isManagedDeviceBound();
@@ -432,6 +490,12 @@ public final class MainActivity extends Activity {
                 break;
             case "network_error":
                 managedView.setText("在线验证失败（网络或代理异常）。请检查网络后点击「验证 / 刷新模型」。" + boundSuffix);
+                break;
+            case "rate_limited":
+                managedView.setText("账户达到上游请求限制，请稍后重试。");
+                break;
+            case "runtime_error":
+                managedView.setText("账户运行时异常，请查看诊断。");
                 break;
             case "clear_failed":
                 managedView.setText("生成会话已撤销。未能删除本机记录，请重试清除。");
@@ -519,7 +583,10 @@ public final class MainActivity extends Activity {
     }
 
     private void command(String action) {
-        try { startForegroundService(new Intent(this, CompanionService.class).setAction(action)); }
+        try {
+            if (CompanionService.STOP.equals(action)) CompanionService.requestStop(this);
+            else startForegroundService(new Intent(this, CompanionService.class).setAction(action));
+        }
         catch (IllegalStateException | SecurityException e) { toast("Android 拒绝了服务操作，请在应用前台重试。"); }
     }
 
@@ -534,26 +601,21 @@ public final class MainActivity extends Activity {
             flags.putBoolean("android.content.extra.IS_SENSITIVE", true);
             flags.putInt("aisCopyVersion", ++copyVersion);
             clip.getDescription().setExtras(flags);
-            int version = copyVersion;
             pairingCopiedAt = SystemClock.elapsedRealtime();
-            pendingClipboardClear = false;
-            handler.postDelayed(() -> {
-                if (version != copyVersion) return;
-                if (resumed && hasWindowFocus()) {
-                    clearPairingClipboard(version);
-                } else {
-                    pendingClipboardClear = true;
-                }
-            }, 60000);
+            pendingClipboardClear = true;
+            flushPendingClipboardClear();
         }
         getSystemService(ClipboardManager.class).setPrimaryClip(clip);
     }
 
+    private final Runnable finishClipboardClear = this::flushPendingClipboardClear;
+
     private void flushPendingClipboardClear() {
+        handler.removeCallbacks(finishClipboardClear);
         if (!pendingClipboardClear || !resumed || !hasWindowFocus()) return;
-        if (SystemClock.elapsedRealtime() - pairingCopiedAt < 60000) return;
-        pendingClipboardClear = false;
-        clearPairingClipboard(copyVersion);
+        long remaining = 60000 - (SystemClock.elapsedRealtime() - pairingCopiedAt);
+        if (remaining > 0) handler.postDelayed(finishClipboardClear, remaining);
+        else clearPairingClipboard(copyVersion);
     }
 
     private void clearPairingClipboard() {
@@ -562,6 +624,7 @@ public final class MainActivity extends Activity {
     }
 
     private void clearPairingClipboard(int version) {
+        pendingClipboardClear = false;
         ClipboardManager clipboard = getSystemService(ClipboardManager.class);
         android.content.ClipDescription description = clipboard.getPrimaryClipDescription();
         if (description == null || !"AIS 配对密钥".contentEquals(description.getLabel())) return;

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/core"
 )
@@ -128,6 +130,8 @@ func TestDebouncedNetworkRecoveryAndReauthTermination(t *testing.T) {
 	offline := false
 	s.NotifyNetworkChange("network_lost", &offline, nil, false)
 	time.Sleep(100 * time.Millisecond)
+	s.NotifyNetworkChange("transport_hint", nil, nil, false)
+	time.Sleep(100 * time.Millisecond)
 	rt.mu.Lock()
 	refreshesOffline := rt.refreshCalls
 	rt.mu.Unlock()
@@ -162,6 +166,69 @@ func TestDebouncedNetworkRecoveryAndReauthTermination(t *testing.T) {
 	rt.mu.Unlock()
 	if afterExpiryCalls != 2 {
 		t.Fatalf("must stop immediately on auth expiry without infinite retries; calls=%d", afterExpiryCalls)
+	}
+}
+
+func TestRecoveryRetriesFailedRefreshWithCachedModels(t *testing.T) {
+	s, err := StartWithOptions("127.0.0.1:0", pairingKey(t), Options{RecoveryDebounce: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	s.recovery.mu.Lock()
+	s.recovery.backoffs = []time.Duration{time.Millisecond}
+	s.recovery.mu.Unlock()
+	rt := &fakeOnlineRecoveryRuntime{
+		models: []core.ModelInfo{{ID: "gemini-test"}},
+		refreshFn: func(int) (core.AccountState, error) {
+			return core.AccountNetworkError, core.ErrNetwork
+		},
+	}
+	s.replaceAccount(core.AccountOnlineReady, rt)
+	s.RecoverNow("network_restored", false)
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+		snap := s.RecoverySnapshot()
+		if snap.LastCompletedMs != 0 {
+			if snap.LastOutcome != "exhausted" || snap.LastError != "network_error" ||
+				snap.Attempt != 3 || snap.ConsecutiveFailures != 1 {
+				t.Fatalf("unexpected recovery outcome: %+v", snap)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("recovery did not finish")
+		}
+	}
+}
+
+func TestProxyUpdateValidatesCredentialsAndPreservesBusyAccountConfig(t *testing.T) {
+	s, err := StartWithOptions("127.0.0.1:0", pairingKey(t), Options{
+		Runtime: core.RuntimeConfig{ProxyConfig: core.ProxyConfig{Mode: core.ProxyModeDirect}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	s.replaceAccount(core.AccountOnlineReady, &fakeOnlineRecoveryRuntime{
+		models: []core.ModelInfo{{ID: "gemini-test"}},
+	})
+	lease, _, err := s.scheduler.Acquire(context.Background(), "attached-request", s.AccountInfo().AccountID, "gemini-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release("completed")
+	command := `{"method":"config.update_proxy","params":{"proxy":{"mode":"http","host":"127.0.0.1","port":7890},"credentials_base64":%q}}`
+	for _, tc := range []struct{ credentials, code string }{
+		{"%%%invalid%%%", "invalid_input"},
+		{base64.StdEncoding.EncodeToString([]byte("fixture")), "busy"},
+	} {
+		reply := s.HandleControl([]byte(fmt.Sprintf(command, tc.credentials)))
+		if reply.OK || reply.ErrorCode != tc.code {
+			t.Fatalf("expected %s, got %+v", tc.code, reply)
+		}
+		if got := s.ProxySnapshot().Mode; got != core.ProxyModeDirect {
+			t.Fatalf("rejected update changed proxy mode to %s", got)
+		}
 	}
 }
 
@@ -213,6 +280,17 @@ func TestUpdateCheckCompareDownloadVerifyTamperAndCancel(t *testing.T) {
 	if CompareSemVer(v1, v2) >= 0 || CompareSemVer(v2, v3) >= 0 || CompareSemVer(v1, v3) >= 0 {
 		t.Fatalf("unexpected semver ordering: %v < %v < %v", v1, v2, v3)
 	}
+	rc2, _ := ParseSemVer("1.2.3-rc.2")
+	rc10, _ := ParseSemVer("1.2.3-rc.10")
+	if CompareSemVer(rc2, rc10) >= 0 {
+		t.Fatal("numeric prerelease identifiers must sort numerically")
+	}
+	if _, err := ParseSemVer("1.2.3.4"); err == nil {
+		t.Fatal("accepted a fourth core version component")
+	}
+	if !utf8.ValidString(truncateNotes(strings.Repeat("更新", 800), 4096)) {
+		t.Fatal("notes were truncated inside a UTF-8 rune")
+	}
 
 	goodPayload := []byte("AIS-COMPANION-RELEASE-PAYLOAD-0.5.9-VALID")
 	goodSumArr := sha256.Sum256(goodPayload)
@@ -226,11 +304,18 @@ func TestUpdateCheckCompareDownloadVerifyTamperAndCancel(t *testing.T) {
 				{
 					TagName:     "v0.6.0-beta.1",
 					Name:        "AIS Companion 0.6.0 Beta",
-					Prerelease:  true,
+					Prerelease:  false,
 					PublishedAt: "2026-12-03T10:00:00Z",
 					Body:        "Beta release notes",
 					Assets: []githubAsset{
 						{Name: "ais-companion-windows-x64-0.6.0-beta.1.zip", Size: int64(len(goodPayload)), BrowserDownloadURL: srvURL + "/good.zip"},
+						{Name: "SHA256SUMS", BrowserDownloadURL: srvURL + "/SHA256SUMS-beta"},
+					},
+				},
+				{
+					TagName: "v0.5.10",
+					Assets: []githubAsset{
+						{Name: "ais-companion-android-arm64-0.5.10.apk", BrowserDownloadURL: srvURL + "/good.apk"},
 					},
 				},
 				{
@@ -242,12 +327,15 @@ func TestUpdateCheckCompareDownloadVerifyTamperAndCancel(t *testing.T) {
 					Assets: []githubAsset{
 						{Name: "ais-companion-windows-x64-0.5.9.zip", Size: int64(len(goodPayload)), BrowserDownloadURL: srvURL + "/good.zip"},
 						{Name: "SHA256SUMS", Size: 120, BrowserDownloadURL: srvURL + "/SHA256SUMS"},
+						{Name: "SHA256SUMS.p7m", BrowserDownloadURL: srvURL + "/SHA256SUMS.p7m"},
 					},
 				},
 			}
 			_ = json.NewEncoder(w).Encode(rels)
 		case "/SHA256SUMS":
 			fmt.Fprintf(w, "%s  ais-companion-windows-x64-0.5.9.zip\n", goodSum)
+		case "/SHA256SUMS-beta":
+			fmt.Fprintf(w, "%s  ais-companion-windows-x64-0.6.0-beta.1.zip\n", goodSum)
 		case "/good.zip":
 			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(goodPayload)))
 			_, _ = w.Write(goodPayload)
@@ -288,19 +376,26 @@ func TestUpdateCheckCompareDownloadVerifyTamperAndCancel(t *testing.T) {
 	if snap.State != UpdateStateAvailable || snap.Info == nil || snap.Info.LatestVersion != "0.5.9" || snap.Info.AssetSHA256 != goodSum {
 		t.Fatalf("unexpected stable update info: %+v", snap)
 	}
+	if snap.Info.ChecksumsAssetURL != srv.URL+"/SHA256SUMS" || snap.Info.SignatureAssetURL != srv.URL+"/SHA256SUMS.p7m" {
+		t.Fatalf("unexpected manifest assets: %+v", snap.Info)
+	}
+	android, err := s.CheckForUpdates(context.Background(), UpdateChannelStable, "android-x86_64")
+	if err != nil || android.Info == nil || android.Info.UpdateAvailable {
+		t.Fatalf("release without an Android asset must not be offered: %+v %v", android, err)
+	}
 	if !snap.Info.PublisherAuthRequired {
 		t.Fatalf("must always require independent publisher signature authentication")
 	}
 
 	// 2. Prerelease channel picks 0.6.0-beta.1.
 	preSnap, err := s.CheckForUpdates(context.Background(), UpdateChannelPrerelease, "windows-x64")
-	if err != nil || preSnap.Info == nil || preSnap.Info.LatestVersion != "0.6.0-beta.1" || !preSnap.Info.Prerelease {
+	if err != nil || preSnap.Info == nil || preSnap.Info.LatestVersion != "0.6.0-beta.1" || !preSnap.Info.Prerelease || preSnap.Info.AssetSHA256 != goodSum {
 		t.Fatalf("unexpected prerelease update info: err=%v snap=%+v", err, preSnap)
 	}
 
 	// 3. Download valid package and verify SHA-256.
 	destDir := t.TempDir()
-	_, err = s.StartUpdateDownload(destDir, srv.URL+"/good.zip", "ais-companion-windows-x64-0.5.9.zip", goodSum)
+	_, err = s.StartUpdateDownload(destDir, srv.URL+"/good.zip?download=1", "", goodSum)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +406,7 @@ func TestUpdateCheckCompareDownloadVerifyTamperAndCancel(t *testing.T) {
 			if st.VerifiedSHA256 != goodSum || st.ProgressPercent != 100 {
 				t.Fatalf("unexpected verified download status: %+v", st)
 			}
-			if _, serr := os.Stat(filepath.Join(destDir, "ais-companion-windows-x64-0.5.9.zip")); serr != nil {
+			if _, serr := os.Stat(filepath.Join(destDir, "good.zip")); serr != nil {
 				t.Fatalf("downloaded file missing: %v", serr)
 			}
 			break
@@ -347,10 +442,21 @@ func TestUpdateCheckCompareDownloadVerifyTamperAndCancel(t *testing.T) {
 
 	// 5. Download cancellation cleans up partial file cleanly.
 	_, err = s.StartUpdateDownload(destDir, srv.URL+"/slow.zip", "slow.zip", "")
+	if err == nil {
+		t.Fatal("download accepted without an expected SHA-256 digest")
+	}
+	_, err = s.StartUpdateDownload(destDir, srv.URL+"/slow.zip", "slow.zip", goodSum)
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(40 * time.Millisecond)
+	during, err := s.CheckForUpdates(context.Background(), UpdateChannelStable, "windows-x64")
+	if err != nil || during.State != UpdateStateDownloading {
+		t.Fatalf("check changed active download: %+v %v", during, err)
+	}
+	second, err := s.StartUpdateDownload(destDir, srv.URL+"/good.zip", "", goodSum)
+	if err != nil || second.State != UpdateStateDownloading {
+		t.Fatalf("second download changed active download: %+v %v", second, err)
+	}
 	cancelled := s.CancelUpdateDownload()
 	if cancelled.State != UpdateStateCancelled {
 		t.Fatalf("expected cancelled update state, got %+v", cancelled)
@@ -587,5 +693,193 @@ func TestRetryTelemetryRecordedInHistoryAndDiagnostics(t *testing.T) {
 	}
 	if !errors.Is(core.ErrTransientPermissionDenied, core.ErrTransientPermissionDenied) {
 		t.Fatal("sentinel mismatch")
+	}
+}
+
+func TestSyncCatalogClearsTransientAndPermissionDeniedStatuses(t *testing.T) {
+	reg := newModelRegistry(nil)
+	now := time.Now()
+	catalog := []core.ModelInfo{
+		{ID: "gemini-seen-ok", OwnedBy: "google"},
+		{ID: "gemini-never-ok", OwnedBy: "google"},
+		{ID: "gemini-hidden", OwnedBy: "google"},
+	}
+	reg.SyncCatalog("acct-1", catalog, now)
+	reg.RecordSuccess("acct-1", "gemini-seen-ok", now.Add(time.Second))
+	reg.RecordFailure("acct-1", "gemini-seen-ok", ModelStatusPermissionDenied, "model_permission_denied", now.Add(2*time.Second))
+	reg.RecordFailure("acct-1", "gemini-never-ok", ModelStatusPermissionDenied, "model_permission_denied", now.Add(2*time.Second))
+	reg.SetHidden("acct-1", "gemini-hidden", true, now.Add(2*time.Second))
+
+	refreshed := reg.SyncCatalog("acct-1", catalog, now.Add(3*time.Second))
+	byID := map[string]ModelRecord{}
+	for _, rec := range refreshed {
+		byID[rec.ID] = rec
+	}
+	if byID["gemini-seen-ok"].Status != ModelStatusAvailable || byID["gemini-seen-ok"].LastError != "" {
+		t.Fatalf("expected previously successful model to recover to available on catalog sync, got %+v", byID["gemini-seen-ok"])
+	}
+	if byID["gemini-never-ok"].Status != ModelStatusUnverified || byID["gemini-never-ok"].LastError != "" {
+		t.Fatalf("expected never-succeeded model to reset to unverified on catalog sync, got %+v", byID["gemini-never-ok"])
+	}
+	if byID["gemini-hidden"].Status != ModelStatusHidden || !byID["gemini-hidden"].Hidden {
+		t.Fatalf("expected hidden model to stay hidden on catalog sync, got %+v", byID["gemini-hidden"])
+	}
+}
+
+func TestFinalAcceptanceGoFixesRegression(t *testing.T) {
+	// 1. Scheduler UpdateConfig shrinking MaxQueueSize trims excess waiters with ErrQueueFull.
+	sched := newRequestScheduler(SchedulerConfig{MaxQueueSize: 4, QueueTimeout: 5 * time.Second}, nil)
+	active, _, err := sched.Acquire(context.Background(), "req-active", "acct", "ais-offline")
+	if err != nil {
+		t.Fatalf("acquire active: %v", err)
+	}
+	errChs := make([]chan error, 3)
+	for i := 0; i < 3; i++ {
+		ch := make(chan error, 1)
+		errChs[i] = ch
+		go func(idx int) {
+			lease, _, aerr := sched.Acquire(context.Background(), fmt.Sprintf("req-q-%d", idx), "acct", "ais-offline")
+			if lease != nil {
+				lease.Release("completed")
+			}
+			ch <- aerr
+		}(i)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for sched.Snapshot().Queued < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := sched.Snapshot().Queued; got != 3 {
+		t.Fatalf("expected 3 queued requests before shrink, got %d", got)
+	}
+	sched.UpdateConfig(SchedulerConfig{MaxQueueSize: 1, QueueTimeout: 5 * time.Second})
+	snap := sched.Snapshot()
+	if snap.Queued != 1 || snap.MaxQueueSize != 1 {
+		t.Fatalf("expected queued=1 after shrink to MaxQueueSize=1, got %+v", snap)
+	}
+	active.Release("completed")
+	var fullCount, okCount int
+	for _, ch := range errChs {
+		select {
+		case rerr := <-ch:
+			if errors.Is(rerr, ErrQueueFull) {
+				fullCount++
+			} else if rerr == nil {
+				okCount++
+			} else {
+				t.Fatalf("unexpected waiter err: %v", rerr)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for trimmed scheduler waiters")
+		}
+	}
+	if fullCount != 2 || okCount != 1 {
+		t.Fatalf("expected 2 ErrQueueFull and 1 granted after shrink, got full=%d ok=%d", fullCount, okCount)
+	}
+
+	// 2. clearStaleAccountError clears stale LastError on online_ready account & AccountRuntimeError exits reauth_required.
+	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 32))
+	s, err := Start("127.0.0.1:0", key)
+	if err != nil {
+		t.Fatalf("start service: %v", err)
+	}
+	defer s.Stop()
+	s.account.mu.Lock()
+	s.account.accountID = "acct-r4"
+	s.account.state = core.AccountExpired
+	s.account.lastError = "account_auth_expired"
+	s.account.mu.Unlock()
+	s.notifyAccountChange()
+	if s.LifecycleState() != StateReauthRequired {
+		t.Fatalf("expected reauth_required for expired account, got %s", s.LifecycleState())
+	}
+	s.account.mu.Lock()
+	s.account.state = core.AccountRuntimeError
+	s.account.lastError = "core_initialization_failed"
+	s.account.mu.Unlock()
+	s.notifyAccountChange()
+	if s.LifecycleState() == StateReauthRequired {
+		t.Fatalf("expected AccountRuntimeError to clear StateReauthRequired, got %s", s.LifecycleState())
+	}
+	s.account.mu.Lock()
+	s.account.state = core.AccountOnlineReady
+	s.account.lastError = "network_error"
+	s.account.mu.Unlock()
+	s.clearStaleAccountError("acct-other")
+	if s.AccountInfo().LastError != "network_error" {
+		t.Fatal("clearStaleAccountError should ignore non-matching account ID")
+	}
+	s.clearStaleAccountError("acct-r4")
+	if s.AccountInfo().LastError != "" {
+		t.Fatalf("expected stale account error cleared, got %q", s.AccountInfo().LastError)
+	}
+
+	// 3. updateManager rapid UpdateConfig + cancelled Check uses check cancellation message and drains cleanly.
+	u := s.updater
+	for i := 0; i < 5; i++ {
+		u.UpdateConfig(UpdateConfig{Channel: UpdateChannelStable, AutoCheckEnabled: true, CheckIntervalHours: 1 + i})
+	}
+	u.UpdateConfig(UpdateConfig{Channel: UpdateChannelStable, AutoCheckEnabled: false, CheckIntervalHours: 24})
+	canceledCtx, cancelFn := context.WithCancel(context.Background())
+	cancelFn()
+	u.mu.Lock()
+	u.cfg.ReleasesAPIURL = "https://api.github.com/repos/example/example/releases"
+	u.mu.Unlock()
+	chkSnap, _ := u.Check(canceledCtx, UpdateChannelStable, "windows-x64")
+	if chkSnap.State != UpdateStateCancelled || strings.Contains(chkSnap.Error, "下载") {
+		t.Fatalf("expected check cancellation message without '下载', got %+v", chkSnap)
+	}
+}
+
+type fakeEnvRuntime struct {
+	fakeOnlineRecoveryRuntime
+	env core.EnvironmentSnapshot
+}
+
+func (f *fakeEnvRuntime) RuntimeEnvironment() core.EnvironmentSnapshot {
+	return f.env
+}
+
+func TestDiagnosticsExposesAccountEnvironmentWithoutSecrets(t *testing.T) {
+	key := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x55}, 32))
+	s, err := Start("127.0.0.1:0", key)
+	if err != nil {
+		t.Fatalf("start service: %v", err)
+	}
+	defer s.Stop()
+
+	if diag := s.Diagnostics(); diag.AccountEnvironment != nil {
+		t.Fatalf("offline diagnostics should omit account_environment, got %+v", diag.AccountEnvironment)
+	}
+
+	rt := &fakeEnvRuntime{
+		fakeOnlineRecoveryRuntime: fakeOnlineRecoveryRuntime{
+			models:  []core.ModelInfo{{ID: "gemini-env-test", OwnedBy: "google"}},
+			healthy: true,
+		},
+		env: core.EnvironmentSnapshot{
+			Locale:         "ja-JP",
+			Timezone:       "Asia/Tokyo",
+			LocaleSource:   "egress",
+			TimezoneSource: "egress",
+		},
+	}
+	s.replaceAccount(core.AccountOnlineReady, rt)
+
+	diag := s.Diagnostics()
+	if diag.AccountEnvironment == nil ||
+		diag.AccountEnvironment.Timezone != "Asia/Tokyo" ||
+		diag.AccountEnvironment.Locale != "ja-JP" ||
+		diag.AccountEnvironment.TimezoneSource != "egress" ||
+		diag.AccountEnvironment.LocaleSource != "egress" {
+		t.Fatalf("unexpected diagnostic account_environment: %+v", diag.AccountEnvironment)
+	}
+	exported := s.ExportRedactedDiagnostics()
+	raw, err := json.Marshal(exported)
+	if err != nil {
+		t.Fatalf("marshal diagnostics export: %v", err)
+	}
+	if !strings.Contains(string(raw), `"account_environment"`) || !strings.Contains(string(raw), `"Asia/Tokyo"`) {
+		t.Fatalf("exported diagnostics missing account_environment: %s", raw)
 	}
 }

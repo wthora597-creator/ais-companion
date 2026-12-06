@@ -91,3 +91,44 @@ func TestMag403AndUpstreamErrorClassification(t *testing.T) {
 		t.Fatalf("429 quota must not be auto-retried blindly")
 	}
 }
+
+func TestFinalizeTransientPermissionErrorHonestMessage(t *testing.T) {
+	retriedErr := finalizeTransientPermissionError(RetryTelemetry{
+		RawErrorCategory: string(CategoryTransientPermission),
+		Retried:          true,
+		Attempts:         2,
+		RecoveryOutcome:  string(RetryOutcomeExhausted),
+	})
+	if !errors.Is(retriedErr, ErrModelPermissionDenied) {
+		t.Fatalf("expected ErrModelPermissionDenied, got %v", retriedErr)
+	}
+	if code := UpstreamDiagnosticCode(retriedErr); code != "model_permission_denied" {
+		t.Fatalf("unexpected retried code: %q", code)
+	}
+	if msg := ProtocolErrorMessage(retriedErr); msg != "当前账户访问所选模型被上游拒绝（PERMISSION_DENIED），不影响账户其他模型。" {
+		t.Fatalf("unexpected retried message: %q", msg)
+	}
+
+	budgetErr := finalizeTransientPermissionError(RetryTelemetry{
+		RawErrorCategory: string(CategoryTransientPermission),
+		Retried:          false,
+		Attempts:         1,
+		RecoveryOutcome:  string(RetryOutcomeBudgetExceeded),
+	})
+	if !errors.Is(budgetErr, ErrModelPermissionDenied) {
+		t.Fatalf("expected ErrModelPermissionDenied, got %v", budgetErr)
+	}
+	if code := UpstreamDiagnosticCode(budgetErr); code != "model_permission_denied:budget_exceeded" {
+		t.Fatalf("unexpected budget_exceeded code: %q", code)
+	}
+	if msg := ProtocolErrorMessage(budgetErr); msg == ProtocolErrorMessage(retriedErr) {
+		t.Fatalf("unretried budget_exceeded must not claim retry happened: %q", msg)
+	}
+}
+
+func TestCompanionForgetPageRunsAndIdleCloseSafeOnNil(t *testing.T) {
+	aistudio.CompanionCloseWorkerIdleConnections(nil)
+	aistudio.CompanionForgetAccountPageRuns(nil, "acct-1")
+	tr := aistudio.NewWorkerProtectedTransport(aistudio.WorkerProtectedTransportOptions{})
+	aistudio.CompanionForgetAccountPageRuns(tr, "acct-1")
+}

@@ -1,64 +1,92 @@
 # AIS 本地伴侣
 
-0.5.4 为 v0.6.0 完整产品发行前的核心功能冻结版，重点补齐长期运行稳定性、异常恢复与发行工程：统一 9 态可观测服务生命周期状态机与双端幂等启停/受控恢复；Android 合规后台保活、Deep Doze/网络切换去抖动恢复与零探活 6 层健康检查；精细化 HTTP 403 / RPC 7 错误分类与单点有界重试策略及脱敏重试遥测；双端应用内更新检查/下载/SHA-256 校验、Windows 多指纹证书轮转与断电恢复日志（`Update Journal`）、Android APK 签名与版本强检；以及冻结版 UI 业务契约与长期签名/上游维护规范。详见 [0.5.4 版本报告与验收记录](docs/0.5.4.md)、[独立 UI 业务接口对接文档](docs/ui-contract.md)、[正式发行签名与密钥迁移方案](docs/signing-and-migration.md) 与 [上游适配层与长期维护指南](docs/upstream-maintenance.md)。
+0.5.5 修复在线 SpiderMonkey WAA 运行时硬编码 `Timezone="UTC"` / `Locale="en-US"` 导致的 Google AI Studio 高频 `HTTP 403`（gRPC code 7）问题：按代理出口自动探测匹配的地区 IANA 时区与语言（支持 Android 设备时区/语言透传与 3 段 locale 规范化，严格拒绝裸 `UTC`/`GMT` 回退）、在 `Refresh` 与 403 有界重试前自动检测代理出口地区变化并安全重建 WAA 运行时、并在脱敏诊断报告中透出 `account_environment`；完整继承 0.5.4 的 9 态服务生命周期、Android 合规保活与 Deep Doze 恢复、6 层健康检查及双端安全更新体系。
 
-0.5.3 在保留 0.5.2 全部 OpenAI 工具调用、结构化输出、思考签名与 Token 统计协议的基础上，升级为具备完整多账户独立管理与 v0.5.2→v0.5.3 自动加密迁移、有界 FIFO 请求调度器、动态模型可用性管理、统一代理配置（跟随系统/直连/HTTP/HTTPS/SOCKS5）、自定义本地监听端口热切换与回滚、统一 22 项中文错误目录与有界请求历史、Windows 系统托盘/当前用户开机自启，以及面向独立 UI 开发人员的双端统一业务接口的本地伴侣服务。详见 [0.5.3 版本报告与验收记录](docs/0.5.3.md) 与 [独立 UI 业务接口对接文档](docs/ui-contract.md)。
+## 快速导航
 
-0.5.2 补齐 OpenAI 核心协议层以提升 SillyTavern / TauriTavern 实际预设兼容性：双端共享完整函数工具调用（`tools`、`tool_choice`、`parallel_tool_calls`、旧式 `functions`/`function_call`、UTF-8 安全流式参数分片、多轮工具结果合并与思考签名/轮次恢复）、结构化输出（`response_format` 含 `json_object` 与 `$defs`/`$ref` `json_schema`）、真实上游 Token `usage`（含 `stream_options.include_usage`）及准确的 `finish_reason`/异常终态映射。详见 [0.5.2 协议补全与兼容性报告](docs/0.5.2.md)。
+- 用户上手与排障教程：[使用教程（0.5.5）](docs/GUIDE.md)
+- 本版本详细报告与验收证据：[0.5.5 版本报告与验收记录](docs/0.5.5.md)
+- 独立 UI 对接契约：[独立 UI 业务接口对接文档](docs/ui-contract.md)
+- 安装、签名更新与卸载：[安装、更新和卸载](docs/updates.md)
+- 正式发行签名与迁移规划：[正式发行签名与密钥迁移方案](docs/signing-and-migration.md)
+- 上游依赖与长期维护：[上游适配层与长期维护指南](docs/upstream-maintenance.md)
+- 酒馆宿主配置与原生构建参考：[宿主配置](docs/hosts.md)、[Android 原生构建](docs/android-native.md)
 
-0.5.1 在 0.5.0 真机实测基础上，放行现代 Chrome 导出的设备绑定 Cookie（含 `__Secure-1PSIDRTS`）并在导入弹窗、账户状态栏与诊断中给出醒目的短期失效提醒；同时修复 Android 10+ 后台 60 秒剪贴板自动清理被系统拒绝的问题，并为上游生成失败补充脱敏 RPC/HTTP 诊断码。详见 [0.5.1 更新说明与真机复验](docs/0.5.1.md)。
+## 版本演进
 
-0.5.0 接通 Mag1cFall/AIStudio2API v0.3.16 的完整 SpiderMonkey WAA 在线链路，支持本机导入本人 Google AI Studio Cookie/会话文件、在线验证账户、拉取真实模型目录并在 SillyTavern / TauriTavern 中进行流式多轮对话。详见 [0.5.0 完整在线版说明与验收步骤](docs/0.5.0.md)。
+- **0.5.5**（当前版）：修复 WAA/BotGuard 因硬编码 `UTC` 导致的 403（按出口自动探测并规范地区时区与语言、拒绝裸 `UTC`、支持刷新/403 重试热切节点自愈、脱敏诊断新增 `account_environment`）。详见 [0.5.5 版本报告](docs/0.5.5.md)。
+- **0.5.4**：9 态生命周期状态机、Android 合规保活与 Doze 恢复、6 层零探活健康检查、403/RPC 7 细粒度分类与有界重试遥测、双端应用内更新与断电恢复日志、冻结版 UI 契约与发行审计门禁。详见 [0.5.4 版本报告](docs/0.5.4.md)。
+- **0.5.3**：多账户独立加密管理与自动迁移、有界 FIFO 请求队列、动态模型可用性管理、统一代理配置、自定义本地端口热切换、Windows 系统托盘与开机自启。详见 [0.5.3 版本报告](docs/0.5.3.md)。
+- **0.5.2**：OpenAI 核心协议补全（流式工具调用、`response_format` 结构化输出、`thought_signature`、真实 Token `usage` 与 `finish_reason`）。详见 [0.5.2 协议报告](docs/0.5.2.md)。
+- **0.5.1**：放行现代 Chrome 设备绑定 Cookie（含 `__Secure-1PSIDRTS`）并给出短期失效提醒、修复 Android 10+ 剪贴板清理与脱敏诊断码。详见 [0.5.1 更新说明](docs/0.5.1.md)。
+- **0.5.0**：接通 Mag1cFall/AIStudio2API v0.3.16 的完整 SpiderMonkey WAA 在线链路。详见 [0.5.0 说明](docs/0.5.0.md)。
+- 早期里程碑：[0.4.0 本地账户集成](docs/0.4.0.md)、[0.3.0 账户联调](docs/0.3.0.md)、[0.2.0 离线候选版](docs/0.2.0.md)、[0.1.0 原型架构](docs/prototype.md)。
 
-0.4.0 增加本机账户导入、加密保存及 Mag 账户运行时的模拟传输验证。Windows x64 与 Android ARM64 开发包、校验、适用范围和真机步骤见 [0.4.0 本地账户集成验证](docs/0.4.0.md)。
-
-0.3.0 正在推进账户接入。账户联调包可验证受本地测试会话保护的 `ais-session-fixture`，并继续提供 `ais-offline`。当前真实 Cookie 路线等待获准的接口和授权说明。 [0.3.0 账户联调](docs/0.3.0.md)
-
-0.2.0 是四端离线候选版。Windows x64 和 Android ARM64 完整包使用 Mag1cFall/AIStudio2API v0.3.16 和 SpiderMonkey。`ais-offline` 启动时验证 SpiderMonkey，文本请求走 Mag Client 的编解码链并由进程内合成服务响应。0.2.0 已在一台实体 ARM64 Android 13 设备跑通连续离线请求、长历史、取消重试和核心启停。更多证据、候选版验收和待测项见 [0.2.0 验收记录](docs/0.2.0.md)。
+## 目录结构
 
 | 路径 | 内容 |
 |---|---|
-| `internal/core` | 统一生成接口、Mag Client 装配与接收侧夹具 |
-| `internal/localapi` | 环回监听、配对认证、模型发现、文本和 SSE、关闭屏障 |
-| `internal/fixture`、`internal/receive` | 合成 wire 夹具和上一轮提取的 Mag 解码器 |
-| `cmd/service`、`windows` | Windows 工作进程、WinForms 管理界面和当前用户安装/卸载 |
-| `cmd/android`、`android` | c-shared JNI、原生 UI、前台服务和 Android Keystore |
-| `extension` | SillyTavern 普通前端扩展 |
-| `native`、`scripts` | 前轮复用探针、真宿主联调与构建脚本 |
-| `evidence`、`dist` | 本轮原始证据与发行物哈希 |
+| `internal/core` | 统一生成接口、Mag Client 装配、重试策略、多账户与代理拨号核心 |
+| `internal/localapi` | 环回监听、配对认证、有界 FIFO 调度、9 态生命周期、健康检查、更新引擎与 SSE |
+| `internal/fixture`、`internal/receive` | 合成离线夹具与接收侧对照解码器 |
+| `cmd/service`、`windows` | Windows 工作进程、WinForms 管理界面、独立 UI 控制器与安装/更新/卸载脚本 |
+| `cmd/android`、`android` | c-shared JNI 桥接、原生界面、前台保活服务、Keystore 加密与 APK 校验器 |
+| `extension` | SillyTavern 前端扩展（含自定义本地端口同步与状态检测） |
+| `native`、`scripts` | 上游 Mag 覆盖层、构建门禁、发行审计、压测与真实宿主回归脚本 |
+| `evidence`、`dist` | 脱敏验收证据与发行产物校验清单（`SHA256SUMS`） |
 
-## 运行
+## 运行与交付产物（0.5.5）
 
-- Windows x64。解压 `ais-companion-windows-x64-0.2.0.zip`，运行 `AIS Companion.exe`，或执行 `Install.ps1` 安装到当前用户并创建开始菜单入口。`Uninstall.ps1` 可关闭已安装的伴侣并清理程序与本地账户数据，默认一并删除配对密钥。ZIP 是未签名的开发安装包。
-- Android ARM64。安装 `ais-companion-android-arm64-mag-v3-debug.apk`，打开应用并点击「启动服务」。通知包含停止入口。Android x86_64 模拟器可使用 `ais-companion-android-x86_64-mag-v3-debug.apk`。两个 APK 均为本地开发签名。
-- 两端使用相同的本地端点 `http://127.0.0.1:41891/v1`，模型 `ais-offline`。在伴侣应用复制配对密钥到同设备宿主的 Custom API Key 字段。详见 [宿主配置](docs/hosts.md)。
-- 「离线测试账户」使用应用生成的虚拟会话，24 小时后到期，可退出和清除。离线生成可独立于测试账户运行。使用应用内「诊断」查看核心、请求与回收状态。Windows 一键保存到「文档 / AIS Companion」，Android 通过系统文件选择器保存。
-- 普通提示词收到「本地响应🙂」。输入 `[ais-test:hold]` 可测试首片后取消，`[ais-test:quota]` 返回 429，`[ais-test:truncate]` 在首片后结束并发送一个错误终态。
+- **Windows x64**：解压 `ais-companion-windows-x64-0.5.5.zip`，可直接便携运行 `AIS Companion.exe`，或运行 `Install.ps1` 安装到当前用户并注册开始菜单快捷方式与 `ais-companion://open`；已安装用户可通过 `Update.ps1` 执行运行中优雅关闭、多指纹证书轮转与带断电恢复日志的安全更新；`Uninstall.ps1` 可关闭伴侣并清理程序与本地数据。当前开发发行包为未商业代码签名的测试安装包，正式签名迁移方案见 [签名与迁移方案](docs/signing-and-migration.md)。
+- **Android ARM64**：安装 `ais-companion-android-arm64-mag-v11-debug.apk`（`versionName=0.5.5`，`versionCode=11`，16 KiB ELF/ZIP 对齐，同本地开发密钥签名，支持从 `0.4.0–0.5.4` 同签名无损覆盖升级并自动保留/迁移账户与配对密钥）。打开应用导入账户后点击「启动服务」，通知栏常驻并支持停止入口；建议在系统电池设置中设为不限制后台电量。
+- **SillyTavern 扩展**：解压 `ais-companion-st-extension-0.5.5.zip` 至用户目录 `extensions/ais-companion/`，支持检测伴侣在线、恢复和重新认证状态，同步自定义本地端口并填写 Custom 连接。
+- **在线账户与多账户管理**：支持导入本人 Google AI Studio 凭据（Playwright `storage_state.json`、Cookie-Editor JSON、Netscape `cookies.txt` 或单行 `Cookie:` 请求头，上限 256 KiB），并在本机加密保存（Windows DPAPI / Android Keystore），绝不上传第三方或写入诊断报告。支持多账户独立管理、重命名、手动切换与单模型可用性控制；放行现代 Chrome 导出的设备绑定 Cookie（含 `__Secure-1PSIDRTS`）并持续提示约 2 小时可能失效。
+- **自定义本地端口与代理**：两端默认监听严格环回端点 `http://127.0.0.1:41891/v1`（仅 `127.0.0.1`），支持 `1024-65535` 自定义本地端口热切换与失败回滚，支持统一代理模式（跟随系统 / 直连 / HTTP / HTTPS / SOCKS5，代理凭据加密存储）以及有界 FIFO 请求队列。在伴侣复制配对密钥粘贴至同设备酒馆的 Custom API Key 即可使用，详细步骤见 [使用教程](docs/GUIDE.md)。
+- **离线调试模式与诊断导出**：在未导入真实账户或排查连通性时，可直接使用内置 `ais-offline` 模型（普通提示返回「本地响应🙂」，`[ais-test:hold]` 测试首片后取消，`[ais-test:quota]` 返回 429，`[ais-test:truncate]` 测试异常截断）及虚拟「离线测试账户」（`ais-session-fixture`，24 小时有效期）。应用内「导出诊断报告」可导出脱敏的生命周期、6 层健康检查与重试遥测快照（Windows 保存到「文档 / AIS Companion」，Android 通过系统文件选择器保存）。
 
 ## 构建和复验
 
-以下在 Windows PowerShell 中执行。工具链只在开发机使用。
+以下构建与门禁命令主要在 Windows PowerShell 中执行（Android Mag 原生 `.so` 编译在 Linux / WSL2 中使用 NDK r30 执行）。
 
 ```powershell
+# 1. Windows x64 完整构建（含 Go -race 测试与 Mag 生命周期回归，通过后打包 ZIP）
 python -X utf8 scripts/build.py windows --go <go.exe> --mingw <llvm-mingw-20261020-ucrt-x86_64>
-python -X utf8 scripts/build.py android --go <go.exe> --sdk <sdk> --java <jdk21>
-python -X utf8 scripts/build.py android --emulator
+
+# 2. Android ARM64 Mag 原生库构建（Linux / WSL2，NDK r30）与 APK 打包（Windows）
+# bash scripts/build-android-mag.sh <ndk-r30> <deps> <moz-obj> <out/libais.so> aarch64
+python -X utf8 scripts/build.py android --go <go.exe> --sdk <sdk> --java <jdk21> --mag-library <out/libais.so>
+
+# 3. ST 扩展、源码归档、校验和与发行审计门禁
 python -X utf8 scripts/build.py extension
 python -X utf8 scripts/build.py source
 python -X utf8 scripts/build.py checksums
-go test -count=1 -v ./...
-python -X utf8 scripts/smoke.py --port 41892
+python -X utf8 scripts/build.py audit-release
+
+# 4. 核心测试、烟雾与 Windows 专项回归
+go test -race -count=1 ./internal/... ./cmd/service
+python -X utf8 scripts/smoke.py --service dist/windows-0.5.5/ais-service.exe --port 41892
+pwsh -File scripts/windows-v054-test.ps1
+pwsh -File scripts/windows-update-test.ps1 -BaselineVersion 0.5.4 -CandidateVersion 0.5.5 -Live
+pwsh -File scripts/windows-ui-test.ps1 -PackageDirectory dist/windows-0.5.5
+pwsh -File scripts/windows-v053-test.ps1 -PackageDirectory dist/windows-0.5.5
 ```
 
-- Windows 使用 llvm-mingw 20261020 UCRT、Go 1.27.4、Windows 自带的 .NET Framework C# 编译器、固定 Mag Git 提交和发布资产。构建脚本校验 Git 版本及 SpiderMonkey/WebP 的 SHA-256，复用 R3 对照测试，已下载的工作树和依赖留在 `.work/`。Go 入口默认取本机 `~/go-sdk/go/bin/go.exe`，也可传参。固定编译器从 [llvm-mingw 发布页](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261020) 取得。固定版本 Go 自动解析受校验的工具链。
-- Android 使用 Go 1.26.6、NDK r28c、SDK 平台 36、Build Tools 36.0.0、JDK 21。构建脚本使用本地开发密钥，并验证 APK 签名、ZIP 16 KiB 对齐和 ELF program header。复用已生成的调试 keystore 才能覆盖升级同一测试包。
-- Android 模拟器验证使用 API 35 Google APIs x86_64 镜像，镜像同时声明 ARM64 翻译 ABI。可用 `adb install -r --abi arm64-v8a dist/ais-companion-android-arm64-debug.apk`，再运行 `python scripts/build.py android-test`、`adb install -r .work/android/test.apk` 和 `adb shell am instrument -w -r app.ais.local.companion.test/app.ais.local.companion.OfflineProbe`。单独的 instrumentation APK 与同一开发密钥签名，无需修改产品 APK。测试应返回 `INSTRUMENTATION_CODE: -1`。测试机上的连续请求和撤销会重置该原型的测试配对。
-- 固定 Mag Linux ARM64 静态库的 Android 链接负例以 `python scripts/build.py probe-android-runtime` 复验。独立原生引擎 configure 入口见 `scripts/android-spidermonkey.sh`。
-- 完整 Mag 和 SpiderMonkey 独立 Bionic 链接、APK 打包与启动探针见 [Android 原生构建](docs/android-native.md)。
-- 在干净 Windows 测试用户执行 `pwsh -File scripts/windows-ui-test.ps1` 可复验安装、界面启停、DPAPI 和卸载。该测试占用固定端口 41891。
-- Windows ST 用未改的 1.19.1 和隔离 data root。安装 ST 依赖后运行 `node server.js --dataRoot <isolated-profile> --port 18751 --browserLaunchEnabled false`。设 `ST_PROBE_DATA`、`PROBE_CHROMIUM`、`NODE_PATH`（含 Playwright），运行 `node scripts/st-test.cjs`。
-- Windows TT 用未改的 2.5.1 官方 portable 产物和独立数据目录。测试专用 WebView2 CDP 仅在隔离 Windows 测试进程开到环回端口 19235，运行 `node scripts/tt-test.cjs`。在 TT 的原生弹窗核对并同意本次虚拟端点 `127.0.0.1:41893`。测试结束后退出该 TT 进程。日常启动无须开启调试。
-- Android ST 后端使用原版 1.19.1，Termux 下使用 Node 24.22.3。先更新 Termux 的依赖，启动隔离的 ST data root 并将扩展解压至该 profile。将 `native/st/android-st.mjs` 和 `native/st/android-st-check.sh` 分别复制为 `/sdcard/Download/ais-android-st.mjs` 和 `/sdcard/Download/ais-android-st-check.sh`。在 Termux 运行后者并粘贴同一模拟器的测试配对密钥，脚本以隐藏终端输入读取，向真实 ST 后端发起测试并将结果保存到 Downloads。
-- Android TT 使用官方 2.5.1 ARM64 APK、Custom 连接与临时聊天。本机配对后在聊天中发送普通文本，再分别发送 `[ais-test:hold]` 并点击停止、发送 `[ais-test:quota]` 检查错误。
+### 工具链说明
 
-查看 [0.2.0 验收、性能和真机清单](docs/0.2.0.md)、[安装和更新](docs/updates.md) 及 [0.1.0 架构与历史证据](docs/prototype.md)。
+- **Windows 完整链**：Go 1.27.4 + llvm-mingw 20261020 UCRT（[llvm-mingw 发布页](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261020)）+ Windows 自带 .NET Framework C# 编译器，锁定 Mag `v0.3.16`、SpiderMonkey `v158.0.1-aistudio2api.2` 与 `libwebp` `v1.6.0-aistudio2api.1` 的 Git 提交号及发布资产 SHA-256。构建工作树与依赖缓存在 `.work/`；`scripts/build.py windows` 会先跑通 Go 竞态测试与 Mag 离线生命周期测试，再生成 `dist/ais-companion-windows-x64-0.5.5.zip`。
+- **Android Mag 完整链**：Go 1.27.4 + NDK r30（`scripts/build-android-mag.sh` 静态链接 Bionic SpiderMonkey 与 `libwebp` 并强制断言所有 `PT_LOAD` 对齐 `0x4000` 且零 `libc++_shared.so` 依赖）+ JDK 21 + Android SDK 平台 36 / Build Tools 36.0.0（`scripts/build.py android` 打包并校验 ELF Machine/16 KiB 对齐、ZIP 16 KiB 对齐与本地开发密钥 v2/v3 签名）。复用 `.work/android/debug.jks` 可保证同签名覆盖升级。详情见 [Android 原生构建](docs/android-native.md)。
+- **离线便携回退链（可选）**：纯 Go（`go.mod` 基线 `go 1.26.6`）可直接运行无 CGO 便携版测试；`scripts/build.py android` 在不传 `--mag-library` 时可构建轻量离线接收侧夹具 APK（使用 SDK 内置 NDK），`scripts/build.py probe-android-runtime` 用于复验上游 Linux ARM64 静态库在 Bionic 下的链接负例。
+
+### 专项验收与真宿主联调
+
+- **发行门禁**：`python -X utf8 scripts/build.py audit-release` 自动校验版本全链路一致（Go 核心、WinForms 程序集与常量、`Install.ps1`、扩展清单、文档与默认 APK Manifest/DEX/签名/16 KiB 对齐）、ZIP/payload 内容一致、校验和一致以及零凭据/私钥/Keystore 泄漏。
+- **Windows 专项回归**：
+  - `pwsh -File scripts/windows-v054-test.ps1`：验证断电恢复日志（`Update Journal`）、多指纹证书轮转、实时工作进程 6 层健康检查、网络状态恢复、事件序号与更新状态。
+  - `pwsh -File scripts/windows-update-test.ps1 -BaselineVersion 0.5.4 -CandidateVersion 0.5.5 -Live`：验证运行中升级自动优雅关闭并恢复服务、错误指纹/篡改/降级/坏 worker 预检拒绝、交换失败回滚与运行中卸载。
+  - `pwsh -File scripts/windows-ui-test.ps1`：验证 WinForms UI 启停、DPAPI v2 账户恢复、仅环回 TCP 零 UDP 与脱敏诊断导出（占用端口 `41891`）。
+  - `pwsh -File scripts/windows-v053-test.ps1`：验证 DPAPI v1→v2 迁移、多账户 CRUD、加密代理、HKCU 开机自启与端口热切换。
+- **Android 实机探针**：使用 `python -X utf8 scripts/build.py android-test` 构建同签名测试 APK（`.work/android/test.apk`），安装后通过 `adb shell am instrument -w -r -e mode v054-stability app.ais.local.companion.test/app.ais.local.companion.OfflineProbe` 复验幂等启停、6 层健康检查、JNI 并发、网络恢复与 APK 校验器（返回 `INSTRUMENTATION_CODE: -1`）。
+- **Windows ST / TT 真宿主联调**：
+  - SillyTavern 1.19.1（隔离 data root，端口 `18751`）：设置 `ST_PROBE_DATA`、`PROBE_CHROMIUM`、`NODE_PATH`（含 Playwright）后运行 `node scripts/st-test.cjs`（默认指向 `dist/windows-0.5.5/ais-service.exe`）。
+  - TauriTavern 2.5.1 portable（隔离数据目录，测试专用环回 CDP 端口 `19235`）：运行 `node scripts/tt-test.cjs` 并在原生弹窗确认本地测试端点 `127.0.0.1:41893`。
+- **Android ST / TT 真宿主联调**：Android ST 在 Termux 下启动原版 1.19.1 并解压扩展，可配合 `native/st/android-st.mjs` 与 `native/st/android-st-check.sh` 复验；Android TT 使用官方 ARM64 APK 连接 `http://127.0.0.1:41891/v1` 完成配对与聊天验证。

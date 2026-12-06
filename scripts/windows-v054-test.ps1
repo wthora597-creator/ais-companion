@@ -1,6 +1,6 @@
 param(
-    [string]$CandidateVersion = '0.5.4',
-    [string]$BaselineVersion = '0.5.3'
+    [string]$CandidateVersion = '0.5.5',
+    [string]$BaselineVersion = '0.5.4'
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security.Cryptography.Pkcs
@@ -18,6 +18,7 @@ $keyA = [Security.Cryptography.RSA]::Create(2048)
 $keyB = [Security.Cryptography.RSA]::Create(2048)
 $certA = $null
 $certB = $null
+$proc = $null
 
 try {
     New-Item -ItemType Directory -Force -Path $programs, $bundle | Out-Null
@@ -163,6 +164,10 @@ try {
         cleanUninstall = $true
     } | ConvertTo-Json -Depth 6
 } finally {
+    if ($proc) {
+        try { if (!$proc.HasExited) { $proc.Kill(); $null = $proc.WaitForExit(2000) } } catch {}
+        try { $proc.Dispose() } catch {}
+    }
     if ($certA) { $certA.Dispose() }
     if ($certB) { $certB.Dispose() }
     $keyA.Dispose()

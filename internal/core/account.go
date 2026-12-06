@@ -37,6 +37,8 @@ type RuntimeConfig struct {
 	CacheDir    string
 	Proxy       string
 	ProxyConfig ProxyConfig
+	Locale      string
+	Timezone    string
 }
 
 type ModelCapabilities struct {
@@ -81,6 +83,22 @@ type IdleConnectionCloser interface {
 // sending any upstream generation request.
 type RuntimeHealthReporter interface {
 	RuntimeHealthy() (bool, string)
+}
+
+// EnvironmentSnapshot records the sanitized locale/timezone currently applied
+// to the active online SpiderMonkey WAA runtime (strictly free of exit IPs,
+// hostnames, or credentials).
+type EnvironmentSnapshot struct {
+	Locale         string `json:"locale,omitempty"`
+	Timezone       string `json:"timezone,omitempty"`
+	TimezoneSource string `json:"timezone_source,omitempty"`
+	LocaleSource   string `json:"locale_source,omitempty"`
+}
+
+// RuntimeEnvironmentReporter is optionally implemented by an AccountRuntime to
+// expose its active sanitized locale/timezone and resolution sources.
+type RuntimeEnvironmentReporter interface {
+	RuntimeEnvironment() EnvironmentSnapshot
 }
 
 var transientPermissionBackoffs = []time.Duration{

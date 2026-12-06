@@ -1,9 +1,9 @@
-﻿param([string]$PackageDirectory)
+﻿param([string]$PackageDirectory, [string]$ExpectedVersion = '0.5.5')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $root = Split-Path -Parent $PSScriptRoot
-$pkg = if ($PackageDirectory) { (Resolve-Path -LiteralPath $PackageDirectory).Path } else { Join-Path $root 'dist/windows-0.5.3' }
+$pkg = if ($PackageDirectory) { (Resolve-Path -LiteralPath $PackageDirectory).Path } else { Join-Path $root "dist/windows-$ExpectedVersion" }
 $trial = Join-Path $root ('.work/windows-v053-test-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $trial | Out-Null
 
@@ -141,7 +141,7 @@ try {
     if ($readyLine -ne 'ready http://127.0.0.1:41951/v1') { throw "Unexpected ready line: $readyLine" }
 
     $health = Invoke-RestMethod 'http://127.0.0.1:41951/health' -TimeoutSec 2
-    if ($health.version -ne '0.5.3' -or $health.listen_port -ne 41951) { throw "Unexpected health: $($health | ConvertTo-Json -Compress)" }
+    if ($health.version -ne $ExpectedVersion -or $health.listen_port -ne 41951) { throw "Unexpected health: $($health | ConvertTo-Json -Compress)" }
 
     # Rebind to 41952 via ctrl RPC
     $ctrlRebind = 'ctrl ' + (@{ id = 'r1'; method = 'config.update_port'; params = @{ port = 41952 } } | ConvertTo-Json -Compress)
@@ -196,5 +196,5 @@ try {
     hkcuAutoStartRegisterAndRevoke = $true
     liveServicePortRebind = $true
     liveHistoryRedaction = $true
-    version = '0.5.3'
+    version = $ExpectedVersion
 } | ConvertTo-Json

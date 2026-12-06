@@ -177,7 +177,7 @@ func (sw *sseStreamWriter) ensureHeaders() {
 func (sw *sseStreamWriter) sendDelta(delta map[string]any, finish any, providerReason string) error {
 	first := !sw.started
 	sw.ensureHeaders()
-	if first && finish == nil {
+	if first {
 		delta["role"] = "assistant"
 	}
 	choice := map[string]any{

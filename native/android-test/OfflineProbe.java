@@ -532,7 +532,7 @@ public final class OfflineProbe extends Instrumentation {
     private void testDeviceSmoke(Bundle result) throws Exception {
         // Non-destructive verification on a real device: preserves existing Keystore pairing key & saved account.
         command(CompanionService.START);
-        check(waitForHealth(true).contains("0.5.4"), "service did not report version 0.5.4");
+        check(waitForHealth(true).contains("0.5.5"), "service did not report version 0.5.5");
         JSONObject health = null;
         long startWait = SystemClock.elapsedRealtime();
         while (SystemClock.elapsedRealtime() - startWait < 30000) {
@@ -666,7 +666,7 @@ public final class OfflineProbe extends Instrumentation {
         }
         // Ensure foreground service is running and wait for saved real Google account to reach online_ready.
         command(CompanionService.START);
-        check(waitForHealth(true).contains("0.5.4"), "service did not report version 0.5.4");
+        check(waitForHealth(true).contains("0.5.5"), "service did not report version 0.5.5");
         JSONObject health = null;
         long startWait = SystemClock.elapsedRealtime();
         long deadline = startWait + 95000;
@@ -954,10 +954,14 @@ public final class OfflineProbe extends Instrumentation {
 
         // 8. Final sanitized diagnostics snapshot.
         JSONObject diag = remoteDiagnostics(key);
+        JSONObject diagEnv = diag.optJSONObject("account_environment");
+        check(diagEnv != null && diagEnv.optString("timezone").length() > 0 && !"UTC".equalsIgnoreCase(diagEnv.optString("timezone")),
+            "online diagnostics missing non-UTC account_environment: " + diagEnv);
         summary.put("diagnostics", new JSONObject()
             .put("version", diag.optString("version"))
             .put("mode", diag.optString("mode"))
             .put("account_state", diag.optString("account_state"))
+            .put("account_environment", diagEnv)
             .put("last_usage_source", diag.optString("last_usage_source"))
             .put("last_schema_mode", diag.optString("last_schema_mode"))
             .put("successful", diag.optLong("successful"))
@@ -1194,7 +1198,7 @@ public final class OfflineProbe extends Instrumentation {
         summary.put("eventsStatus", evtStatus.getJSONObject("result"));
 
         JSONObject updStatus = sendCtrl("update.status", null);
-        check(updStatus.optBoolean("ok") && "0.5.4".equals(updStatus.getJSONObject("result").optString("current_version")),
+        check(updStatus.optBoolean("ok") && "0.5.5".equals(updStatus.getJSONObject("result").optString("current_version")),
             "update.status version mismatch: " + updStatus);
         summary.put("updateStatus", updStatus.getJSONObject("result"));
 

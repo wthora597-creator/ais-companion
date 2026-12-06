@@ -152,6 +152,10 @@ func (s *Service) SetActiveAccount(accountID, displayName string, data []byte, f
 		return s.AccountInfo(), ErrAccountBusy
 	}
 
+	return s.applyActiveAccountLocked(accountID, displayName, data, state, runtime), nil
+}
+
+func (s *Service) applyActiveAccountLocked(accountID, displayName string, data []byte, state core.AccountState, runtime core.AccountRuntime) AccountSnapshot {
 	// Cancel queued requests belonging to the previous account so they never
 	// execute under the new identity.
 	if s.scheduler != nil {
@@ -159,11 +163,10 @@ func (s *Service) SetActiveAccount(accountID, displayName string, data []byte, f
 	}
 
 	if state == core.AccountVerifying {
-		s.startOnlineVerificationLocked(accountID, displayName, data)
-		return s.AccountInfo(), nil
+		return s.startOnlineVerificationLocked(accountID, displayName, data)
 	}
 	s.replaceAccountLocked(accountID, displayName, state, runtime, "")
-	return s.AccountInfo(), nil
+	return s.AccountInfo()
 }
 
 // SwitchAccount clears or replaces the active account cleanly. When data is
@@ -311,13 +314,26 @@ func (s *Service) RefreshAccount() core.AccountState {
 
 	if len(retryCopy) > 0 {
 		defer clear(retryCopy)
-		return s.startOnlineVerificationLocked(acctID, displayName, retryCopy)
+		return s.startOnlineVerificationLocked(acctID, displayName, retryCopy).State
 	}
 	if bound != nil && bound.runtime.Online() && bound.ctx.Err() == nil &&
-		(state == core.AccountOnlineReady || state == core.AccountRateLimited) {
+		(state == core.AccountOnlineReady || state == core.AccountRateLimited || state == core.AccountNetworkError) {
 		return s.startOnlineRefreshLocked(bound)
 	}
 	return s.AccountStatus()
+}
+
+func (s *Service) clearStaleAccountError(accountID string) {
+	a := &s.account
+	a.mu.Lock()
+	if a.accountID == "" || (accountID != "" && a.accountID != accountID) ||
+		a.state != core.AccountOnlineReady || a.lastError == "" {
+		a.mu.Unlock()
+		return
+	}
+	a.lastError = ""
+	a.mu.Unlock()
+	s.notifyAccountChange()
 }
 
 func (s *Service) hasActiveAccountTrafficLocked() bool {
@@ -334,11 +350,11 @@ func (s *Service) hasActiveAccountTrafficLocked() bool {
 	return s.scheduler.BusyForAccount(acctID)
 }
 
-func (s *Service) startOnlineVerificationLocked(accountID, displayName string, data []byte) core.AccountState {
+func (s *Service) startOnlineVerificationLocked(accountID, displayName string, data []byte) AccountSnapshot {
 	a := &s.account
 	s.stopAccountLocked()
 	if s.lifetime.Err() != nil {
-		return core.AccountEmpty
+		return s.AccountInfo()
 	}
 	payload := append([]byte(nil), data...)
 	deviceBound := core.IsDeviceBoundAccount(payload)
@@ -360,6 +376,7 @@ func (s *Service) startOnlineVerificationLocked(accountID, displayName string, d
 	a.retryInput = nil
 	a.mu.Unlock()
 	s.notifyAccountChange()
+	started := s.AccountInfo()
 
 	go func() {
 		defer close(done)
@@ -418,7 +435,7 @@ func (s *Service) startOnlineVerificationLocked(accountID, displayName string, d
 		}
 		s.notifyAccountChange()
 	}()
-	return core.AccountVerifying
+	return started
 }
 
 func (s *Service) startOnlineRefreshLocked(bound *accountBinding) core.AccountState {
@@ -480,6 +497,9 @@ func (s *Service) startOnlineRefreshLocked(bound *accountBinding) core.AccountSt
 					a.state = core.AccountNetworkError
 				}
 				a.lastError = accountStateToErrorCode(nextState)
+				if a.lastError == "" {
+					a.lastError = "network_error"
+				}
 			}
 		}
 		a.mu.Unlock()
@@ -579,19 +599,48 @@ func (s *Service) replaceAccountLocked(
 	return state
 }
 
-// RebuildActiveOnlineRuntime recreates the active online runtime after a proxy
-// configuration change so new requests never mix old and new network settings.
-func (s *Service) RebuildActiveOnlineRuntime(credentials []byte, forceCancel bool) (AccountSnapshot, error) {
+var errProxyCredentialsRequired = errors.New("account credentials required for proxy change")
+
+// updateProxyForAccount commits proxy settings only after the active account can
+// accept the change, then rebuilds its runtime with that configuration.
+func (s *Service) updateProxyForAccount(cfg core.ProxyConfig, credentials []byte, forceCancel bool) (core.RedactedProxyConfig, AccountSnapshot, error) {
 	a := &s.account
+	a.update.Lock()
+	defer a.update.Unlock()
+
 	a.mu.Lock()
 	acctID := a.accountID
 	displayName := a.displayName
 	bound := a.bound
+	verifying := a.state == core.AccountVerifying
 	a.mu.Unlock()
-	if acctID == "" || (bound != nil && !bound.runtime.Online()) || len(credentials) == 0 {
-		return s.AccountInfo(), nil
+	if acctID == "" || (bound != nil && !bound.runtime.Online()) {
+		redacted, err := s.UpdateProxyConfig(cfg)
+		return redacted, s.AccountInfo(), err
 	}
-	return s.SetActiveAccount(acctID, displayName, credentials, forceCancel)
+	if !forceCancel && s.hasActiveAccountTrafficLocked() {
+		return core.RedactedProxyConfig{}, s.AccountInfo(), ErrAccountBusy
+	}
+
+	if len(credentials) == 0 {
+		if bound == nil && !verifying {
+			redacted, err := s.UpdateProxyConfig(cfg)
+			return redacted, s.AccountInfo(), err
+		}
+		return core.RedactedProxyConfig{}, s.AccountInfo(), errProxyCredentialsRequired
+	}
+	state, runtime := core.PrepareAccount(credentials)
+	if state == core.AccountInvalid || state == core.AccountUnsupported {
+		return core.RedactedProxyConfig{}, AccountSnapshot{AccountID: acctID, DisplayName: displayName, State: state}, nil
+	}
+	redacted, err := s.UpdateProxyConfig(cfg)
+	if err != nil {
+		if runtime != nil {
+			runtime.Close()
+		}
+		return redacted, s.AccountInfo(), err
+	}
+	return redacted, s.applyActiveAccountLocked(acctID, displayName, credentials, state, runtime), nil
 }
 
 func (s *Service) AccountStatus() core.AccountState {
@@ -634,7 +683,8 @@ func (s *Service) notifyAccountChange() {
 		switch snap.State {
 		case core.AccountExpired, core.AccountRestricted:
 			s.setLifecycleState(StateReauthRequired, snap.LastError)
-		case core.AccountOnlineReady, core.AccountMockReady, core.AccountEmpty:
+		case core.AccountOnlineReady, core.AccountMockReady, core.AccountEmpty,
+			core.AccountVerifying, core.AccountNetworkError, core.AccountRateLimited, core.AccountRuntimeError:
 			if s.LifecycleState() == StateReauthRequired {
 				s.setLifecycleState(StateRunning, "")
 			}
@@ -661,20 +711,17 @@ func (s *Service) closeIdleAccountConnections() {
 	}
 }
 
-func (s *Service) waitForAccountSettled(ctx context.Context) core.AccountState {
+func (s *Service) waitForAccountSettled(ctx context.Context) AccountSnapshot {
 	s.account.mu.Lock()
 	done := s.account.verifyDone
-	state := s.account.state
 	s.account.mu.Unlock()
-	if done == nil {
-		return state
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
 	}
-	select {
-	case <-done:
-		return s.AccountStatus()
-	case <-ctx.Done():
-		return s.AccountStatus()
-	}
+	return s.AccountInfo()
 }
 
 func (s *Service) accountModels() []core.ModelInfo {

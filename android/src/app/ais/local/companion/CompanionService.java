@@ -22,13 +22,16 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Base64;
+import dalvik.system.BaseDexClassLoader;
 import java.io.File;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,13 +48,17 @@ public final class CompanionService extends Service {
     static final String FORGET = "forget";
     private static final String CHANNEL = "ais-companion";
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+    private static final ExecutorService CONTROL_FAST = Executors.newFixedThreadPool(2);
+    private static final ExecutorService NETWORK = Executors.newFixedThreadPool(2);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final CopyOnWriteArrayList<Runnable> LISTENERS = new CopyOnWriteArrayList<>();
+    private static final CopyOnWriteArrayList<Consumer<JSONObject>> EVENT_LISTENERS = new CopyOnWriteArrayList<>();
     static volatile String status = "服务已停止";
     static volatile String state = "stopped";
     private static String lastStartError = "";
-    private static boolean loaded;
+    private static volatile boolean loaded;
     private static volatile CompanionService owner;
+    private static volatile CompanionService startingOwner;
     private static String managedStatus = "empty";
     private static volatile int managedModels = 0;
     private static volatile boolean managedDeviceBound = false;
@@ -67,14 +74,17 @@ public final class CompanionService extends Service {
     private volatile boolean destroyed;
     private ConnectivityManager.NetworkCallback networkCallback;
     private BroadcastReceiver powerReceiver;
+    private PowerManager.WakeLock networkRecoveryWakeLock;
+    private long networkRecoveryDeadline;
+    private long pendingRecoverySequence;
+    private final Runnable pollLifecycle = () -> CONTROL_FAST.execute(this::syncLifecycleStateFromCore);
     private final IBinder localBinder = new LocalBinder();
 
     public final class LocalBinder extends Binder {
         public CompanionService getService() { return CompanionService.this; }
     }
 
-    private static native int startNative(String key, long expiresAtMillis, String cacheDir, String proxy);
-    private static native int startConfigNative(String configJson);
+    private static native int startConfigNative(byte[] configJson);
     private static native void setFixtureSessionNative(long expiresAtMillis);
     private static native void stopNative();
     private static native byte[] diagnosticsNative();
@@ -83,8 +93,14 @@ public final class CompanionService extends Service {
     private static native String managedAccountNative(int action, byte[] data);
     private static final int ACCOUNT_CHECK = 0, ACCOUNT_LOAD = 1, ACCOUNT_CLEAR = 2, ACCOUNT_STATUS = 3, ACCOUNT_REFRESH = 4;
 
-    static void listen(Runnable listener) { LISTENERS.add(listener); }
-    static void unlisten(Runnable listener) { LISTENERS.remove(listener); }
+    private static <T> void postCallback(Consumer<T> callback, T value) {
+        if (callback != null) MAIN.post(() -> callback.accept(value));
+    }
+
+    static void listen(Runnable listener) { if (listener != null) LISTENERS.add(listener); }
+    static void unlisten(Runnable listener) { if (listener != null) LISTENERS.remove(listener); }
+    static void addControlEventListener(Consumer<JSONObject> listener) { if (listener != null) EVENT_LISTENERS.add(listener); }
+    static void removeControlEventListener(Consumer<JSONObject> listener) { if (listener != null) EVENT_LISTENERS.remove(listener); }
 
     static int managedModelCount() { return managedModels; }
     static boolean isManagedDeviceBound() { return managedDeviceBound; }
@@ -124,8 +140,9 @@ public final class CompanionService extends Service {
                         LinkProperties lp = cm.getLinkProperties(active);
                         if (lp != null) {
                             ProxyInfo pi = lp.getHttpProxy();
-                            if (pi != null && pi.getHost() != null && !pi.getHost().trim().isEmpty() && pi.getPort() > 0) {
-                                return "http://" + pi.getHost().trim() + ":" + pi.getPort();
+                            if (pi != null) {
+                                String endpoint = systemProxyEndpoint(pi.getHost(), Integer.toString(pi.getPort()));
+                                if (!endpoint.isEmpty()) return endpoint;
                             }
                         }
                     }
@@ -142,12 +159,35 @@ public final class CompanionService extends Service {
             host = System.getProperty("http.proxyHost");
             port = System.getProperty("http.proxyPort");
         }
-        if (host == null || host.trim().isEmpty()) return "";
-        host = host.trim();
-        if (port != null && !port.trim().isEmpty()) {
-            return "http://" + host + ":" + port.trim();
+        return systemProxyEndpoint(host, port);
+    }
+
+    private static String systemProxyEndpoint(String host, String port) {
+        if (host == null || port == null || !port.trim().matches("[0-9]{1,5}")) return "";
+        int number = Integer.parseInt(port.trim());
+        if (number < 1 || number > 65535) return "";
+        String address = host.trim();
+        if (address.startsWith("[") && address.endsWith("]")) {
+            address = address.substring(1, address.length() - 1);
+            if (address.indexOf(':') < 0) return "";
         }
-        return "http://" + host;
+        if (address.indexOf(':') >= 0) {
+            int zone = address.indexOf('%');
+            if (zone >= 0) {
+                String scope = address.substring(zone + 1);
+                if (!scope.matches("[A-Za-z0-9_.~-]+")) return "";
+                address = address.substring(0, zone) + "%25" + scope;
+            }
+            address = "[" + address + "]";
+        } else if (!address.matches("[A-Za-z0-9_.-]+")) {
+            return "";
+        }
+        try {
+            java.net.URI endpoint = new java.net.URI("http://" + address + ":" + number);
+            return endpoint.getHost() != null ? endpoint.toString() : "";
+        } catch (java.net.URISyntaxException e) {
+            return "";
+        }
     }
 
     private static int countOpenFileDescriptors() {
@@ -188,8 +228,58 @@ public final class CompanionService extends Service {
         return context.getSharedPreferences("companion-service", MODE_PRIVATE).getBoolean("restore", false);
     }
 
+    static void requestStop(Context context) {
+        Context app = context.getApplicationContext();
+        MAIN.post(() -> {
+            if ("stopping".equals(state)) return;
+            long gen = SERVICE_GEN.incrementAndGet();
+            app.getSharedPreferences("companion-service", MODE_PRIVATE).edit()
+                .putBoolean("restore", false).putBoolean("boot_recovery_deferred", false).commit();
+            CompanionService service = owner != null ? owner : startingOwner;
+            if (service == null || service.destroyed) {
+                app.stopService(new Intent(app, CompanionService.class));
+                return;
+            }
+            service.stopStartedService(gen, 0, false);
+        });
+    }
+
+    private void stopStartedService(long gen, int startId, boolean forgetPairing) {
+        if (!"stopping".equals(state)) update("stopping", "正在停止服务并等待资源回收…");
+        // Queue the accepted stop before any later start, even if that start supersedes its UI result.
+        WORKER.execute(() -> {
+            saveRestore(false);
+            if (owner == this) stopOffline();
+            if (startingOwner == this) startingOwner = null;
+            lastStartError = "";
+            String message = "服务已停止";
+            if (forgetPairing) {
+                try {
+                    PairingVault.remove(this);
+                    message = "配对密钥已删除";
+                } catch (Exception e) {
+                    lastStartError = "pairing_clear_failed";
+                    message = "配对密钥删除失败，请重试。";
+                }
+            }
+            final String stoppedMessage = message;
+            MAIN.post(() -> {
+                if (SERVICE_GEN.get() != gen) return;
+                if (!destroyed) stopForeground(STOP_FOREGROUND_REMOVE);
+                update("stopped", stoppedMessage);
+                if (!destroyed) {
+                    if (startId == 0) stopSelf();
+                    else stopSelf(startId);
+                }
+            });
+        });
+    }
+
     private void saveRestore(boolean restore) {
-        getSharedPreferences("companion-service", MODE_PRIVATE).edit().putBoolean("restore", restore).commit();
+        android.content.SharedPreferences.Editor editor =
+            getSharedPreferences("companion-service", MODE_PRIVATE).edit().putBoolean("restore", restore);
+        if (!restore) editor.putBoolean("boot_recovery_deferred", false);
+        editor.commit();
     }
 
     enum AccountAction { READ, SIGN_IN, CLEAR }
@@ -256,14 +346,100 @@ public final class CompanionService extends Service {
     }
 
     static void sendControl(String method, JSONObject params, Consumer<JSONObject> callback) {
-        WORKER.execute(() -> {
+        ExecutorService executor;
+        switch (method) {
+        case "account.verify":
+        case "config.test_proxy":
+        case "service.health_check":
+        case "update.check":
+            executor = NETWORK;
+            break;
+        case "service.status":
+        case "events.status":
+        case "queue.status":
+        case "queue.cancel_active":
+        case "queue.cancel_queued":
+        case "models.list":
+        case "history.list":
+        case "errors.catalog":
+        case "errors.explain":
+        case "diagnostics.export":
+        case "update.status":
+        case "update.cancel":
+            executor = CONTROL_FAST;
+            break;
+        default:
+            executor = WORKER;
+        }
+        executor.execute(() -> {
             JSONObject res = sendControlSync(method, params);
-            MAIN.post(() -> callback.accept(res));
+            postCallback(callback, res);
+        });
+    }
+
+    static void getServiceStatus(Context context, Consumer<JSONObject> callback) {
+        Context app = context.getApplicationContext();
+        CONTROL_FAST.execute(() -> {
+            JSONObject reply;
+            if (owner != null) {
+                reply = sendControlSync("service.status", null);
+            } else {
+                reply = new JSONObject();
+                try {
+                    ConfigVault.ServiceConfig cfg = ConfigVault.loadServiceConfig(app);
+                    ConfigVault.ProxySettings proxy = ConfigVault.loadProxy(app);
+                    ManagedAccountVault.AccountRecord active = ManagedAccountVault.getActiveAccount(app);
+                    JSONObject result = new JSONObject();
+                    result.put("state", state);
+                    result.put("service_state", state);
+                    result.put("listen_port", cfg.listenPort);
+                    result.put("base_url", "http://127.0.0.1:" + cfg.listenPort + "/v1");
+                    result.put("latest_event_seq", 0);
+                    result.put("dropped_events", 0);
+                    result.put("proxy", proxy.toRedactedJson());
+                    JSONObject acctObj = new JSONObject();
+                    acctObj.put("account_id", active != null && active.id != null ? active.id : "");
+                    acctObj.put("display_name", active != null && active.displayName != null ? active.displayName : "");
+                    acctObj.put("state", ManagedAccountVault.exists(app) ? "saved" : "empty");
+                    acctObj.put("device_bound", managedDeviceBound);
+                    acctObj.put("model_count", 0);
+                    acctObj.put("online", false);
+                    result.put("account", acctObj);
+                    result.put("update", cfg.updateConfigForCore().put("state", "idle"));
+                    reply.put("ok", true);
+                    reply.put("result", result);
+                } catch (Exception e) {
+                    try { reply.put("ok", false).put("error_code", "runtime_error"); } catch (JSONException ignored) {}
+                }
+            }
+            postCallback(callback, reply);
+        });
+    }
+
+    static void saveServiceConfig(Context app, String method, Consumer<ConfigVault.ServiceConfig> change,
+                                  Consumer<JSONObject> callback) {
+        WORKER.execute(() -> {
+            JSONObject reply;
+            try {
+                ConfigVault.ServiceConfig cfg = ConfigVault.loadServiceConfig(app);
+                change.accept(cfg);
+                ConfigVault.saveServiceConfig(app, cfg);
+                JSONObject params = "update.config".equals(method) ? cfg.updateConfigForCore() :
+                    new JSONObject().put("max_queue_size", cfg.queueMaxSize)
+                        .put("queue_timeout_ms", (long) cfg.queueTimeoutSec * 1000L);
+                reply = owner != null ? sendControlSync(method, params) :
+                    new JSONObject().put("ok", true).put("result", params);
+            } catch (Exception e) {
+                reply = new JSONObject();
+                try { reply.put("ok", false).put("error_code", "config_save_failed"); }
+                catch (JSONException ignored) {}
+            }
+            postCallback(callback, reply);
         });
     }
 
     static void pollControlEvents(Consumer<JSONArray> callback) {
-        WORKER.execute(() -> {
+        CONTROL_FAST.execute(() -> {
             JSONArray events;
             try {
                 if (loaded) {
@@ -275,8 +451,7 @@ public final class CompanionService extends Service {
             } catch (Exception | LinkageError e) {
                 events = new JSONArray();
             }
-            JSONArray out = events;
-            MAIN.post(() -> callback.accept(out));
+            postCallback(callback, events);
         });
     }
 
@@ -345,8 +520,7 @@ public final class CompanionService extends Service {
             } finally {
                 if (bytes != null) Arrays.fill(bytes, (byte) 0);
             }
-            String report = result;
-            MAIN.post(() -> callback.accept(report));
+            postCallback(callback, result);
         });
     }
 
@@ -380,8 +554,7 @@ public final class CompanionService extends Service {
             } finally {
                 if (creds != null) Arrays.fill(creds, (byte) 0);
             }
-            JSONObject report = out;
-            MAIN.post(() -> callback.accept(report));
+            postCallback(callback, out);
         });
     }
 
@@ -395,7 +568,7 @@ public final class CompanionService extends Service {
                     if (target.active && owner != null) {
                         JSONObject reply = sendControlSync("account.clear_active", new JSONObject().put("force_cancel", forceCancel));
                         if (!reply.optBoolean("ok") && "busy".equals(reply.optString("error_code"))) {
-                            MAIN.post(() -> callback.accept(false));
+                            postCallback(callback, false);
                             return;
                         }
                     }
@@ -413,14 +586,15 @@ public final class CompanionService extends Service {
                     ok = true;
                 }
             } catch (Exception ignored) {}
-            boolean report = ok;
-            MAIN.post(() -> callback.accept(report));
+            postCallback(callback, ok);
         });
     }
 
     static void verifyManagedAccount(Context context, String accountId, Consumer<JSONObject> callback) {
         Context app = context.getApplicationContext();
-        WORKER.execute(() -> {
+        CompanionService requestOwner = owner;
+        long generation = SERVICE_GEN.get();
+        NETWORK.execute(() -> {
             byte[] creds = null;
             JSONObject out;
             try {
@@ -429,7 +603,9 @@ public final class CompanionService extends Service {
                 p.put("account_id", accountId);
                 p.put("credentials_base64", Base64.encodeToString(creds, Base64.NO_WRAP));
                 out = sendControlSync("account.verify", p);
-                if (out.optBoolean("ok") && out.optJSONObject("result") != null) {
+                if ((requestOwner != null && requestOwner.destroyed) || requestOwner != owner || generation != SERVICE_GEN.get()) {
+                    out = new JSONObject().put("ok", false).put("error_code", "cancelled");
+                } else if (out.optBoolean("ok") && out.optJSONObject("result") != null) {
                     JSONObject res = out.optJSONObject("result");
                     ManagedAccountVault.updateMetadata(app, accountId,
                         res.optString("state", "unverified"),
@@ -445,8 +621,7 @@ public final class CompanionService extends Service {
             } finally {
                 if (creds != null) Arrays.fill(creds, (byte) 0);
             }
-            JSONObject report = out;
-            MAIN.post(() -> callback.accept(report));
+            postCallback(callback, out);
         });
     }
 
@@ -461,8 +636,7 @@ public final class CompanionService extends Service {
                     if (owner != null) {
                         out = sendControlSync("config.update_port", new JSONObject().put("port", port));
                         if (!out.optBoolean("ok")) {
-                            JSONObject failed = out;
-                            MAIN.post(() -> callback.accept(failed));
+                            postCallback(callback, out);
                             return;
                         }
                     } else {
@@ -476,20 +650,34 @@ public final class CompanionService extends Service {
                 out = new JSONObject();
                 try { out.put("ok", false).put("error_code", "runtime_error"); } catch (JSONException ignored) {}
             }
-            JSONObject report = out;
-            MAIN.post(() -> callback.accept(report));
+            postCallback(callback, out);
         });
     }
 
     static void updateProxyConfig(Context context, ConfigVault.ProxySettings proxy, boolean forceCancel, Consumer<JSONObject> callback) {
+        updateProxyConfig(context, proxy, forceCancel, false, callback);
+    }
+
+    static void updateProxyConfig(Context context, ConfigVault.ProxySettings proxy, boolean forceCancel,
+                                  boolean preserveExistingCredentials, Consumer<JSONObject> callback) {
         Context app = context.getApplicationContext();
         WORKER.execute(() -> {
             byte[] creds = null;
             JSONObject out;
             try {
+                ConfigVault.ProxySettings effective = proxy != null ? proxy.copy() : new ConfigVault.ProxySettings();
+                if (preserveExistingCredentials &&
+                        ("http".equalsIgnoreCase(effective.mode) || "socks5".equalsIgnoreCase(effective.mode)) &&
+                        (effective.password == null || effective.password.isEmpty())) {
+                    ConfigVault.ProxySettings saved = ConfigVault.loadProxy(app);
+                    if (!saved.loadFailed) {
+                        if (effective.username == null || effective.username.isEmpty()) effective.username = saved.username;
+                        effective.password = saved.password;
+                    }
+                }
                 if (owner != null) {
                     JSONObject p = new JSONObject();
-                    p.put("proxy", proxy.toCoreJson(detectSystemProxy(app)));
+                    p.put("proxy", effective.toCoreJson(detectSystemProxy(app)));
                     p.put("force_cancel", forceCancel);
                     ManagedAccountVault.AccountRecord active = ManagedAccountVault.getActiveAccount(app);
                     if (active != null) {
@@ -498,11 +686,12 @@ public final class CompanionService extends Service {
                     }
                     out = sendControlSync("config.update_proxy", p);
                     if (out.optBoolean("ok")) {
-                        ConfigVault.saveProxy(app, proxy);
+                        ConfigVault.saveProxy(app, effective);
                     }
                 } else {
-                    ConfigVault.saveProxy(app, proxy);
-                    out = new JSONObject().put("ok", true).put("result", proxy.toRedactedJson());
+                    out = sendControlSync("config.validate_proxy",
+                        new JSONObject().put("proxy", effective.toCoreJson(detectSystemProxy(app))));
+                    if (out.optBoolean("ok")) ConfigVault.saveProxy(app, effective);
                 }
             } catch (Exception e) {
                 out = new JSONObject();
@@ -510,8 +699,7 @@ public final class CompanionService extends Service {
             } finally {
                 if (creds != null) Arrays.fill(creds, (byte) 0);
             }
-            JSONObject report = out;
-            MAIN.post(() -> callback.accept(report));
+            postCallback(callback, out);
         });
     }
 
@@ -530,8 +718,7 @@ public final class CompanionService extends Service {
             } else if (ManagedAccountVault.exists(app)) {
                 result = "saved";
             }
-            String report = result;
-            MAIN.post(() -> callback.accept(report));
+            postCallback(callback, result);
         });
     }
 
@@ -548,20 +735,22 @@ public final class CompanionService extends Service {
             } catch (Exception e) {
                 managedStatus = "clear_failed";
             }
-            String result = managedStatus;
-            MAIN.post(() -> callback.accept(result));
+            postCallback(callback, managedStatus);
         });
     }
 
     static void managedAccountStatus(Context context, Consumer<String> callback) {
         Context app = context.getApplicationContext();
-        WORKER.execute(() -> {
+        CONTROL_FAST.execute(() -> {
             if (owner != null) {
-                managedStatus = parseStatusReply(managedAccountNative(ACCOUNT_STATUS, null));
+                String nextState = parseStatusReply(managedAccountNative(ACCOUNT_STATUS, null));
+                managedStatus = nextState;
                 ManagedAccountVault.AccountRecord active = ManagedAccountVault.getActiveAccount(app);
-                if (active != null && !"empty".equals(managedStatus)) {
-                    long verifiedMs = "online_ready".equals(managedStatus) ? System.currentTimeMillis() : 0;
-                    ManagedAccountVault.updateMetadata(app, active.id, managedStatus, managedModels, managedDeviceBound, null, verifiedMs, 0);
+                if (active != null && !"empty".equals(nextState) &&
+                        (!nextState.equals(active.state) || active.modelCount != managedModels || active.deviceBound != managedDeviceBound)) {
+                    long verifiedMs = "online_ready".equals(nextState) && !"online_ready".equals(active.state)
+                        ? System.currentTimeMillis() : 0;
+                    ManagedAccountVault.updateMetadata(app, active.id, nextState, managedModels, managedDeviceBound, null, verifiedMs, 0);
                 }
             }
             String result = managedStatus;
@@ -571,8 +760,7 @@ public final class CompanionService extends Service {
                 result = "saved";
                 managedModels = 0;
             }
-            String report = result;
-            MAIN.post(() -> callback.accept(report));
+            postCallback(callback, result);
         });
     }
 
@@ -605,8 +793,16 @@ public final class CompanionService extends Service {
         }
     }
 
-    private static void loadCore() {
+    private static synchronized void loadCore() {
         if (!loaded) {
+            ClassLoader loader = CompanionService.class.getClassLoader();
+            if (Build.SUPPORTED_ABIS.length != 0 && Build.SUPPORTED_ABIS[0].startsWith("x86") &&
+                    loader instanceof BaseDexClassLoader) {
+                String library = ((BaseDexClassLoader) loader).findLibrary("ais");
+                if (library != null && (library.contains("/lib/arm64/") || library.contains("/lib/arm64-v8a/"))) {
+                    throw new UnsatisfiedLinkError("This x86 device requires an x86 build of the companion core.");
+                }
+            }
             System.loadLibrary("ais");
             loaded = true;
         }
@@ -625,19 +821,18 @@ public final class CompanionService extends Service {
                 session = new AccountVault.Session(AccountVault.State.UNAVAILABLE, 0);
             }
             if (loaded) setFixtureSessionNative(session.expiresAt);
-            AccountVault.Session result = session;
-            MAIN.post(() -> callback.accept(result));
+            postCallback(callback, session);
         });
     }
 
     static void diagnostics(Context context, Consumer<JSONObject> callback) {
         Context app = context.getApplicationContext();
-        WORKER.execute(() -> {
+        CONTROL_FAST.execute(() -> {
             JSONObject result;
             try {
                 result = loaded ? readNativeReport() : new JSONObject();
                 result.put("service", "ais-companion");
-                result.put("state", state);
+                if (owner == null || !result.has("state")) result.put("state", state);
                 if (!lastStartError.isEmpty()) result.put("last_error", lastStartError);
                 if (!loaded) {
                     ConfigVault.ServiceConfig cfg = ConfigVault.loadServiceConfig(app);
@@ -672,7 +867,8 @@ public final class CompanionService extends Service {
                     result.put("android_doze_mode", pm.isDeviceIdleMode());
                     result.put("android_power_save", pm.isPowerSaveMode());
                 }
-                result.put("android_wakelock_active", wakeLockActive);
+                result.put("android_wakelock_active", wakeLockActive ||
+                    (owner != null && owner.networkRecoveryDeadline > SystemClock.elapsedRealtime()));
                 result.put("android_wakelock_acquires", WAKELOCK_ACQUIRES.get());
                 result.put("android_network_changes", NETWORK_CHANGES.get());
                 result.put("android_doze_exits", DOZE_EXITS.get());
@@ -682,14 +878,13 @@ public final class CompanionService extends Service {
             } catch (Exception | LinkageError e) {
                 result = null;
             }
-            JSONObject report = result;
-            MAIN.post(() -> callback.accept(report));
+            postCallback(callback, result);
         });
     }
 
     static void saveDiagnostics(Context context, Uri destination, String report, Consumer<Boolean> callback) {
         Context app = context.getApplicationContext();
-        WORKER.execute(() -> {
+        CONTROL_FAST.execute(() -> {
             boolean saved = false;
             try (OutputStream output = app.getContentResolver().openOutputStream(destination, "wt")) {
                 if (output == null) throw new IllegalStateException("Missing diagnostics output");
@@ -698,13 +893,14 @@ public final class CompanionService extends Service {
             } catch (Exception e) {
                 saved = false;
             }
-            boolean result = saved;
-            MAIN.post(() -> callback.accept(result));
+            postCallback(callback, saved);
         });
     }
 
     private static JSONObject readNativeReport() throws JSONException {
-        return new JSONObject(new String(diagnosticsNative(), StandardCharsets.UTF_8));
+        byte[] raw = diagnosticsNative();
+        if (raw == null || raw.length == 0) return new JSONObject();
+        return new JSONObject(new String(raw, StandardCharsets.UTF_8));
     }
 
     @Override public void onCreate() {
@@ -736,7 +932,9 @@ public final class CompanionService extends Service {
                             boolean hadPrev = !lastTransportSignature.isEmpty();
                             lastTransportSignature = sig;
                             if (hadPrev) {
-                                handleSystemNetworkEvent(true, "android_transport_changed");
+                                boolean netUp = hasActiveNetwork(CompanionService.this) &&
+                                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                                handleSystemNetworkEvent(netUp, "android_transport_changed");
                             }
                         }
                     }
@@ -817,87 +1015,161 @@ public final class CompanionService extends Service {
         final String proxyHint = detectSystemProxy(app);
         WORKER.execute(() -> {
             if (destroyed || owner != this) return;
-            runWithBoundedRecoveryWakeLock(app, "net-recover", () -> {
-                try {
-                    JSONObject p = new JSONObject();
-                    p.put("available", available);
-                    p.put("reason", reason);
-                    p.put("system_proxy_hint", proxyHint);
-                    JSONObject reply = sendControlSync("network.changed", p);
-                    JSONObject res = reply.optJSONObject("result");
-                    if (available && res != null && res.optBoolean("rebuild_recommended", false)) {
-                        ConfigVault.ProxySettings proxyCfg = ConfigVault.loadProxy(app);
-                        if ("system".equals(proxyCfg.mode)) {
-                            ManagedAccountVault.AccountRecord active = ManagedAccountVault.getActiveAccount(app);
-                            if (active != null) {
-                                byte[] creds = null;
-                                try {
-                                    creds = ManagedAccountVault.loadCredentials(app, active.id);
-                                    JSONObject up = new JSONObject();
-                                    up.put("proxy", proxyCfg.toCoreJson(proxyHint));
-                                    up.put("credentials_base64", Base64.encodeToString(creds, Base64.NO_WRAP));
-                                    up.put("force_cancel", false);
-                                    sendControlSync("config.update_proxy", up);
-                                } catch (Exception ignored) {
-                                } finally {
-                                    if (creds != null) Arrays.fill(creds, (byte) 0);
-                                }
-                            }
-                        }
-                    }
-                    syncLifecycleStateFromCore();
-                } catch (Exception ignored) {}
-            });
+            try {
+                if (available) acquireNetworkRecoveryWakeLock();
+                JSONObject p = new JSONObject();
+                p.put("available", available);
+                p.put("reason", reason);
+                p.put("system_proxy_hint", proxyHint);
+                JSONObject res = sendControlSync("network.changed", p).optJSONObject("result");
+                pendingRecoverySequence = available && res != null ? res.optLong("sequence", 0) : 0;
+                if (pendingRecoverySequence == 0) releaseNetworkRecoveryWakeLock();
+            } catch (Exception ignored) {
+                releaseNetworkRecoveryWakeLock();
+            }
         });
     }
 
-    private void syncLifecycleStateFromCore() {
+    private void acquireNetworkRecoveryWakeLock() {
         try {
-            JSONObject stReply = sendControlSync("service.status", null);
-            JSONObject res = stReply.optJSONObject("result");
-            if (res == null) return;
-            String coreState = res.optString("service_state", res.optString("state", "running"));
-            if ("reauth_required".equals(coreState)) {
-                update("reauth_required", "账户需要重新认证，请重新导入凭据");
-            } else if ("network_recovering".equals(coreState)) {
-                update("network_recovering", "网络变化，正在恢复连接…");
-            } else if ("runtime_recovering".equals(coreState)) {
-                update("runtime_recovering", "正在恢复核心运行时…");
-            } else if ("running".equals(coreState)) {
-                update("running", "本地服务运行中");
+            if (networkRecoveryWakeLock == null) {
+                PowerManager pm = getSystemService(PowerManager.class);
+                if (pm == null) return;
+                networkRecoveryWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ais-companion:net-recover");
+                networkRecoveryWakeLock.setReferenceCounted(false);
             }
-        } catch (Exception ignored) {}
+            networkRecoveryWakeLock.acquire(20_000L);
+            networkRecoveryDeadline = SystemClock.elapsedRealtime() + 20_000L;
+            WAKELOCK_ACQUIRES.incrementAndGet();
+        } catch (RuntimeException ignored) {}
+    }
+
+    private void releaseNetworkRecoveryWakeLock() {
+        if (networkRecoveryWakeLock != null && networkRecoveryWakeLock.isHeld()) {
+            networkRecoveryWakeLock.release();
+        }
+        networkRecoveryDeadline = 0;
+    }
+
+    private void syncLifecycleStateFromCore() {
+        if (destroyed || owner != this || "stopping".equals(state)) return;
+        long generation = SERVICE_GEN.get();
+        try {
+            JSONObject res = sendControlSync("service.status", null).optJSONObject("result");
+            if (res != null && generation == SERVICE_GEN.get() && !"stopping".equals(state)) {
+                String coreState = res.optString("service_state", state);
+                if (!coreState.equals(state)) {
+                    MAIN.post(() -> {
+                        if (destroyed || owner != this || generation != SERVICE_GEN.get() || "stopping".equals(state)) return;
+                        switch (coreState) {
+                        case "reauth_required": update(coreState, "账户需要重新认证，请重新导入凭据"); break;
+                        case "network_recovering": update(coreState, "网络变化，正在恢复连接…"); break;
+                        case "runtime_recovering": update(coreState, "正在恢复核心运行时…"); break;
+                        case "running": update(coreState, "本地服务运行中"); break;
+                        }
+                    });
+                }
+                JSONObject recovery = res.optJSONObject("recovery");
+                if (pendingRecoverySequence != 0 && recovery != null &&
+                        recovery.optLong("completed_sequence", 0) >= pendingRecoverySequence &&
+                        !recovery.optBoolean("in_progress")) {
+                    boolean retry = recovery.optBoolean("network_available") &&
+                        recovery.optBoolean("rebuild_recommended") && !rebuildAfterProxyChange();
+                    if (!retry) {
+                        pendingRecoverySequence = 0;
+                        releaseNetworkRecoveryWakeLock();
+                    }
+                }
+            }
+            if (!EVENT_LISTENERS.isEmpty() && loaded && !destroyed && owner == this) {
+                byte[] rawEvents = pollEventsNative();
+                if (rawEvents != null && rawEvents.length > 2) {
+                    try {
+                        JSONArray arr = new JSONArray(new String(rawEvents, StandardCharsets.UTF_8));
+                        if (arr.length() > 0) {
+                            MAIN.post(() -> {
+                                for (int i = 0; i < arr.length(); i++) {
+                                    JSONObject evt = arr.optJSONObject(i);
+                                    if (evt == null) continue;
+                                    for (Consumer<JSONObject> listener : EVENT_LISTENERS) {
+                                        try { listener.accept(evt); } catch (Exception ignored) {}
+                                    }
+                                }
+                            });
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+        } finally {
+            if (networkRecoveryDeadline != 0 && SystemClock.elapsedRealtime() >= networkRecoveryDeadline) {
+                releaseNetworkRecoveryWakeLock();
+            }
+            if (!destroyed && owner == this && !"stopping".equals(state)) {
+                MAIN.postDelayed(pollLifecycle, 1000);
+            }
+        }
+    }
+
+    private boolean rebuildAfterProxyChange() {
+        Context app = getApplicationContext();
+        ConfigVault.ProxySettings cfg = ConfigVault.loadProxy(app);
+        ManagedAccountVault.AccountRecord active = ManagedAccountVault.getActiveAccount(app);
+        if (!"system".equals(cfg.mode) || active == null) return true;
+        byte[] creds = null;
+        try {
+            creds = ManagedAccountVault.loadCredentials(app, active.id);
+            JSONObject p = new JSONObject();
+            p.put("proxy", cfg.toCoreJson(detectSystemProxy(app)));
+            p.put("credentials_base64", Base64.encodeToString(creds, Base64.NO_WRAP));
+            p.put("force_cancel", false);
+            return !"busy".equals(sendControlSync("config.update_proxy", p).optString("error_code"));
+        } catch (Exception ignored) {
+            return true;
+        } finally {
+            if (creds != null) Arrays.fill(creds, (byte) 0);
+        }
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         final boolean recovery = intent == null;
         final String action = recovery ? START : intent.getAction();
         final long gen = SERVICE_GEN.incrementAndGet();
-        startForeground(41891, notification(state, status));
-        WORKER.execute(() -> {
-            if (destroyed || SERVICE_GEN.get() != gen) return;
-            if (START.equals(action)) {
-                if (recovery) SERVICE_RECOVERIES.incrementAndGet();
-                if (startOffline(recovery, gen)) return;
-            } else {
-                saveRestore(false);
-                update("stopping", "正在停止服务并等待资源回收…");
-                stopOffline();
-                lastStartError = "";
-                update("stopped", "服务已停止");
-                if (FORGET.equals(action)) {
-                    try {
-                        PairingVault.remove(this);
-                        update("stopped", "配对密钥已删除");
-                    } catch (Exception e) {
-                        lastStartError = "pairing_clear_failed";
-                        update("stopped", "配对密钥删除失败，请重试。");
-                    }
-                }
+        if (recovery && !wasRunning(this)) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        try {
+            String initState = START.equals(action) && owner != this ? "starting" : state;
+            String initMsg = START.equals(action) && owner != this
+                ? (recovery ? "正在恢复本地服务…" : "正在启动伴侣核心…") : status;
+            startForeground(41891, notification(initState, initMsg));
+        } catch (RuntimeException e) {
+            if (START.equals(action) && wasRunning(this)) {
+                getSharedPreferences("companion-service", MODE_PRIVATE).edit()
+                    .putBoolean("boot_recovery_deferred", true).commit();
             }
             stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        if (!START.equals(action)) {
+            stopStartedService(gen, startId, FORGET.equals(action));
+            return START_NOT_STICKY;
+        }
+        if (owner != this) startingOwner = this;
+        WORKER.execute(() -> {
+            if (destroyed || SERVICE_GEN.get() != gen) return;
+            if (recovery) SERVICE_RECOVERIES.incrementAndGet();
+            if (!startOffline(recovery, gen) && SERVICE_GEN.get() == gen) {
+                if (startingOwner == this) startingOwner = null;
+                MAIN.post(() -> {
+                    if (!destroyed && owner != this) {
+                        try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Exception ignored) {}
+                    }
+                    stopSelf(startId);
+                });
+            }
         });
-        return START.equals(action) ? START_STICKY : START_NOT_STICKY;
+        return START_STICKY;
     }
 
     private boolean startOffline(boolean recovery, long gen) {
@@ -909,8 +1181,6 @@ public final class CompanionService extends Service {
             refreshForegroundNotification(state, status);
             return true;
         }
-        saveRestore(false);
-        getSharedPreferences("companion-service", MODE_PRIVATE).edit().putBoolean("boot_recovery_deferred", false).apply();
         lastStartError = "";
         update("starting", recovery ? "正在恢复本地服务…" : "正在启动伴侣核心…");
         try {
@@ -936,6 +1206,7 @@ public final class CompanionService extends Service {
         String systemProxy = detectSystemProxy(this);
         lastObservedSystemProxy = systemProxy;
         int startRes;
+        byte[] payload = null;
         try {
             JSONObject cfg = new JSONObject();
             cfg.put("pairingKey", key);
@@ -943,11 +1214,19 @@ public final class CompanionService extends Service {
             cfg.put("fixtureSessionExpiry", session.expiresAt);
             cfg.put("cacheDir", cacheDir);
             cfg.put("proxyConfig", proxyCfg.toCoreJson(systemProxy));
+            cfg.put("locale", Locale.getDefault().toLanguageTag());
+            cfg.put("timezone", TimeZone.getDefault().getID());
+            cfg.put("updateConfig", svcCfg.updateConfigForCore());
             cfg.put("maxQueueSize", svcCfg.queueMaxSize);
             cfg.put("queueTimeoutMs", (long) svcCfg.queueTimeoutSec * 1000L);
-            startRes = startConfigNative(cfg.toString());
-        } catch (Exception | LinkageError e) {
-            startRes = startNative(key, session.expiresAt, cacheDir, systemProxy);
+            payload = cfg.toString().getBytes(StandardCharsets.UTF_8);
+            startRes = startConfigNative(payload);
+        } catch (JSONException | LinkageError e) {
+            lastStartError = "core_initialization_failed";
+            update("fatal_error", "核心初始化失败，请导出诊断报告。");
+            return false;
+        } finally {
+            if (payload != null) Arrays.fill(payload, (byte) 0);
         }
         if (startRes != 0) {
             try { lastStartError = readNativeReport().optString("last_error", "core_initialization_failed"); }
@@ -964,8 +1243,12 @@ public final class CompanionService extends Service {
             return false;
         }
         owner = this;
+        startingOwner = null;
+        MAIN.post(pollLifecycle);
         runWithBoundedRecoveryWakeLock(getApplicationContext(), "startup-restore", () -> restoreManagedAccount(this));
-        saveRestore(true);
+        if (destroyed || SERVICE_GEN.get() != gen) return false;
+        getSharedPreferences("companion-service", MODE_PRIVATE).edit()
+            .putBoolean("boot_recovery_deferred", false).putBoolean("restore", true).commit();
         if ("expired".equals(managedStatus) || "restricted".equals(managedStatus)) {
             update("reauth_required", "账户需要重新认证，请重新导入凭据");
         } else {
@@ -975,14 +1258,19 @@ public final class CompanionService extends Service {
     }
 
     private static void stopOffline() {
-        if (owner != null) stopNative();
+        CompanionService service = owner;
         owner = null;
+        if (service != null) {
+            MAIN.removeCallbacks(service.pollLifecycle);
+            service.releaseNetworkRecoveryWakeLock();
+            stopNative();
+        }
         managedModels = 0;
     }
 
     private void refreshForegroundNotification(String nextState, String message) {
         MAIN.post(() -> {
-            if (destroyed) return;
+            if (destroyed || owner != this) return;
             try {
                 NotificationManager nm = getSystemService(NotificationManager.class);
                 if (nm != null) nm.notify(41891, notification(nextState, message));
@@ -1022,6 +1310,9 @@ public final class CompanionService extends Service {
             if (owner == this) {
                 stopOffline();
                 update("stopped", "服务已停止，重新启动可恢复连接。");
+            } else if (startingOwner == this) {
+                startingOwner = null;
+                if ("starting".equals(state)) update("stopped", "启动已中断，可以重新启动。");
             }
         });
         super.onDestroy();

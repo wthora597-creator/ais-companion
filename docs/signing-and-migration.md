@@ -68,6 +68,6 @@
 1. 下载文件 SHA-256 完整性校验；
 2. APK 包名必须等于 `app.ais.local.companion`；
 3. 候选 `versionCode` 必须严格大于当前已安装 `longVersionCode`（防降级）；
-4. APK 签名证书摘要必须与当前已安装应用签名一致（保证同签名覆盖升级与 Keystore 数据安全）；
-5. APK 内原生 `lib/<abi>/` 必须兼容当前设备 CPU 架构；
+4. APK 当前签名证书必须一致。单签名 APK 可使用 Android 已验证的正向签名轮转链，其中必须包含当前已安装版本的签名证书。[Android APK v3 签名](https://source.android.com/docs/security/features/apksigning/v3)
+5. APK 必须包含与设备架构兼容的 `lib/<abi>/libais.so`。
 6. 最终通过只读 `UpdateApkProvider` 授权 `content://` URI 交由 Android 系统安装器弹窗确认，**绝不绕过系统安装确认或系统签名检查**。

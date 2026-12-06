@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
@@ -185,15 +187,33 @@ namespace AisCompanion {
             SaveProxy(new NetworkProxyConfig());
         }
 
+        private static readonly object AtomicWriteLock = new object();
+
         internal static void AtomicWriteBytes(string path, byte[] data) {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            string stage = path + ".new";
-            try {
-                File.WriteAllBytes(stage, data);
-                if (File.Exists(path)) File.Replace(stage, path, null);
-                else File.Move(stage, path);
-            } finally {
-                if (File.Exists(stage)) File.Delete(stage);
+            lock (AtomicWriteLock) {
+                string dir = Path.GetDirectoryName(path);
+                if (!String.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                string stage = path + ".new";
+                const int maxAttempts = 5;
+                for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                    try {
+                        using (var stream = new FileStream(stage, FileMode.Create, FileAccess.Write, FileShare.None)) {
+                            stream.Write(data, 0, data.Length);
+                            stream.Flush(true);
+                        }
+                        if (File.Exists(path)) File.Replace(stage, path, null);
+                        else File.Move(stage, path);
+                        return;
+                    } catch (IOException) {
+                        if (attempt >= maxAttempts) throw;
+                        Thread.Sleep(50);
+                    } finally {
+                        try {
+                            if (File.Exists(stage)) File.Delete(stage);
+                        } catch (IOException) {}
+                        catch (UnauthorizedAccessException) {}
+                    }
+                }
             }
         }
 
@@ -222,6 +242,38 @@ namespace AisCompanion {
         private const string RunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         public const string ValueName = "AISCompanion";
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetLongPathName(string lpszShortPath, StringBuilder lpszLongPath, uint cchBuffer);
+
+        internal static string NormalizeExecutablePath(string path) {
+            if (String.IsNullOrWhiteSpace(path)) return "";
+            string full = Path.GetFullPath(path.Trim());
+            var sb = new StringBuilder(Math.Max(260, full.Length + 64));
+            uint len = GetLongPathName(full, sb, (uint)sb.Capacity);
+            if (len > sb.Capacity) {
+                sb = new StringBuilder((int)len + 1);
+                len = GetLongPathName(full, sb, (uint)sb.Capacity);
+            }
+            string resolved = (len > 0 && len < sb.Capacity) ? sb.ToString() : full;
+            string root = Path.GetPathRoot(resolved);
+            if (!String.Equals(resolved, root, StringComparison.OrdinalIgnoreCase)) {
+                resolved = resolved.TrimEnd('\\', '/');
+            }
+            return resolved;
+        }
+
+        private static string ExtractExecutableFromCommand(string command) {
+            if (String.IsNullOrWhiteSpace(command)) return "";
+            string trimmed = command.Trim();
+            if (trimmed[0] == '"') {
+                int end = trimmed.IndexOf('"', 1);
+                if (end <= 1) return "";
+                return trimmed.Substring(1, end - 1);
+            }
+            int space = trimmed.IndexOfAny(new[] { ' ', '\t' });
+            return space > 0 ? trimmed.Substring(0, space) : trimmed;
+        }
+
         public static string BuildCommand(string executablePath) {
             return "\"" + executablePath + "\" --autostart";
         }
@@ -231,9 +283,13 @@ namespace AisCompanion {
                 using (var key = Registry.CurrentUser.OpenSubKey(RunSubKey, false)) {
                     if (key == null) return false;
                     string existing = key.GetValue(ValueName) as string;
-                    if (String.IsNullOrEmpty(existing)) return false;
+                    if (String.IsNullOrWhiteSpace(existing)) return false;
                     if (String.IsNullOrEmpty(executablePath)) return true;
-                    return existing.IndexOf(executablePath, StringComparison.OrdinalIgnoreCase) >= 0;
+                    string existingExe = ExtractExecutableFromCommand(existing);
+                    if (String.IsNullOrEmpty(existingExe)) return false;
+                    string normalizedExisting = NormalizeExecutablePath(existingExe);
+                    string normalizedTarget = NormalizeExecutablePath(executablePath);
+                    return String.Equals(normalizedExisting, normalizedTarget, StringComparison.OrdinalIgnoreCase);
                 }
             } catch (Exception) {
                 return false;

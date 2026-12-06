@@ -1,0 +1,4 @@
+dde2cc7a60f991a74d51701893c0891f44e641b801eda5234e6350bd751f8ba3  ais-companion-windows-x64-0.5.5.zip
+43a4cacc9ae87a0054bcd4d15c12567052c30d06aea078d46245f648f5bd4a23  ais-companion-android-arm64-mag-v11-debug.apk
+70a3872ce2a28c03e241cc133a1e0760db0e17e3a2a8b9344cf5051f55173bc5  ais-companion-st-extension-0.5.5.zip
+961f5147fee7a9f4f5f33c16d136525ecc5daab804b2fe27e93f5eaee98bda37  ais-companion-source-0.5.5.zip

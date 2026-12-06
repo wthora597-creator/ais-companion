@@ -5,7 +5,47 @@
     [switch]$SkipShellIntegration
 )
 $ErrorActionPreference = 'Stop'
-$parent = (Resolve-Path -LiteralPath $ProgramsDirectory).Path
+if (-not ('AisUninstallNative' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class AisUninstallNative {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint buffer);
+    public static string NormalizeLongPath(string path) {
+        string full = System.IO.Path.GetFullPath(path);
+        var sb = new StringBuilder(Math.Max(260, full.Length + 64));
+        uint len = GetLongPathName(full, sb, (uint)sb.Capacity);
+        if (len > sb.Capacity) {
+            sb = new StringBuilder((int)len + 1);
+            len = GetLongPathName(full, sb, (uint)sb.Capacity);
+        }
+        string resolved = (len > 0 && len < sb.Capacity) ? sb.ToString() : full;
+        string root = System.IO.Path.GetPathRoot(resolved);
+        if (!string.Equals(resolved, root, StringComparison.OrdinalIgnoreCase)) {
+            resolved = resolved.TrimEnd('\\', '/');
+        }
+        return resolved;
+    }
+}
+'@
+}
+function Get-ScopedShutdownEventName([string]$dir) {
+    $norm = [AisUninstallNative]::NormalizeLongPath($dir).ToUpperInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($norm))
+        return 'Local\AisCompanionShutdown_' + ([BitConverter]::ToString($bytes, 0, 8).Replace('-', '').ToLowerInvariant())
+    } finally { $sha.Dispose() }
+}
+$parent = [AisUninstallNative]::NormalizeLongPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ProgramsDirectory))
+if (Test-Path -LiteralPath $parent) {
+    $parentItem = Get-Item -LiteralPath $parent -Force
+    if (!$parentItem.PSIsContainer -or ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The companion programs directory must be a local directory.'
+    }
+}
 $target = Join-Path $parent 'AIS Companion Prototype'
 $launcher = Join-Path $target 'AIS Companion.exe'
 $payload = @('AIS Companion.exe','ais-service.exe','Uninstall.ps1','Update.ps1','LICENSE-upstream.txt','version.txt')
@@ -14,7 +54,16 @@ function Remove-WithRetry([string]$path, [switch]$EmptyDirectory) {
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
         if (!(Test-Path -LiteralPath $path)) { return }
         try {
-            if ($EmptyDirectory) { [IO.Directory]::Delete($path) }
+            if ($EmptyDirectory) {
+                $item = Get-Item -LiteralPath $path -Force
+                if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw "Unsafe companion directory: $path"
+                }
+                if ($item.Attributes -band [IO.FileAttributes]::ReadOnly) {
+                    $item.Attributes = $item.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly)
+                }
+                [IO.Directory]::Delete($path)
+            }
             else { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
             return
         } catch {
@@ -24,9 +73,31 @@ function Remove-WithRetry([string]$path, [switch]$EmptyDirectory) {
     }
 }
 
+function Remove-LocalDataTree([string]$path, [string]$root) {
+    if (!(Test-Path -LiteralPath $path)) { return }
+    $item = Get-Item -LiteralPath $path -Force
+    if (!$item.FullName.StartsWith($root + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -or
+        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Unsafe companion data path: $path"
+    }
+    if ($item.PSIsContainer) {
+        foreach ($entry in @(Get-ChildItem -LiteralPath $item.FullName -Force)) {
+            Remove-LocalDataTree $entry.FullName $root
+        }
+        Remove-WithRetry $item.FullName -EmptyDirectory
+    } else {
+        Remove-WithRetry $item.FullName
+    }
+}
+
 function Get-InstallProcesses([string]$directory) {
+    $expectedApp = [AisUninstallNative]::NormalizeLongPath((Join-Path $directory 'AIS Companion.exe'))
+    $expectedWorker = [AisUninstallNative]::NormalizeLongPath((Join-Path $directory 'ais-service.exe'))
     Get-Process 'AIS Companion','ais-service' -ErrorAction SilentlyContinue | Where-Object {
-        $_.Path -and $_.Path -in @((Join-Path $directory 'AIS Companion.exe'), (Join-Path $directory 'ais-service.exe'))
+        if (!$_.Path) { return $false }
+        $procPath = [AisUninstallNative]::NormalizeLongPath($_.Path)
+        $procPath.Equals($expectedApp, [StringComparison]::OrdinalIgnoreCase) -or
+            $procPath.Equals($expectedWorker, [StringComparison]::OrdinalIgnoreCase)
     }
 }
 
@@ -51,14 +122,18 @@ function Remove-Payload([string]$directory) {
         }
     }
     $procs = @(Get-InstallProcesses $directory)
-    if ($procs | Where-Object ProcessName -eq 'AIS Companion') {
+    $guiProcs = @($procs | Where-Object ProcessName -eq 'AIS Companion')
+    if ($guiProcs.Count -gt 0) {
+        $scopedEvent = Get-ScopedShutdownEventName $directory
         try {
-            $sig = [Threading.EventWaitHandle]::OpenExisting('Local\AisCompanionShutdown')
+            $sig = [Threading.EventWaitHandle]::OpenExisting($scopedEvent)
             try { $null = $sig.Set() } finally { $sig.Dispose() }
         } catch {}
-    }
-    foreach ($process in $procs) {
-        if ($process.ProcessName -eq 'AIS Companion') { $null = $process.CloseMainWindow() }
+        foreach ($process in $guiProcs) { $null = $process.CloseMainWindow() }
+    } else {
+        foreach ($orphan in @($procs | Where-Object ProcessName -eq 'ais-service')) {
+            try { Stop-Process -Id $orphan.Id -Force -ErrorAction SilentlyContinue } catch {}
+        }
     }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ((Get-InstallProcesses $directory) -and $clock.Elapsed.TotalSeconds -lt 10) {
@@ -78,12 +153,16 @@ try {
     catch [Threading.AbandonedMutexException] { $ownsCommit = $true }
     if (!$ownsCommit) { throw 'Another companion installation operation is in progress.' }
     Remove-Payload $target
-    Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object {
-        $_.Name -match '^AIS Companion (Rollback|Stage) [a-fA-F0-9]{32}$' -and
-        !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
-    } | ForEach-Object { Remove-Payload $_.FullName }
+    if (Test-Path -LiteralPath $parent -PathType Container) {
+        Get-ChildItem -LiteralPath $parent -Directory -Force | Where-Object {
+            $_.Name -match '^AIS Companion (Rollback|Stage) [a-fA-F0-9]{32}$' -and
+            !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        } | ForEach-Object { Remove-Payload $_.FullName }
+    }
     $journalFile = Join-Path $parent 'AIS Companion Update Journal.json'
-    if (Test-Path -LiteralPath $journalFile -PathType Leaf) { Remove-WithRetry $journalFile }
+    foreach ($file in @($journalFile, "$journalFile.tmp")) {
+        if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-WithRetry $file }
+    }
 
     if (!$SkipShellIntegration) {
         $classKey = 'HKCU:\Software\Classes\ais-companion'
@@ -100,8 +179,9 @@ try {
         }
         $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
         if (Test-Path -LiteralPath $runKey) {
-            $autoVal = (Get-ItemProperty -LiteralPath $runKey -Name 'AISCompanion' -ErrorAction SilentlyContinue).AISCompanion
-            if ($autoVal -and $autoVal.IndexOf($launcher, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $autoVal = (Get-Item -LiteralPath $runKey).GetValue('AISCompanion')
+            $quotedLauncher = '"' + $launcher + '"'
+            if ($autoVal -is [string] -and ($autoVal -eq $quotedLauncher -or $autoVal -eq "$quotedLauncher --autostart")) {
                 Remove-ItemProperty -LiteralPath $runKey -Name 'AISCompanion' -ErrorAction SilentlyContinue
             }
         }
@@ -125,18 +205,14 @@ try {
             if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-WithRetry $path }
         }
         $accountsDir = Join-Path $DataDirectory 'accounts'
-        if (Test-Path -LiteralPath $accountsDir -PathType Container) {
-            Remove-Item -LiteralPath $accountsDir -Recurse -Force -ErrorAction SilentlyContinue
-        }
+        Remove-LocalDataTree $accountsDir ($data.FullName.TrimEnd('\', '/'))
         if (!$KeepPairing) {
             Get-ChildItem -LiteralPath $DataDirectory -File -Force | Where-Object {
                 $_.Name -match '^pairing\.dpapi\.[a-fA-F0-9]{32}$'
             } | ForEach-Object { Remove-WithRetry $_.FullName }
         }
         $runtimeCache = Join-Path $DataDirectory 'runtime-cache'
-        if (Test-Path -LiteralPath $runtimeCache -PathType Container) {
-            Remove-Item -LiteralPath $runtimeCache -Recurse -Force -ErrorAction SilentlyContinue
-        }
+        Remove-LocalDataTree $runtimeCache ($data.FullName.TrimEnd('\', '/'))
         if (!(Get-ChildItem -LiteralPath $DataDirectory -Force)) { Remove-WithRetry $DataDirectory -EmptyDirectory }
     }
 } finally {

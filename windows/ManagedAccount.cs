@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -63,7 +63,19 @@ namespace AisCompanion {
             return Encoding.UTF8.GetBytes("AIS Companion Managed Account v2:" + accountId);
         }
 
+        private static bool IsSafeAccountId(string accountId) {
+            if (String.IsNullOrEmpty(accountId) || accountId.Length > 64) return false;
+            for (int i = 0; i < accountId.Length; i++) {
+                char c = accountId[i];
+                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                          (c >= '0' && c <= '9') || c == '_' || c == '-';
+                if (!ok) return false;
+            }
+            return true;
+        }
+
         private string CredentialPath(string accountId) {
+            if (!IsSafeAccountId(accountId)) throw new InvalidDataException("Invalid account identifier.");
             return Path.Combine(accountsDirectory, accountId + ".dpapi");
         }
 
@@ -160,9 +172,21 @@ namespace AisCompanion {
             get {
                 lock (sync) {
                     string activeId;
-                    var list = ReadIndexLocked(out activeId);
-                    if (list.Count > 0) return true;
+                    try {
+                        if (ReadIndexLocked(out activeId, true).Count > 0) return true;
+                    } catch (InvalidDataException) { return true; }
                     return File.Exists(legacyFile) || File.Exists(legacyFile + ".new");
+                }
+            }
+        }
+
+        internal bool IndexUnreadable {
+            get {
+                lock (sync) {
+                    string activeId;
+                    try { ReadIndexLocked(out activeId, true); }
+                    catch (InvalidDataException) { return true; }
+                    return false;
                 }
             }
         }
@@ -181,14 +205,25 @@ namespace AisCompanion {
             lock (sync) {
                 string activeId;
                 var list = ReadIndexLocked(out activeId);
+                string resolvedActive = ResolveActiveId(list, activeId);
                 var copy = new List<AccountRecord>(list.Count);
                 for (int i = 0; i < list.Count; i++) {
                     var item = list[i].Clone();
-                    item.Active = !String.IsNullOrEmpty(activeId) && item.Id == activeId;
+                    item.Active = !String.IsNullOrEmpty(resolvedActive) && item.Id == resolvedActive;
                     copy.Add(item);
                 }
                 return copy;
             }
+        }
+
+        private static string ResolveActiveId(List<AccountRecord> list, string activeId) {
+            if (list == null || list.Count == 0) return "";
+            if (!String.IsNullOrEmpty(activeId)) {
+                for (int i = 0; i < list.Count; i++) {
+                    if (list[i].Id == activeId) return activeId;
+                }
+            }
+            return list[0].Id;
         }
 
         internal AccountRecord GetAccount(string accountId) {
@@ -222,7 +257,7 @@ namespace AisCompanion {
             if (input == null || input.Length == 0 || input.Length > MaxBytes) throw new InvalidDataException();
             lock (sync) {
                 string activeId;
-                var list = ReadIndexLocked(out activeId);
+                var list = ReadIndexLocked(out activeId, true);
                 string id = GenerateAccountId();
                 string name = String.IsNullOrEmpty(displayName) ? ("账户 " + (list.Count + 1).ToString(CultureInfo.InvariantCulture)) : displayName.Trim();
                 SaveCredentialLocked(id, input);
@@ -248,7 +283,7 @@ namespace AisCompanion {
             }
             lock (sync) {
                 string activeId;
-                var list = ReadIndexLocked(out activeId);
+                var list = ReadIndexLocked(out activeId, true);
                 AccountRecord target = null;
                 for (int i = 0; i < list.Count; i++) {
                     if (list[i].Id == accountId) { target = list[i]; break; }
@@ -269,7 +304,7 @@ namespace AisCompanion {
             if (String.IsNullOrEmpty(accountId) || String.IsNullOrWhiteSpace(newDisplayName)) throw new ArgumentException();
             lock (sync) {
                 string activeId;
-                var list = ReadIndexLocked(out activeId);
+                var list = ReadIndexLocked(out activeId, true);
                 AccountRecord target = null;
                 for (int i = 0; i < list.Count; i++) {
                     if (list[i].Id == accountId) { target = list[i]; break; }
@@ -286,7 +321,7 @@ namespace AisCompanion {
         internal bool SetActiveAccount(string accountId) {
             lock (sync) {
                 string activeId;
-                var list = ReadIndexLocked(out activeId);
+                var list = ReadIndexLocked(out activeId, true);
                 bool exists = false;
                 for (int i = 0; i < list.Count; i++) {
                     if (list[i].Id == accountId) { exists = true; break; }
@@ -302,7 +337,7 @@ namespace AisCompanion {
             nextActiveId = "";
             lock (sync) {
                 string activeId;
-                var list = ReadIndexLocked(out activeId);
+                var list = ReadIndexLocked(out activeId, true);
                 int idx = -1;
                 for (int i = 0; i < list.Count; i++) {
                     if (list[i].Id == accountId) { idx = i; break; }
@@ -326,7 +361,7 @@ namespace AisCompanion {
             if (String.IsNullOrEmpty(accountId)) return;
             lock (sync) {
                 string activeId;
-                var list = ReadIndexLocked(out activeId);
+                var list = ReadIndexLocked(out activeId, true);
                 AccountRecord target = null;
                 for (int i = 0; i < list.Count; i++) {
                     if (list[i].Id == accountId) { target = list[i]; break; }
@@ -385,29 +420,31 @@ namespace AisCompanion {
             AppSettingsStore.AtomicWriteBytes(CredentialPath(accountId), encrypted);
         }
 
-        private List<AccountRecord> ReadIndexLocked(out string activeId) {
+        private List<AccountRecord> ReadIndexLocked(out string activeId, bool requireValid = false) {
             activeId = "";
             var result = new List<AccountRecord>();
-            if (!File.Exists(indexFile)) return result;
             try {
-                string text = File.ReadAllText(indexFile, Encoding.UTF8);
+                string text = File.ReadAllText(indexFile, new UTF8Encoding(false, true));
                 var root = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(text);
-                if (root == null) return result;
+                if (root == null) throw new InvalidDataException("账户索引格式无效。");
                 object activeObj;
                 if (root.TryGetValue("activeAccountId", out activeObj) && activeObj != null) {
                     activeId = Convert.ToString(activeObj, CultureInfo.InvariantCulture) ?? "";
                 }
                 object accountsObj;
-                if (root.TryGetValue("accounts", out accountsObj)) {
+                if (!root.TryGetValue("accounts", out accountsObj)) throw new InvalidDataException("账户索引缺少账户列表。");
+                {
                     var arr = accountsObj as object[];
                     var listObj = accountsObj as System.Collections.ArrayList;
                     System.Collections.IEnumerable items = (System.Collections.IEnumerable)arr ?? listObj;
-                    if (items != null) {
+                    if (items == null) throw new InvalidDataException("账户列表格式无效。");
+                    var ids = new HashSet<string>(StringComparer.Ordinal);
+                    {
                         foreach (object item in items) {
                             var map = item as Dictionary<string, object>;
-                            if (map == null) continue;
+                            if (map == null) throw new InvalidDataException("账户记录格式无效。");
                             string id = GetStr(map, "id", "");
-                            if (String.IsNullOrEmpty(id)) continue;
+                            if (!IsSafeAccountId(id) || !ids.Add(id)) throw new InvalidDataException("账户 ID 无效或重复。");
                             result.Add(new AccountRecord {
                                 Id = id,
                                 DisplayName = GetStr(map, "displayName", id),
@@ -423,7 +460,13 @@ namespace AisCompanion {
                         }
                     }
                 }
-            } catch (Exception) {
+            } catch (FileNotFoundException) {
+                return result;
+            } catch (DirectoryNotFoundException) {
+                return result;
+            } catch (Exception e) {
+                if (requireValid) throw new InvalidDataException("无法读取账户索引，已保留现有账户数据。", e);
+                activeId = "";
                 return new List<AccountRecord>();
             }
             return result;
@@ -511,6 +554,7 @@ namespace AisCompanion {
             layout.Controls.Add(managedAccountStatus);
             var buttons = new FlowLayoutPanel { AutoSize = true, Width = 525, WrapContents = true };
             layout.Controls.Add(buttons);
+            AddButton(buttons, "打开 Google AI Studio", OpenGoogleAiStudio);
             AddButton(buttons, "导入会话文件", ImportManagedFile);
             AddButton(buttons, "输入 Cookie", ImportManagedCookie);
             refreshManagedAccount = AddButton(buttons, "验证 / 刷新模型", RefreshManagedAccount);
@@ -518,13 +562,21 @@ namespace AisCompanion {
             managedAccountPoll = new System.Windows.Forms.Timer { Interval = 1500 };
             managedAccountPoll.Tick += delegate {
                 if (worker == null || (managedAccountState != "mock_ready" && managedAccountState != "verifying" && managedAccountState != "online_ready")) return;
-                try { worker.Process.StandardInput.WriteLine("account_status"); }
+                try { worker.WriteLine("account_status"); }
                 catch (IOException) { managedAccountPoll.Stop(); }
                 catch (InvalidOperationException) { managedAccountPoll.Stop(); }
             };
             RefreshAccountSelector();
             SetManagedAccountStatus(managedAccount.Exists ? "saved" : "empty", 0);
             layout.Controls.Add(new Label { Text = "离线测试入口", AutoSize = true, Margin = new Padding(3, 12, 3, 0) });
+        }
+
+        private void OpenGoogleAiStudio() {
+            try {
+                using (Process.Start(new ProcessStartInfo("https://aistudio.google.com/") { UseShellExecute = true })) {}
+            } catch (System.ComponentModel.Win32Exception) {
+                ShowManagedError("无法打开浏览器。请在浏览器中访问 aistudio.google.com。");
+            }
         }
 
         private sealed class AccountComboItem {
@@ -535,26 +587,28 @@ namespace AisCompanion {
         }
 
         private void RefreshAccountSelector() {
-            if (accountSelector == null || managedAccount == null) return;
-            updatingAccountSelector = true;
-            try {
-                accountSelector.Items.Clear();
-                var list = managedAccount.ListAccounts();
-                int activeIdx = -1;
-                for (int i = 0; i < list.Count; i++) {
-                    var a = list[i];
-                    string label = a.DisplayName + " (" + (a.State ?? "saved") + ")";
-                    accountSelector.Items.Add(new AccountComboItem(a.Id, label));
-                    if (a.Active) activeIdx = i;
+            PostToUi(delegate {
+                if (accountSelector == null || managedAccount == null) return;
+                updatingAccountSelector = true;
+                try {
+                    accountSelector.Items.Clear();
+                    var list = managedAccount.ListAccounts();
+                    int activeIdx = -1;
+                    for (int i = 0; i < list.Count; i++) {
+                        var a = list[i];
+                        string label = a.DisplayName + " (" + (a.State ?? "saved") + ")";
+                        accountSelector.Items.Add(new AccountComboItem(a.Id, label));
+                        if (a.Active) activeIdx = i;
+                    }
+                    if (activeIdx >= 0) accountSelector.SelectedIndex = activeIdx;
+                    else if (accountSelector.Items.Count > 0) accountSelector.SelectedIndex = 0;
+                    bool hasAny = list.Count > 0;
+                    if (renameAccountButton != null) renameAccountButton.Enabled = hasAny;
+                    if (deleteAccountButton != null) deleteAccountButton.Enabled = hasAny;
+                } finally {
+                    updatingAccountSelector = false;
                 }
-                if (activeIdx >= 0) accountSelector.SelectedIndex = activeIdx;
-                else if (accountSelector.Items.Count > 0) accountSelector.SelectedIndex = 0;
-                bool hasAny = list.Count > 0;
-                renameAccountButton.Enabled = hasAny;
-                deleteAccountButton.Enabled = hasAny;
-            } finally {
-                updatingAccountSelector = false;
-            }
+            });
         }
 
         private void SwitchManagedAccount(string accountId, bool forceCancel) {
@@ -563,7 +617,7 @@ namespace AisCompanion {
             byte[] creds = null;
             try {
                 creds = managedAccount.LoadCredentials(accountId);
-                if (serviceState == "running") {
+                if (IsWorkerResponsiveState()) {
                     var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
                         { "account_id", target.Id },
                         { "display_name", target.DisplayName },
@@ -577,6 +631,11 @@ namespace AisCompanion {
                         } else {
                             RefreshAccountSelector();
                         }
+                        return;
+                    }
+                    if (!AccountActivationAccepted(reply)) {
+                        ShowManagedError("核心未能切换账户，请稍后重试或查看诊断报告。");
+                        RefreshAccountSelector();
                         return;
                     }
                     managedAccount.SetActiveAccount(accountId);
@@ -610,8 +669,10 @@ namespace AisCompanion {
                 dialog.AcceptButton = save;
                 dialog.CancelButton = cancel;
                 if (dialog.ShowDialog(this) != DialogResult.OK || String.IsNullOrWhiteSpace(field.Text)) return;
-                managedAccount.RenameAccount(active.Id, field.Text.Trim());
-                RefreshAccountSelector();
+                try {
+                    managedAccount.RenameAccount(active.Id, field.Text.Trim());
+                    RefreshAccountSelector();
+                } catch (InvalidDataException) { SetManagedAccountStatus("index_unreadable"); }
             }
         }
 
@@ -622,10 +683,15 @@ namespace AisCompanion {
                 MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             bool wasActive;
             string nextActiveId;
-            if (serviceState == "running") {
-                SendControlRequest("account.clear_active", new Dictionary<string, object> { { "force_cancel", true } });
+            if (IsWorkerResponsiveState()) {
+                var reply = SendControlRequest("account.clear_active", new Dictionary<string, object> { { "force_cancel", true } });
+                if (reply == null || !reply.Ok) {
+                    ShowManagedError("核心未能清除活动账户，请稍后重试。");
+                    return;
+                }
             }
-            managedAccount.DeleteAccount(active.Id, out wasActive, out nextActiveId);
+            try { managedAccount.DeleteAccount(active.Id, out wasActive, out nextActiveId); }
+            catch (InvalidDataException) { SetManagedAccountStatus("index_unreadable"); return; }
             RefreshAccountSelector();
             if (wasActive && !String.IsNullOrEmpty(nextActiveId)) {
                 SwitchManagedAccount(nextActiveId, true);
@@ -637,7 +703,7 @@ namespace AisCompanion {
 
         private void ClearActiveAccountCache() {
             var active = managedAccount.GetActiveAccount();
-            if (active == null || serviceState != "running") return;
+            if (active == null || !IsWorkerResponsiveState()) return;
             SendControlRequest("account.clear_cache", new Dictionary<string, object> { { "account_id", active.Id } });
             ShowManagedError("已清除当前活动账户的思考签名、会话历史缓存与临时模型状态。");
         }
@@ -660,84 +726,102 @@ namespace AisCompanion {
             } else if (nextState == "empty" || nextState == "mock_ready") {
                 bound = false;
             }
-            if (nextState == "empty" && managedAccount.Exists && serviceState != "running") {
+            if (nextState == "empty" && managedAccount.Exists && !IsWorkerResponsiveState()) {
                 SetManagedAccountStatus("saved", 0, bound);
                 return;
             }
             var active = managedAccount.GetActiveAccount();
-            if (active != null && nextState != "empty") {
-                long verifiedMs = nextState == "online_ready" ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : 0;
-                managedAccount.UpdateMetadata(active.Id, nextState, count, bound, null, verifiedMs, 0);
+            if (active != null && nextState != "empty" &&
+                (active.State != nextState || active.ModelCount != count || active.DeviceBound != bound)) {
+                long verifiedMs = nextState == "online_ready" && active.State != "online_ready"
+                    ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() : 0;
+                try { managedAccount.UpdateMetadata(active.Id, nextState, count, bound, null, verifiedMs, 0); }
+                catch (InvalidDataException) { SetManagedAccountStatus("index_unreadable"); return; }
             }
             if (nextState != managedAccountState || count != managedModelCount || bound != managedDeviceBound) {
                 SetManagedAccountStatus(nextState, count, bound);
                 RefreshAccountSelector();
-                if (serviceState == "running" && (nextState == "online_ready" || nextState == "expired" || nextState == "restricted")) {
+                if (IsWorkerResponsiveState() && (nextState == "online_ready" || nextState == "expired" || nextState == "restricted")) {
                     ReadDiagnostics(false);
                 }
             }
         }
 
         private void SetManagedAccountStatus(string state, int modelCount = 0, bool? deviceBound = null) {
+            if (state != "clear_failed" && managedAccount != null && managedAccount.IndexUnreadable) state = "index_unreadable";
             managedAccountState = state;
             managedModelCount = modelCount;
             if (deviceBound.HasValue) managedDeviceBound = deviceBound.Value;
             else if (state == "empty" || state == "mock_ready") managedDeviceBound = false;
-            clearManagedAccount.Enabled = managedAccount.Exists || state == "clear_failed";
-            refreshManagedAccount.Enabled = serviceState == "running" && managedAccount.Exists &&
-                state != "verifying" && state != "mock_ready";
-            managedAccountPoll.Enabled = serviceState == "running" &&
-                (state == "mock_ready" || state == "verifying" || state == "online_ready");
-            string boundSuffix = managedDeviceBound
-                ? "\n提示：当前为设备绑定会话（含 __Secure-1PSIDRTS），存在随时到期风险（通常约 2 小时后可能失效），失效后重新导入即可。"
-                : "";
-            switch (state) {
-                case "empty":
-                    managedAccountStatus.Text = "尚未导入账户。请导入本人 Google AI Studio 的 Cookie 或会话文件。";
-                    break;
-                case "saved":
-                    managedAccountStatus.Text = "账户材料已加密保存，启动服务后读取。" + boundSuffix;
-                    break;
-                case "stored_offline":
-                case "unverified":
-                    managedAccountStatus.Text = "会话格式已检查并加密保存。启动服务后将自动在线验证并获取真实模型。" + boundSuffix;
-                    break;
-                case "verifying":
-                    managedAccountStatus.Text = "正在在线验证 Google 账户并获取真实模型列表…" + boundSuffix;
-                    break;
-                case "online_ready":
-                    managedAccountStatus.Text = String.Format(CultureInfo.InvariantCulture,
-                        "账户已在线就绪（已获取 {0} 个真实模型）。请在酒馆刷新模型并选择真实模型聊天。", modelCount) + boundSuffix;
-                    break;
-                case "mock_ready":
-                    managedAccountStatus.Text = "虚拟会话已就绪。刷新酒馆模型，选择 ais-account-mock。";
-                    break;
-                case "expired":
-                    managedAccountStatus.Text = "账户登录状态已失效或已过期。请重新导入最新的 Cookie 或会话文件。"
-                        + (managedDeviceBound ? "\n（设备绑定会话可能较快到期，属正常现象。）" : "");
-                    break;
-                case "restricted":
-                    managedAccountStatus.Text = "当前 Google 账户被 AI Studio 限制访问，请检查账户状态或更换账户。";
-                    break;
-                case "rate_limited":
-                    managedAccountStatus.Text = "当前账户触发上游临时限流（429），请稍候后重试或点击「验证 / 刷新模型」。" + boundSuffix;
-                    break;
-                case "network_error":
-                    managedAccountStatus.Text = "在线验证失败（网络或代理异常）。请检查网络或代理配置后点击「验证 / 刷新模型」。" + boundSuffix;
-                    break;
-                case "runtime_error":
-                    managedAccountStatus.Text = "核心运行时异常，请导出脱敏诊断报告并尝试重启服务。";
-                    break;
-                case "clear_failed":
-                    managedAccountStatus.Text = "生成会话已撤销。未能删除本机记录，请重试清除。";
-                    break;
-                case "unsynced":
-                    managedAccountStatus.Text = "记录已保存，核心未确认恢复。请重新启动服务。";
-                    break;
-                default:
-                    managedAccountStatus.Text = "无法恢复账户材料。可以重新导入或清除记录。";
-                    break;
-            }
+            string capturedState = state;
+            int capturedCount = modelCount;
+            bool capturedBound = managedDeviceBound;
+            PostToUi(delegate {
+                if (managedAccountStatus == null) return;
+                bool hasAccount = managedAccount != null && managedAccount.Exists;
+                if (clearManagedAccount != null) clearManagedAccount.Enabled = hasAccount || capturedState == "clear_failed";
+                if (refreshManagedAccount != null) {
+                    refreshManagedAccount.Enabled = IsWorkerResponsiveState() && hasAccount &&
+                        capturedState != "verifying" && capturedState != "mock_ready" && capturedState != "index_unreadable";
+                }
+                if (managedAccountPoll != null) {
+                    managedAccountPoll.Enabled = IsWorkerResponsiveState() &&
+                        (capturedState == "mock_ready" || capturedState == "verifying" || capturedState == "online_ready");
+                }
+                string boundSuffix = capturedBound
+                    ? "\n提示：当前为设备绑定会话（含 __Secure-1PSIDRTS），存在随时到期风险（通常约 2 小时后可能失效），失效后重新导入即可。"
+                    : "";
+                switch (capturedState) {
+                    case "empty":
+                        managedAccountStatus.Text = "尚未导入账户。请导入本人 Google AI Studio 的 Cookie 或会话文件。";
+                        break;
+                    case "saved":
+                        managedAccountStatus.Text = "账户材料已加密保存，启动服务后读取。" + boundSuffix;
+                        break;
+                    case "stored_offline":
+                    case "unverified":
+                        managedAccountStatus.Text = "会话格式已检查并加密保存。启动服务后将自动在线验证并获取真实模型。" + boundSuffix;
+                        break;
+                    case "verifying":
+                        managedAccountStatus.Text = "正在在线验证 Google 账户并获取真实模型列表…" + boundSuffix;
+                        break;
+                    case "online_ready":
+                        managedAccountStatus.Text = String.Format(CultureInfo.InvariantCulture,
+                            "账户已在线就绪（已获取 {0} 个真实模型）。请在酒馆刷新模型并选择真实模型聊天。", capturedCount) + boundSuffix;
+                        break;
+                    case "mock_ready":
+                        managedAccountStatus.Text = "虚拟会话已就绪。刷新酒馆模型，选择 ais-account-mock。";
+                        break;
+                    case "expired":
+                        managedAccountStatus.Text = "账户登录状态已失效或已过期。请重新导入最新的 Cookie 或会话文件。"
+                            + (capturedBound ? "\n（设备绑定会话可能较快到期，属正常现象。）" : "");
+                        break;
+                    case "restricted":
+                        managedAccountStatus.Text = "当前 Google 账户被 AI Studio 限制访问，请检查账户状态或更换账户。";
+                        break;
+                    case "rate_limited":
+                        managedAccountStatus.Text = "当前账户触发上游临时限流（429），请稍候后重试或点击「验证 / 刷新模型」。" + boundSuffix;
+                        break;
+                    case "network_error":
+                        managedAccountStatus.Text = "在线验证失败（网络或代理异常）。请检查网络或代理配置后点击「验证 / 刷新模型」。" + boundSuffix;
+                        break;
+                    case "runtime_error":
+                        managedAccountStatus.Text = "核心运行时异常，请导出脱敏诊断报告并尝试重启服务。";
+                        break;
+                    case "index_unreadable":
+                        managedAccountStatus.Text = "账户索引损坏。本机凭据已保留，可使用「退出并清除本机账户」重置后重新导入。";
+                        break;
+                    case "clear_failed":
+                        managedAccountStatus.Text = "生成会话已撤销。未能删除本机记录，请重试清除。";
+                        break;
+                    case "unsynced":
+                        managedAccountStatus.Text = "记录已保存，核心未确认恢复。请重新启动服务。";
+                        break;
+                    default:
+                        managedAccountStatus.Text = "无法恢复账户材料。可以重新导入或清除记录。";
+                        break;
+                }
+            });
         }
 
         private void ImportManagedFile() {
@@ -817,7 +901,7 @@ namespace AisCompanion {
                     saved = managedAccount.AddAccount(displayName, bytes, deviceBound, !addAsInactive);
                 }
                 RefreshAccountSelector();
-                if (!addAsInactive && serviceState == "running") {
+                if (saved.Active && IsWorkerResponsiveState()) {
                     var reply = SendControlRequest("account.set_active", new Dictionary<string, object> {
                         { "account_id", saved.Id },
                         { "display_name", saved.DisplayName },
@@ -832,12 +916,14 @@ namespace AisCompanion {
                         return;
                     }
                     SetManagedAccountStatus(applied, 0, deviceBound);
-                } else if (!addAsInactive) {
+                } else if (saved.Active) {
                     SetManagedAccountStatus("saved", 0, deviceBound);
                 }
                 if (deviceBound) {
                     ShowManagedError("检测到此 Cookie 含设备绑定字段（__Secure-1PSIDRTS），已放行并继续验证。\n\n该会话绑定原浏览器设备，存在随时到期风险（通常约 2 小时后可能失效），失效后重新导出导入即可；如需更长有效期，建议改用 Firefox 或无痕窗口重新登录 Google AI Studio 后导出。");
                 }
+            } catch (InvalidDataException) {
+                SetManagedAccountStatus("index_unreadable");
             } catch (Exception) {
                 ShowManagedError("无法检查或保存本机账户。");
             } finally {
@@ -846,7 +932,7 @@ namespace AisCompanion {
         }
 
         private void RefreshManagedAccount() {
-            if (serviceState != "running" || !managedAccount.Exists) return;
+            if (!IsWorkerResponsiveState() || !managedAccount.Exists) return;
             if (managedAccountState == "online_ready" || managedAccountState == "network_error" || managedAccountState == "rate_limited") {
                 string reply = SendManagedCommand("account_refresh");
                 if (reply == "verifying" || reply == "online_ready") {
@@ -861,7 +947,8 @@ namespace AisCompanion {
             if (input.Length == 0 || input.Length > ManagedAccountVault.MaxBytes) return "invalid";
             var command = new ProcessStartInfo(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ais-service.exe"), "--check-account") {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
-                RedirectStandardOutput = true, RedirectStandardError = true
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
             command.EnvironmentVariables["GOTRACEBACK"] = "none";
             using (var check = Process.Start(command)) {
@@ -879,25 +966,29 @@ namespace AisCompanion {
 
         private string SendManagedCommand(string command, byte[] input = null) {
             WorkerSession current = worker;
-            if (current == null) return "unavailable";
+            if (current == null || current.Exited) return "unavailable";
             try {
                 lock (current.AccountReplyLock) {
+                    if (current.Exited) return "unavailable";
                     current.AccountReply = null;
-                    var stream = current.Process.StandardInput;
-                    stream.Write(command);
-                    if (input != null) {
-                        char[] encoded = new char[((input.Length + 2) / 3) * 4];
-                        try {
-                            int size = Convert.ToBase64CharArray(input, 0, input.Length, encoded, 0);
-                            stream.Write(' ');
-                            stream.Write(encoded, 0, size);
-                        } finally {
-                            Array.Clear(encoded, 0, encoded.Length);
+                    lock (current.InputLock) {
+                        var stream = current.Input;
+                        if (current.Exited || stream == null) return "unavailable";
+                        stream.Write(command);
+                        if (input != null) {
+                            char[] encoded = new char[((input.Length + 2) / 3) * 4];
+                            try {
+                                int size = Convert.ToBase64CharArray(input, 0, input.Length, encoded, 0);
+                                stream.Write(' ');
+                                stream.Write(encoded, 0, size);
+                            } finally {
+                                Array.Clear(encoded, 0, encoded.Length);
+                            }
                         }
+                        stream.WriteLine();
+                        stream.Flush();
                     }
-                    stream.WriteLine();
-                    stream.Flush();
-                    if (current.AccountReply == null) Monitor.Wait(current.AccountReplyLock, 4000);
+                    if (!current.Exited && current.AccountReply == null) Monitor.Wait(current.AccountReplyLock, 4000);
                     return current.AccountReply ?? "unavailable";
                 }
             } catch (IOException) { return "unavailable"; }
@@ -930,7 +1021,7 @@ namespace AisCompanion {
         private void ClearManagedAccount() {
             if (MessageBox.Show(this, "退出并删除伴侣保存的全部账户记录？原始导入文件仍由你管理。", "本机账户",
                 MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-            if (serviceState == "running" && SendManagedCommand("account_clear") != "empty") StopWorker();
+            if (IsWorkerResponsiveState() && SendManagedCommand("account_clear") != "empty") StopWorker();
             try {
                 managedAccount.Clear();
                 try {

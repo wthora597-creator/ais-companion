@@ -21,6 +21,9 @@ func (offlineDecoder) Name() string { return EngineName }
 func (offlineDecoder) Close()       {}
 
 func (offlineDecoder) Generate(ctx context.Context, messages []Message, emit func(string) error) (string, error) {
+	if len(messages) == 0 {
+		return "", ErrInvalidInput
+	}
 	mode := fixture.Mode(messages[len(messages)-1].Content)
 	if mode == "quota" {
 		return "", ErrQuota

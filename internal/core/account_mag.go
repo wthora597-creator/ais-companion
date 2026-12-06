@@ -16,16 +16,30 @@ import (
 	"strings"
 	"sync"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/Mag1cFall/AIStudio2API/internal/aistudio"
 	"github.com/Mag1cFall/AIStudio2API/internal/camoufoxnative"
+	"github.com/Mag1cFall/AIStudio2API/internal/egress"
 )
 
 const mockAccountID = "companion-mock-account"
 const onlineAccountID = "companion-online-account"
+const (
+	defaultFallbackLocale   = "en-US"
+	defaultFallbackTimezone = "America/New_York"
+)
 
 // ConnectOnlineHook can be set by unit tests to intercept live network startup.
 var ConnectOnlineHook func(context.Context, []byte, RuntimeConfig) (AccountState, AccountRuntime)
+
+// egressEnvironmentFunc is overridden by unit tests to verify locale/timezone
+// resolution without outbound geoip traffic.
+var egressEnvironmentFunc = egress.Environment
+
+// newSpiderMonkeyWorkerFunc is overridden by unit tests to verify environment
+// refresh worker rebuilds without booting a live SpiderMonkey VM.
+var newSpiderMonkeyWorkerFunc = aistudio.NewSpiderMonkeyWorker
 
 func CheckAccount(input []byte) AccountState {
 	state, _, _ := parseAccount(input)
@@ -116,11 +130,20 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 		cleanupPartial()
 		return AccountNetworkError, nil
 	}
+	initCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+
+	env := resolveAccountEnvironmentDetail(initCtx, proxyURL, cfg)
+	if ctx.Err() != nil {
+		cleanupPartial()
+		return AccountEmpty, nil
+	}
+
 	runtimeAccountID := onlineAccountID + "-" + hex.EncodeToString(suffix[:])
 	accCfg := aistudio.DefaultAccountConfig(runtimeAccountID)
 	accCfg.Proxy = proxyURL
-	accCfg.Locale = "en-US"
-	accCfg.Timezone = "UTC"
+	accCfg.Locale = env.Locale
+	accCfg.Timezone = env.Timezone
 
 	account := &aistudio.Account{
 		ID:           runtimeAccountID,
@@ -162,9 +185,6 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 		Static:          httpTransport,
 	})
 
-	initCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-
 	worker, err := provider.start(initCtx, aistudio.CompanionBootstrapModel())
 	if err != nil {
 		httpTransport.CloseIdleConnections()
@@ -187,18 +207,133 @@ func ConnectOnlineAccount(ctx context.Context, input []byte, cfg RuntimeConfig) 
 	}
 
 	rt := &onlineAccountRuntime{
-		account:       account,
-		pool:          pool,
-		client:        client,
-		httpTransport: httpTransport,
-		provider:      provider,
-		storagePath:   storagePath,
-		accountDir:    accountDir,
-		models:        models,
-		deviceBound:   deviceBound,
-		thoughtSigs:   NewThoughtSignatureStore(),
+		account:            account,
+		pool:               pool,
+		client:             client,
+		httpTransport:      httpTransport,
+		protectedTransport: protectedTransport,
+		provider:           provider,
+		storagePath:        storagePath,
+		accountDir:         accountDir,
+		models:             models,
+		deviceBound:        deviceBound,
+		thoughtSigs:        NewThoughtSignatureStore(),
+		runtimeCfg: RuntimeConfig{
+			Locale:   cfg.Locale,
+			Timezone: cfg.Timezone,
+		},
+		env: env,
 	}
 	return AccountOnlineReady, rt
+}
+
+func resolveAccountEnvironment(ctx context.Context, proxyURL string, cfg RuntimeConfig) (locale string, timezone string) {
+	snap := resolveAccountEnvironmentDetail(ctx, proxyURL, cfg)
+	return snap.Locale, snap.Timezone
+}
+
+func resolveAccountEnvironmentDetail(ctx context.Context, proxyURL string, cfg RuntimeConfig) EnvironmentSnapshot {
+	envCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	exit, err := egressEnvironmentFunc(envCtx, proxyURL, "", "")
+
+	var snap EnvironmentSnapshot
+	if err == nil {
+		if tz := validRegionalTimezone(exit.Timezone); tz != "" {
+			snap.Timezone = tz
+			snap.TimezoneSource = "egress"
+		}
+		if loc := normalizeAccountLocale(exit.Locale); loc != "" {
+			snap.Locale = loc
+			snap.LocaleSource = "egress"
+		}
+	}
+	if snap.Timezone == "" {
+		if tz := validRegionalTimezone(cfg.Timezone); tz != "" {
+			snap.Timezone = tz
+			snap.TimezoneSource = "host"
+		}
+	}
+	if snap.Timezone == "" {
+		if tz := validRegionalTimezone(exit.Timezone); tz != "" {
+			snap.Timezone = tz
+			snap.TimezoneSource = "os"
+		}
+	}
+	if snap.Timezone == "" {
+		snap.Timezone = defaultFallbackTimezone
+		snap.TimezoneSource = "fallback"
+	}
+	if snap.Locale == "" {
+		if loc := normalizeAccountLocale(cfg.Locale); loc != "" {
+			snap.Locale = loc
+			snap.LocaleSource = "host"
+		}
+	}
+	if snap.Locale == "" {
+		if loc := normalizeAccountLocale(exit.Locale); loc != "" {
+			snap.Locale = loc
+			snap.LocaleSource = "os"
+		}
+	}
+	if snap.Locale == "" {
+		snap.Locale = defaultFallbackLocale
+		snap.LocaleSource = "fallback"
+	}
+	return snap
+}
+
+// validRegionalTimezone returns a loadable IANA timezone name while rejecting
+// bare UTC/GMT aliases (which Google AI Studio's WAA/BotGuard risk scoring
+// frequently rejects with HTTP 403 / RPC code 7).
+func validRegionalTimezone(value string) string {
+	zone := aistudio.NormalizeTimezone(value)
+	if zone == "" || strings.EqualFold(zone, "local") {
+		return ""
+	}
+	switch strings.ToLower(zone) {
+	case "utc", "etc/utc", "gmt", "etc/gmt", "etc/gmt+0", "etc/gmt-0", "etc/gmt0",
+		"gmt0", "gmt+0", "gmt-0", "uct", "etc/uct", "universal", "etc/universal",
+		"zulu", "etc/zulu":
+		return ""
+	}
+	if _, err := time.LoadLocation(zone); err != nil {
+		return ""
+	}
+	return zone
+}
+
+func normalizeAccountLocale(raw string) string {
+	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), "_", "-")
+	if cleaned == "" || strings.EqualFold(cleaned, "und") || strings.EqualFold(cleaned, "c") || strings.EqualFold(cleaned, "posix") {
+		return ""
+	}
+	parts := strings.Split(cleaned, "-")
+	lang := strings.ToLower(strings.TrimSpace(parts[0]))
+	if len(lang) < 2 || len(lang) > 3 {
+		return ""
+	}
+	for _, r := range lang {
+		if r < 'a' || r > 'z' {
+			return ""
+		}
+	}
+	for _, sub := range parts[1:] {
+		sub = strings.TrimSpace(sub)
+		if len(sub) == 2 {
+			isAlpha := true
+			for _, r := range sub {
+				if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')) {
+					isAlpha = false
+					break
+				}
+			}
+			if isAlpha {
+				return lang + "-" + strings.ToUpper(sub)
+			}
+		}
+	}
+	return lang
 }
 
 func applyLiveCatalog(
@@ -213,7 +348,11 @@ func applyLiveCatalog(
 		return nil, err
 	}
 	defer func() { _ = lease.Release() }()
-	tier, rawModels, err := client.ApplyPageCatalog(aistudio.ContextWithAccountLease(ctx, lease), account.ID, worker.PageCatalog())
+	return applyCatalogWithLease(aistudio.ContextWithAccountLease(ctx, lease), client, account, worker)
+}
+
+func applyCatalogWithLease(ctx context.Context, client *aistudio.Client, account *aistudio.Account, worker *aistudio.NativeWorker) ([]ModelInfo, error) {
+	tier, rawModels, err := client.ApplyPageCatalog(ctx, account.ID, worker.PageCatalog())
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +389,7 @@ func classifyVerifyError(parentCtx context.Context, err error) AccountState {
 	if aistudio.CompanionIsAuthError(err) {
 		return AccountExpired
 	}
-	if aistudio.CompanionIsRestrictedError(err) {
+	if aistudio.CompanionIsRestrictedError(err) || aistudio.CompanionIsModelPermissionError(err) {
 		return AccountRestricted
 	}
 	if aistudio.CompanionIsQuotaError(err) {
@@ -283,10 +422,15 @@ func parseAccount(input []byte) (AccountState, aistudio.StorageState, bool) {
 			}
 			return AccountMockReady, state, false
 		}
+		hasGoogleCookie := false
 		for _, cookie := range state.Cookies {
-			if !googleDomain(cookie.Domain) {
-				return AccountInvalid, aistudio.StorageState{}, false
+			if googleDomain(cookie.Domain) {
+				hasGoogleCookie = true
+				break
 			}
+		}
+		if !hasGoogleCookie {
+			return AccountInvalid, aistudio.StorageState{}, false
 		}
 	}
 	parsed, err := aistudio.ParseCookieText(string(text))
@@ -332,25 +476,51 @@ type singleWorkerProvider struct {
 }
 
 func (p *singleWorkerProvider) start(ctx context.Context, model string) (*aistudio.NativeWorker, error) {
+	p.mu.Lock()
+	locale := p.locale
+	timezone := p.timezone
+	p.mu.Unlock()
+	return p.restartWithEnvironment(ctx, model, locale, timezone)
+}
+
+func (p *singleWorkerProvider) restartWithEnvironment(ctx context.Context, model, locale, timezone string) (*aistudio.NativeWorker, error) {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil, context.Canceled
+	}
+	accountID := p.accountID
+	storagePath := p.storagePath
+	proxy := p.proxy
+	p.mu.Unlock()
+
 	options := camoufoxnative.Options{
-		StorageStatePath: p.storagePath,
-		Proxy:            p.proxy,
-		Locale:           p.locale,
-		Timezone:         p.timezone,
+		StorageStatePath: storagePath,
+		Proxy:            proxy,
+		Locale:           locale,
+		Timezone:         timezone,
 		Model:            model,
 	}
-	worker, err := aistudio.NewSpiderMonkeyWorker(ctx, p.accountID, options)
+	worker, err := newSpiderMonkeyWorkerFunc(ctx, accountID, options)
 	if err != nil {
 		return nil, err
 	}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		_ = worker.Close()
+		if worker != nil {
+			_ = worker.Close()
+		}
 		return nil, context.Canceled
 	}
+	oldWorker := p.worker
 	p.worker = worker
+	p.locale = locale
+	p.timezone = timezone
 	p.mu.Unlock()
+	if oldWorker != nil && oldWorker != worker {
+		_ = oldWorker.Close()
+	}
 	return worker, nil
 }
 
@@ -411,22 +581,80 @@ func (p *singleWorkerProvider) close() {
 }
 
 type onlineAccountRuntime struct {
-	mu            sync.RWMutex
-	account       *aistudio.Account
-	pool          *aistudio.AccountPool
-	client        *aistudio.Client
-	httpTransport *aistudio.MakerSuiteHTTPTransport
-	provider      *singleWorkerProvider
-	storagePath   string
-	accountDir    string
-	models        []ModelInfo
-	deviceBound   bool
-	thoughtSigs   *ThoughtSignatureStore
-	closeOnce     sync.Once
+	mu                 sync.RWMutex
+	account            *aistudio.Account
+	pool               *aistudio.AccountPool
+	client             *aistudio.Client
+	httpTransport      *aistudio.MakerSuiteHTTPTransport
+	protectedTransport *aistudio.WorkerProtectedTransport
+	provider           *singleWorkerProvider
+	storagePath        string
+	accountDir         string
+	models             []ModelInfo
+	deviceBound        bool
+	thoughtSigs        *ThoughtSignatureStore
+	runtimeCfg         RuntimeConfig
+	env                EnvironmentSnapshot
+	closeOnce          sync.Once
 }
 
 func (r *onlineAccountRuntime) Online() bool      { return true }
 func (r *onlineAccountRuntime) DeviceBound() bool { return r.deviceBound }
+
+func (r *onlineAccountRuntime) RuntimeEnvironment() EnvironmentSnapshot {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.env
+}
+
+// refreshEnvironmentOnChange re-probes egress geoip and rebuilds the active
+// SpiderMonkey worker only when a fresh live egress lookup reports a different
+// regional timezone or locale. A failed or fallback lookup never downgrades an
+// active egress environment.
+func (r *onlineAccountRuntime) refreshEnvironmentOnChange(
+	ctx context.Context,
+	probeTimeout time.Duration,
+	rebuildTimeout time.Duration,
+) (*aistudio.NativeWorker, bool, error) {
+	if r.provider == nil {
+		return nil, false, errors.New("online worker closed")
+	}
+	probeCtx, cancelProbe := context.WithTimeout(ctx, probeTimeout)
+	nextEnv := resolveAccountEnvironmentDetail(probeCtx, r.provider.proxy, r.runtimeCfg)
+	cancelProbe()
+	if ctx.Err() != nil {
+		return nil, false, ctx.Err()
+	}
+	if nextEnv.TimezoneSource != "egress" {
+		return nil, false, nil
+	}
+	curEnv := r.RuntimeEnvironment()
+	if nextEnv.Timezone == curEnv.Timezone && nextEnv.Locale == curEnv.Locale {
+		if curEnv.TimezoneSource != nextEnv.TimezoneSource || curEnv.LocaleSource != nextEnv.LocaleSource {
+			r.mu.Lock()
+			r.env = nextEnv
+			r.mu.Unlock()
+		}
+		return nil, false, nil
+	}
+	rebuildCtx, cancelRebuild := context.WithTimeout(ctx, rebuildTimeout)
+	worker, err := r.provider.restartWithEnvironment(rebuildCtx, aistudio.CompanionBootstrapModel(), nextEnv.Locale, nextEnv.Timezone)
+	cancelRebuild()
+	if err != nil {
+		return nil, false, err
+	}
+	r.mu.Lock()
+	r.env = nextEnv
+	if r.account != nil {
+		r.account.Config.Locale = nextEnv.Locale
+		r.account.Config.Timezone = nextEnv.Timezone
+	}
+	r.mu.Unlock()
+	if r.protectedTransport != nil && r.account != nil {
+		aistudio.CompanionForgetAccountPageRuns(r.protectedTransport, r.account.ID)
+	}
+	return worker, true, nil
+}
 
 func (r *onlineAccountRuntime) Models() []ModelInfo {
 	r.mu.RLock()
@@ -483,29 +711,32 @@ func (r *onlineAccountRuntime) Generate(
 	}
 	defer func() { _ = lease.Release() }()
 	leaseCtx := aistudio.ContextWithAccountLease(ctx, lease)
-	onBeforeRetry := func(cat ErrorCategory, _ int) {
-		if r.httpTransport != nil {
-			r.httpTransport.CloseIdleConnections()
+	onBeforeRetry := func(retryCtx context.Context, cat ErrorCategory, _ int) {
+		r.CloseIdleConnections()
+		if r.protectedTransport != nil && r.account != nil {
+			aistudio.CompanionForgetAccountPageRuns(r.protectedTransport, r.account.ID)
 		}
-		if cat == CategoryUpstreamRuntime {
-			if worker, werr := r.provider.current(); werr == nil {
-				reloadCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		if cat == CategoryTransientPermission {
+			if _, rebuilt, _ := r.refreshEnvironmentOnChange(retryCtx, 2500*time.Millisecond, 8*time.Second); rebuilt {
+				return
+			}
+		}
+		if worker, werr := r.provider.current(); werr == nil {
+			if cat == CategoryUpstreamRuntime || worker.State().Phase == aistudio.WorkerFailed {
+				reloadCtx, cancel := context.WithTimeout(retryCtx, 15*time.Second)
 				_ = worker.Reload(reloadCtx)
 				cancel()
 			}
 		}
 	}
-	res, telemetry, err := ExecuteWithBoundedRetry(leaseCtx, DefaultRetryPolicy(), onBeforeRetry, emit, func(wrappedEmit func(StreamChunk) error) (GenerateResult, error) {
-		return generateMag(leaseCtx, r.client, lease.Account().ID, model, messages, opts, true, r.thoughtSigs, wrappedEmit)
+	res, telemetry, err := ExecuteWithBoundedRetryContext(leaseCtx, DefaultRetryPolicy(), onBeforeRetry, emit, func(attemptCtx context.Context, wrappedEmit func(StreamChunk) error) (GenerateResult, error) {
+		return generateMag(attemptCtx, r.client, lease.Account().ID, model, messages, opts, true, r.thoughtSigs, wrappedEmit)
 	})
-	// If a verified transient 403/RPC-7 exhausted its bounded retry budget, expose
-	// it as model_permission_denied while preserving the raw retry telemetry.
+	// If a verified transient 403/RPC-7 did not recover within its bounded retry
+	// budget, expose it as model_permission_denied while accurately reflecting
+	// whether a retry actually ran and preserving the raw retry telemetry.
 	if errors.Is(err, ErrTransientPermissionDenied) {
-		err = &UpstreamError{
-			Cause:   ErrModelPermissionDenied,
-			Code:    "model_permission_denied",
-			Message: "当前账户无权访问所选模型（PERMISSION_DENIED），重试后仍被拒绝，不影响账户其他模型。",
-		}
+		err = finalizeTransientPermissionError(telemetry)
 	}
 	if res.Retry == nil {
 		tCopy := telemetry
@@ -526,9 +757,24 @@ func (r *onlineAccountRuntime) Generate(
 	return res, err
 }
 
+func finalizeTransientPermissionError(telemetry RetryTelemetry) error {
+	code := "model_permission_denied"
+	message := "当前账户访问所选模型被上游拒绝（PERMISSION_DENIED），不影响账户其他模型。"
+	if telemetry.RecoveryOutcome == string(RetryOutcomeBudgetExceeded) {
+		code += ":budget_exceeded"
+		message = "当前账户访问所选模型被上游拒绝，剩余时间不足以再次尝试。"
+	}
+	return &UpstreamError{Cause: ErrModelPermissionDenied, Code: code, Message: message}
+}
+
 func (r *onlineAccountRuntime) CloseIdleConnections() {
 	if r.httpTransport != nil {
 		r.httpTransport.CloseIdleConnections()
+	}
+	if r.provider != nil {
+		if worker, err := r.provider.current(); err == nil {
+			aistudio.CompanionCloseWorkerIdleConnections(worker)
+		}
 	}
 }
 
@@ -550,12 +796,32 @@ func (r *onlineAccountRuntime) RuntimeHealthy() (bool, string) {
 func (r *onlineAccountRuntime) Refresh(ctx context.Context) (AccountState, error) {
 	refreshCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	worker, err := r.provider.reload(refreshCtx)
+	lease, err := r.pool.AcquireAccount(refreshCtx, r.account.ID)
 	if err != nil {
-		state := classifyVerifyError(ctx, err)
-		return state, mapUpstreamError(err)
+		if ctx != nil && ctx.Err() != nil {
+			return AccountEmpty, ctx.Err()
+		}
+		if errors.Is(err, context.DeadlineExceeded) || refreshCtx.Err() != nil {
+			return AccountNetworkError, ErrNetwork
+		}
+		return classifyVerifyError(ctx, err), mapUpstreamError(err)
 	}
-	models, err := applyLiveCatalog(refreshCtx, r.pool, r.client, r.account, worker)
+	defer func() { _ = lease.Release() }()
+	worker, rebuilt, envErr := r.refreshEnvironmentOnChange(refreshCtx, 6*time.Second, 60*time.Second)
+	if !rebuilt {
+		if envErr != nil && refreshCtx.Err() != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return AccountEmpty, ctx.Err()
+			}
+			return AccountNetworkError, ErrNetwork
+		}
+		worker, err = r.provider.reload(refreshCtx)
+		if err != nil {
+			state := classifyVerifyError(ctx, err)
+			return state, mapUpstreamError(err)
+		}
+	}
+	models, err := applyCatalogWithLease(aistudio.ContextWithAccountLease(refreshCtx, lease), r.client, r.account, worker)
 	if err != nil {
 		state := classifyVerifyError(ctx, err)
 		return state, mapUpstreamError(err)
@@ -575,6 +841,9 @@ func (r *onlineAccountRuntime) ClearSessionCache() {
 	}
 	if r.client != nil {
 		aistudio.CompanionClearModelTurns(r.client)
+	}
+	if r.protectedTransport != nil && r.account != nil {
+		aistudio.CompanionForgetAccountPageRuns(r.protectedTransport, r.account.ID)
 	}
 }
 
@@ -596,16 +865,23 @@ func (r *onlineAccountRuntime) Close() {
 }
 
 type mockAccountRuntime struct {
+	mu          sync.RWMutex
 	account     *aistudio.Account
 	pool        *aistudio.AccountPool
 	client      *aistudio.Client
 	thoughtSigs *ThoughtSignatureStore
+	closeOnce   sync.Once
 }
 
 func (s *mockAccountRuntime) Online() bool      { return false }
 func (s *mockAccountRuntime) DeviceBound() bool { return false }
 
 func (s *mockAccountRuntime) Models() []ModelInfo {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.account == nil || len(s.account.Models) == 0 {
+		return nil
+	}
 	return []ModelInfo{{
 		ID:            s.account.Models[0].ID,
 		DisplayName:   "Mock Account Model",
@@ -620,11 +896,15 @@ func (s *mockAccountRuntime) Models() []ModelInfo {
 }
 
 func (s *mockAccountRuntime) ClearSessionCache() {
-	if s.thoughtSigs != nil {
-		s.thoughtSigs.Clear()
+	s.mu.RLock()
+	sigs := s.thoughtSigs
+	client := s.client
+	s.mu.RUnlock()
+	if sigs != nil {
+		sigs.Clear()
 	}
-	if s.client != nil {
-		aistudio.CompanionClearModelTurns(s.client)
+	if client != nil {
+		aistudio.CompanionClearModelTurns(client)
 	}
 }
 
@@ -635,12 +915,21 @@ func (s *mockAccountRuntime) Generate(
 	opts GenerateOptions,
 	emit func(StreamChunk) error,
 ) (GenerateResult, error) {
-	lease, err := s.pool.AcquireAccount(ctx, s.account.ID)
+	s.mu.RLock()
+	account := s.account
+	pool := s.pool
+	client := s.client
+	sigs := s.thoughtSigs
+	s.mu.RUnlock()
+	if account == nil || pool == nil || client == nil {
+		return GenerateResult{}, ErrAccountExpired
+	}
+	lease, err := pool.AcquireAccount(ctx, account.ID)
 	if err != nil {
 		return GenerateResult{}, err
 	}
 	defer func() { _ = lease.Release() }()
-	return generateMag(ctx, s.client, lease.Account().ID, model, messages, opts, false, s.thoughtSigs, emit)
+	return generateMag(ctx, client, lease.Account().ID, model, messages, opts, false, sigs, emit)
 }
 
 func (s *mockAccountRuntime) Refresh(_ context.Context) (AccountState, error) {
@@ -648,9 +937,13 @@ func (s *mockAccountRuntime) Refresh(_ context.Context) (AccountState, error) {
 }
 
 func (s *mockAccountRuntime) Close() {
-	s.ClearSessionCache()
-	if s.account != nil {
-		s.account.StorageState = aistudio.StorageState{}
-	}
-	s.account, s.pool, s.client = nil, nil, nil
+	s.closeOnce.Do(func() {
+		s.ClearSessionCache()
+		s.mu.Lock()
+		if s.account != nil {
+			s.account.StorageState = aistudio.StorageState{}
+		}
+		s.account, s.pool, s.client = nil, nil, nil
+		s.mu.Unlock()
+	})
 }

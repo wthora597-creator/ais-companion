@@ -126,6 +126,19 @@ func parseChatRequest(input chatRequest) ([]core.Message, core.GenerateOptions, 
 	if input.MaxCompletionTokens != nil {
 		opts.MaxTokens = input.MaxCompletionTokens
 	}
+	if (input.MaxTokens != nil && *input.MaxTokens <= 0) ||
+		(input.MaxCompletionTokens != nil && *input.MaxCompletionTokens <= 0) {
+		return nil, core.GenerateOptions{}, &requestValidationError{code: "invalid_input", message: "Token limits must be positive."}
+	}
+	if input.TopP != nil && (*input.TopP < 0 || *input.TopP > 1) {
+		return nil, core.GenerateOptions{}, &requestValidationError{code: "invalid_input", message: "top_p must be between 0 and 1."}
+	}
+	if input.TopK != nil && *input.TopK < 0 {
+		return nil, core.GenerateOptions{}, &requestValidationError{code: "invalid_input", message: "top_k cannot be negative."}
+	}
+	if input.Temperature != nil && (*input.Temperature < 0 || *input.Temperature > 2) {
+		return nil, core.GenerateOptions{}, &requestValidationError{code: "invalid_input", message: "temperature must be between 0 and 2."}
+	}
 	if rawJSONPresent(input.Reasoning) {
 		var reasoning struct {
 			Effort string `json:"effort"`
@@ -144,12 +157,23 @@ func parseChatRequest(input chatRequest) ([]core.Message, core.GenerateOptions, 
 		if strings.TrimSpace(tc.ThinkingLevel) != "" {
 			opts.ReasoningEffort = strings.TrimSpace(tc.ThinkingLevel)
 		}
-		if tc.ThinkingBudget != nil && *tc.ThinkingBudget != -1 {
-			opts.ThinkingBudget = tc.ThinkingBudget
+		if tc.ThinkingBudget != nil {
+			if *tc.ThinkingBudget < -1 {
+				return nil, core.GenerateOptions{}, &requestValidationError{code: "invalid_input", message: "thinking_budget must be -1 or non-negative."}
+			}
+			if *tc.ThinkingBudget != -1 {
+				opts.ThinkingBudget = tc.ThinkingBudget
+			}
 		}
 		if tc.IncludeThoughts != nil {
 			opts.HideThinking = !*tc.IncludeThoughts
 		}
+	}
+
+	switch strings.ToLower(opts.ReasoningEffort) {
+	case "", "none", "minimal", "low", "medium", "high", "xhigh", "extra_high", "max", "auto", "thinking_level_unspecified":
+	default:
+		return nil, core.GenerateOptions{}, &requestValidationError{code: "invalid_input", message: "Unsupported reasoning effort."}
 	}
 
 	if err := parseToolsAndChoice(&opts, input.Tools, input.ToolChoice, input.Functions, input.FunctionCall); err != nil {
@@ -193,6 +217,9 @@ func parseMessages(raw []rawMessage) ([]core.Message, *requestValidationError) {
 			Refusal:    m.Refusal,
 			Name:       strings.TrimSpace(m.Name),
 			ToolCallID: strings.TrimSpace(m.ToolCallID),
+		}
+		if m.Role == "function" && msg.Name == "" {
+			return nil, &requestValidationError{code: "invalid_input", message: "function messages require name."}
 		}
 		if m.Role == "tool" && msg.ToolCallID == "" && msg.Name == "" {
 			return nil, &requestValidationError{
@@ -241,6 +268,9 @@ func parseMessages(raw []rawMessage) ([]core.Message, *requestValidationError) {
 					Name:      strings.TrimSpace(m.FunctionCall.Name),
 					Arguments: m.FunctionCall.Arguments,
 				}
+			}
+			if strings.TrimSpace(msg.Content) == "" && strings.TrimSpace(msg.Refusal) == "" && len(msg.ToolCalls) == 0 && msg.FunctionCall == nil {
+				return nil, &requestValidationError{code: "invalid_input", message: "assistant messages require content, a refusal, or a tool call."}
 			}
 		}
 		messages = append(messages, msg)
@@ -317,14 +347,17 @@ func parseStopSequences(raw json.RawMessage) ([]string, *requestValidationError)
 		return []string{single}, nil
 	}
 	if trimmed[0] == '[' {
-		var list []string
+		var list []*string
 		if err := json.Unmarshal(trimmed, &list); err != nil {
 			return nil, &requestValidationError{code: "invalid_input", message: "stop must be a string or string array."}
 		}
 		out := make([]string, 0, len(list))
 		for _, item := range list {
-			if item != "" {
-				out = append(out, item)
+			if item == nil {
+				return nil, &requestValidationError{code: "invalid_input", message: "stop must be a string or string array."}
+			}
+			if *item != "" {
+				out = append(out, *item)
 			}
 		}
 		return out, nil
@@ -339,10 +372,10 @@ func parseToolsAndChoice(
 	functions []json.RawMessage,
 	functionCall json.RawMessage,
 ) *requestValidationError {
-	if len(tools) > 0 && len(functions) > 0 {
+	if (len(functions) > 0 || rawJSONPresent(functionCall)) && (len(tools) > 0 || rawJSONPresent(toolChoice)) {
 		return &requestValidationError{
 			code:    "invalid_input",
-			message: "Specify either tools or legacy functions, not both.",
+			message: "Use either tools/tool_choice or legacy functions/function_call.",
 		}
 	}
 	seen := make(map[string]bool, len(tools)+len(functions))

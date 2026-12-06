@@ -69,7 +69,9 @@ type RetryPolicy struct {
 	MaxTotalBudget time.Duration
 }
 
-// DefaultRetryPolicy returns the canonical v0.5.4 bounded retry configuration.
+// DefaultRetryPolicy returns the canonical bounded retry configuration.
+// MaxTotalBudget bounds cumulative time spent in the retry phase (backoff
+// sleeps and retry attempts) after the initial attempt fails.
 func DefaultRetryPolicy() RetryPolicy {
 	return RetryPolicy{
 		MaxTransientNetworkRetries:    2,
@@ -78,7 +80,7 @@ func DefaultRetryPolicy() RetryPolicy {
 			500 * time.Millisecond,
 			1200 * time.Millisecond,
 		},
-		MaxTotalBudget: 6 * time.Second,
+		MaxTotalBudget: 15 * time.Second,
 	}
 }
 
@@ -170,16 +172,49 @@ func ExecuteWithBoundedRetry(
 	emit func(StreamChunk) error,
 	attempt func(func(StreamChunk) error) (GenerateResult, error),
 ) (GenerateResult, RetryTelemetry, error) {
-	start := time.Now()
+	return ExecuteWithBoundedRetryContext(
+		ctx,
+		policy,
+		func(_ context.Context, cat ErrorCategory, attemptNum int) {
+			if onBeforeRetry != nil {
+				onBeforeRetry(cat, attemptNum)
+			}
+		},
+		emit,
+		func(_ context.Context, wrappedEmit func(StreamChunk) error) (GenerateResult, error) {
+			return attempt(wrappedEmit)
+		},
+	)
+}
+
+// ExecuteWithBoundedRetryContext runs attempt under a single, unified,
+// cancellable retry budget for the same account and propagates the remaining
+// retry budget deadline into onBeforeRetry and subsequent retry attempts.
+func ExecuteWithBoundedRetryContext(
+	ctx context.Context,
+	policy RetryPolicy,
+	onBeforeRetry func(retryCtx context.Context, cat ErrorCategory, attempt int),
+	emit func(StreamChunk) error,
+	attempt func(attemptCtx context.Context, emit func(StreamChunk) error) (GenerateResult, error),
+) (GenerateResult, RetryTelemetry, error) {
+	var retryStart time.Time
 	telemetry := RetryTelemetry{
 		RecoveryOutcome: string(RetryOutcomeNone),
 	}
 	var (
-		res       GenerateResult
-		err       error
-		firstCat  ErrorCategory
-		retryUsed int
+		res          GenerateResult
+		err          error
+		firstCat     ErrorCategory
+		retryUsed    int
+		catRetryUsed = make(map[ErrorCategory]int, 3)
+		budgetCtx    context.Context
+		budgetCancel context.CancelFunc
 	)
+	defer func() {
+		if budgetCancel != nil {
+			budgetCancel()
+		}
+	}()
 
 	for {
 		telemetry.Attempts++
@@ -194,7 +229,11 @@ func ExecuteWithBoundedRetry(
 			return emit(chunk)
 		}
 
-		res, err = attempt(wrappedEmit)
+		attemptCtx := ctx
+		if budgetCtx != nil {
+			attemptCtx = budgetCtx
+		}
+		res, err = attempt(attemptCtx, wrappedEmit)
 		if err == nil {
 			if telemetry.Retried {
 				telemetry.RecoveryOutcome = string(RetryOutcomeRecovered)
@@ -217,6 +256,12 @@ func ExecuteWithBoundedRetry(
 			res.Retry = &tCopy
 			return res, telemetry, ctx.Err()
 		}
+		if budgetCtx != nil && budgetCtx.Err() != nil {
+			telemetry.RecoveryOutcome = string(RetryOutcomeBudgetExceeded)
+			tCopy := telemetry
+			res.Retry = &tCopy
+			return res, telemetry, err
+		}
 		if emitted {
 			telemetry.RecoveryOutcome = string(RetryOutcomeAbortedAfterOutput)
 			tCopy := telemetry
@@ -235,7 +280,11 @@ func ExecuteWithBoundedRetry(
 		}
 
 		maxForCat := policy.maxRetriesFor(cat)
-		if retryUsed >= maxForCat {
+		totalCap := policy.MaxTransientNetworkRetries
+		if policy.MaxTransientPermissionRetries > totalCap {
+			totalCap = policy.MaxTransientPermissionRetries
+		}
+		if maxForCat <= 0 || catRetryUsed[cat] >= maxForCat || (totalCap > 0 && retryUsed >= totalCap) {
 			if telemetry.Retried {
 				telemetry.RecoveryOutcome = string(RetryOutcomeExhausted)
 			} else {
@@ -246,10 +295,22 @@ func ExecuteWithBoundedRetry(
 			return res, telemetry, err
 		}
 
+		if retryStart.IsZero() {
+			retryStart = time.Now()
+			if policy.MaxTotalBudget > 0 {
+				var cancel context.CancelFunc
+				budgetCtx, cancel = context.WithDeadline(ctx, retryStart.Add(policy.MaxTotalBudget))
+				budgetCancel = cancel
+			}
+		}
 		delay := policy.backoffFor(retryUsed)
 		if policy.MaxTotalBudget > 0 {
-			remaining := policy.MaxTotalBudget - time.Since(start)
+			remaining := policy.MaxTotalBudget - time.Since(retryStart)
 			if remaining <= 0 || delay >= remaining {
+				if budgetCancel != nil {
+					budgetCancel()
+					budgetCancel = nil
+				}
 				telemetry.RecoveryOutcome = string(RetryOutcomeBudgetExceeded)
 				tCopy := telemetry
 				res.Retry = &tCopy
@@ -276,9 +337,26 @@ func ExecuteWithBoundedRetry(
 		}
 
 		retryUsed++
+		catRetryUsed[cat]++
 		telemetry.Retried = true
 		if onBeforeRetry != nil {
-			onBeforeRetry(cat, telemetry.Attempts)
+			hookCtx := ctx
+			if budgetCtx != nil {
+				hookCtx = budgetCtx
+			}
+			onBeforeRetry(hookCtx, cat, telemetry.Attempts)
+			if ctx.Err() != nil {
+				telemetry.RecoveryOutcome = string(RetryOutcomeCancelled)
+				tCopy := telemetry
+				res.Retry = &tCopy
+				return GenerateResult{Retry: &tCopy}, telemetry, ctx.Err()
+			}
+			if budgetCtx != nil && budgetCtx.Err() != nil {
+				telemetry.RecoveryOutcome = string(RetryOutcomeBudgetExceeded)
+				tCopy := telemetry
+				res.Retry = &tCopy
+				return res, telemetry, err
+			}
 		}
 	}
 }

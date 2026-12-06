@@ -8,19 +8,19 @@ import (
 )
 
 const (
-	DefaultMaxQueueSize   = 4
-	MaxAllowedQueueSize   = 32
-	DefaultQueueTimeout   = 60 * time.Second
-	MinQueueTimeout       = 1 * time.Second
-	MaxQueueTimeout       = 5 * time.Minute
+	DefaultMaxQueueSize = 4
+	MaxAllowedQueueSize = 32
+	DefaultQueueTimeout = 60 * time.Second
+	MinQueueTimeout     = 1 * time.Second
+	MaxQueueTimeout     = 5 * time.Minute
 )
 
 var (
-	ErrQueueFull        = errors.New("request queue is full")
-	ErrQueueTimeout     = errors.New("request timed out waiting in queue")
-	ErrQueueCancelled   = errors.New("queued request cancelled")
-	ErrServiceStopping  = errors.New("service is stopping")
-	ErrAccountSwitched  = errors.New("active account changed while queued")
+	ErrQueueFull       = errors.New("request queue is full")
+	ErrQueueTimeout    = errors.New("request timed out waiting in queue")
+	ErrQueueCancelled  = errors.New("queued request cancelled")
+	ErrServiceStopping = errors.New("service is stopping")
+	ErrAccountSwitched = errors.New("active account changed while queued")
 )
 
 type SchedulerConfig struct {
@@ -76,7 +76,10 @@ type queuedRequest struct {
 	accountID  string
 	modelID    string
 	enqueuedAt time.Time
+	parent     context.Context
 	grant      chan error
+	retimeout  chan time.Duration
+	lease      *Lease
 	done       bool
 }
 
@@ -90,15 +93,15 @@ type activeExecution struct {
 }
 
 type Lease struct {
-	RequestID  string
-	AccountID  string
-	ModelID    string
-	EnqueuedAt time.Time
-	StartedAt  time.Time
-	QueueWait  time.Duration
-	Ctx        context.Context
-	cancel     context.CancelFunc
-	scheduler  *requestScheduler
+	RequestID   string
+	AccountID   string
+	ModelID     string
+	EnqueuedAt  time.Time
+	StartedAt   time.Time
+	QueueWait   time.Duration
+	Ctx         context.Context
+	cancel      context.CancelFunc
+	scheduler   *requestScheduler
 	releaseOnce sync.Once
 }
 
@@ -132,11 +135,8 @@ type requestScheduler struct {
 }
 
 func newRequestScheduler(cfg SchedulerConfig, onChange func(QueueSnapshot)) *requestScheduler {
-	idle := make(chan struct{})
-	close(idle)
 	return &requestScheduler{
 		cfg:      normalizeSchedulerConfig(cfg),
-		idleCh:   idle,
 		onChange: onChange,
 	}
 }
@@ -149,9 +149,38 @@ func (rs *requestScheduler) Config() SchedulerConfig {
 
 func (rs *requestScheduler) UpdateConfig(cfg SchedulerConfig) SchedulerConfig {
 	normalized := normalizeSchedulerConfig(cfg)
+	now := time.Now()
 	rs.mu.Lock()
 	rs.cfg = normalized
-	snap := rs.snapshotLocked(time.Now())
+	if len(rs.queue) > normalized.MaxQueueSize {
+		for i := normalized.MaxQueueSize; i < len(rs.queue); i++ {
+			item := rs.queue[i]
+			rs.queue[i] = nil
+			if item != nil && !item.done {
+				item.done = true
+				rs.rejectedFull++
+				item.grant <- ErrQueueFull
+			}
+		}
+		rs.queue = rs.queue[:normalized.MaxQueueSize]
+	}
+	for _, item := range rs.queue {
+		if item.retimeout != nil {
+			select {
+			case item.retimeout <- normalized.QueueTimeout:
+			default:
+				select {
+				case <-item.retimeout:
+				default:
+				}
+				select {
+				case item.retimeout <- normalized.QueueTimeout:
+				default:
+				}
+			}
+		}
+	}
+	snap := rs.snapshotLocked(now)
 	rs.mu.Unlock()
 	rs.notify(snap)
 	return normalized
@@ -243,7 +272,9 @@ func (rs *requestScheduler) Acquire(
 		accountID:  accountID,
 		modelID:    modelID,
 		enqueuedAt: now,
+		parent:     parent,
 		grant:      make(chan error, 1),
+		retimeout:  make(chan time.Duration, 1),
 	}
 	rs.queue = append(rs.queue, entry)
 	snap := rs.snapshotLocked(now)
@@ -253,93 +284,57 @@ func (rs *requestScheduler) Acquire(
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
-	select {
-	case err := <-entry.grant:
-		wait := time.Since(now)
-		if err != nil {
-			return nil, wait, err
-		}
-		// Slot was already assigned to this request by dispatchNextLocked.
-		rs.mu.Lock()
-		if rs.closed || parent.Err() != nil {
-			// Release slot immediately if parent cancelled concurrently with grant.
-			isClosed := rs.closed
-			rs.mu.Unlock()
-			rs.release(requestID, "cancelled")
-			if isClosed {
-				return nil, wait, ErrServiceStopping
+	var err error
+waitLoop:
+	for {
+		select {
+		case err = <-entry.grant:
+			break waitLoop
+		case nextTimeout := <-entry.retimeout:
+			remaining := nextTimeout - time.Since(now)
+			if remaining <= 0 {
+				if rs.removeQueued(entry, "timeout") {
+					return nil, time.Since(now), ErrQueueTimeout
+				}
+				err = <-entry.grant
+				break waitLoop
 			}
-			return nil, wait, parent.Err()
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(remaining)
+		case <-parent.Done():
+			if rs.removeQueued(entry, "cancelled") {
+				return nil, time.Since(now), parent.Err()
+			}
+			err = <-entry.grant
+			break waitLoop
+		case <-timer.C:
+			if rs.removeQueued(entry, "timeout") {
+				return nil, time.Since(now), ErrQueueTimeout
+			}
+			err = <-entry.grant
+			break waitLoop
 		}
-		execCtx, cancel := context.WithCancel(parent)
-		if rs.active != nil && rs.active.id == requestID {
-			rs.active.cancel = cancel
-		}
-		startedAt := now.Add(wait)
-		if rs.active != nil && rs.active.id == requestID {
-			startedAt = rs.active.startedAt
-		}
-		lease := &Lease{
-			RequestID:  requestID,
-			AccountID:  accountID,
-			ModelID:    modelID,
-			EnqueuedAt: now,
-			StartedAt:  startedAt,
-			QueueWait:  startedAt.Sub(now),
-			Ctx:        execCtx,
-			cancel:     cancel,
-			scheduler:  rs,
-		}
-		rs.mu.Unlock()
-		return lease, lease.QueueWait, nil
-
-	case <-parent.Done():
-		wait := time.Since(now)
-		if rs.removeQueued(entry, "cancelled") {
-			return nil, wait, parent.Err()
-		}
-		// Entry was granted just before cancellation. Drain grant and release if acquired.
-		if err := <-entry.grant; err == nil {
-			rs.release(requestID, "cancelled")
+	}
+	wait := time.Since(now)
+	if err != nil {
+		return nil, wait, err
+	}
+	rs.mu.Lock()
+	closed := rs.closed
+	rs.mu.Unlock()
+	if closed || parent.Err() != nil {
+		entry.lease.Release("cancelled")
+		if closed {
+			return nil, wait, ErrServiceStopping
 		}
 		return nil, wait, parent.Err()
-
-	case <-timer.C:
-		wait := time.Since(now)
-		if rs.removeQueued(entry, "timeout") {
-			return nil, wait, ErrQueueTimeout
-		}
-		// Entry was granted right as timer expired.
-		if err := <-entry.grant; err == nil {
-			if parent.Err() != nil {
-				rs.release(requestID, "cancelled")
-				return nil, wait, parent.Err()
-			}
-			rs.mu.Lock()
-			execCtx, cancel := context.WithCancel(parent)
-			if rs.active != nil && rs.active.id == requestID {
-				rs.active.cancel = cancel
-			}
-			startedAt := now.Add(wait)
-			if rs.active != nil && rs.active.id == requestID {
-				startedAt = rs.active.startedAt
-			}
-			lease := &Lease{
-				RequestID:  requestID,
-				AccountID:  accountID,
-				ModelID:    modelID,
-				EnqueuedAt: now,
-				StartedAt:  startedAt,
-				QueueWait:  startedAt.Sub(now),
-				Ctx:        execCtx,
-				cancel:     cancel,
-				scheduler:  rs,
-			}
-			rs.mu.Unlock()
-			return lease, lease.QueueWait, nil
-		}
-		return nil, wait, ErrQueueTimeout
 	}
+	return entry.lease, entry.lease.QueueWait, nil
 }
 
 func (rs *requestScheduler) startActiveLocked(
@@ -356,7 +351,9 @@ func (rs *requestScheduler) startActiveLocked(
 		startedAt:  startedAt,
 		cancel:     cancel,
 	}
-	rs.idleCh = make(chan struct{})
+	if rs.idleCh == nil {
+		rs.idleCh = make(chan struct{})
+	}
 	return &Lease{
 		RequestID:  requestID,
 		AccountID:  accountID,
@@ -382,7 +379,9 @@ func (rs *requestScheduler) removeQueued(target *queuedRequest, reason string) b
 	}
 	for i, item := range rs.queue {
 		if item == target {
-			rs.queue = append(rs.queue[:i], rs.queue[i+1:]...)
+			copy(rs.queue[i:], rs.queue[i+1:])
+			rs.queue[len(rs.queue)-1] = nil
+			rs.queue = rs.queue[:len(rs.queue)-1]
 			target.done = true
 			switch reason {
 			case "timeout":
@@ -412,18 +411,14 @@ func (rs *requestScheduler) release(requestID, status string) {
 	rs.active = nil
 	if !rs.closed && len(rs.queue) > 0 {
 		next := rs.queue[0]
+		rs.queue[0] = nil
 		rs.queue = rs.queue[1:]
 		next.done = true
-		rs.active = &activeExecution{
-			id:         next.id,
-			accountID:  next.accountID,
-			modelID:    next.modelID,
-			enqueuedAt: next.enqueuedAt,
-			startedAt:  now,
-		}
+		next.lease = rs.startActiveLocked(next.parent, next.id, next.accountID, next.modelID, next.enqueuedAt, now)
 		next.grant <- nil
 	} else {
 		close(rs.idleCh)
+		rs.idleCh = nil
 	}
 	snap := rs.snapshotLocked(now)
 	rs.mu.Unlock()
