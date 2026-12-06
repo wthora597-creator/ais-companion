@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AisCompanion" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/mineral_charcoal</item>
+        <item name="android:colorBackground">@color/mineral_charcoal</item>
+        <item name="android:statusBarColor">@color/mineral_charcoal</item>
+        <item name="android:navigationBarColor">@color/mineral_charcoal</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <color name="mineral_charcoal">#1C1B20</color>
+</resources>

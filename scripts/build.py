@@ -32,7 +32,10 @@ WINDOWS_PAYLOAD = (
 EXTENSION_FILES = ("manifest.json", "index.js", "style.css")
 FORBIDDEN_KEY_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".dpapi")
 SOURCE_EXCLUDED_SUFFIXES = FORBIDDEN_KEY_SUFFIXES + (".tmp", ".log", ".pyc", ".pyo", ".bak", ".swp")
-SOURCE_EXCLUDED_DIRS = {"__pycache__", ".git", ".pytest_cache"}
+SOURCE_EXCLUDED_DIRS = {
+    "__pycache__", ".git", ".pytest_cache", "node_modules", "dist",
+    "bin", "obj", "build", ".gradle", ".kotlin", ".playwright-cli",
+}
 EXPECTED_ELF_MACHINE = {
     "arm64-v8a": "AArch64",
     "x86_64": "X86-64",
@@ -202,13 +205,22 @@ def build_windows(args, *, service_only=False):
         "-run", "^TestAISPluginOfflineLifecycle$", "-count=1", "-v", env=env, cwd=mag)
     run(args.go, "test", *race_flags, f"-modfile={modfile}", "-mod=mod", f"-overlay={overlay_json}",
         "-tags=mag", "-trimpath", "-count=1", "-v", "./internal/...", "./cmd/service", env=env)
-    csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-    manifest = ROOT / "windows" / "AISCompanion.manifest"
-    run(csc, "/nologo", "/codepage:65001", "/target:winexe", "/optimize+", "/platform:x64",
-        f"/win32manifest:{manifest}",
-        "/reference:System.Security.dll", "/reference:System.Windows.Forms.dll",
-        "/reference:System.Drawing.dll", "/reference:System.Web.Extensions.dll",
-        f"/out:{output / 'AIS Companion.exe'}", *sorted((ROOT / "windows").glob("*.cs")))
+    if getattr(args, "legacy_ui", False):
+        csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+        manifest = ROOT / "windows" / "AISCompanion.manifest"
+        run(csc, "/nologo", "/codepage:65001", "/target:winexe", "/optimize+", "/platform:x64",
+            f"/win32manifest:{manifest}",
+            "/reference:System.Security.dll", "/reference:System.Windows.Forms.dll",
+            "/reference:System.Drawing.dll", "/reference:System.Web.Extensions.dll",
+            f"/out:{output / 'AIS Companion.exe'}", *sorted((ROOT / "windows").glob("*.cs")))
+    else:
+        run("python", "-X", "utf8", ROOT / "design-system/generate_tokens.py")
+        pnpm = shutil.which("pnpm") or "pnpm.cmd"
+        run(pnpm, "build", cwd=ROOT / "desktop-ui")
+        pub_dir = WORK / "desktop-publish"
+        run("dotnet", "publish", ROOT / "windows/desktop/AisCompanionDesktop.csproj",
+            "-c", "Release", "-r", "win-x64", "-o", pub_dir)
+        shutil.copyfile(pub_dir / "AIS Companion.exe", output / "AIS Companion.exe")
     for name in ("Install.ps1", "Uninstall.ps1", "Update.ps1"):
         content = (ROOT / "windows" / name).read_text(encoding="utf-8-sig")
         (output / name).write_text(content, encoding="utf-8-sig")
@@ -221,8 +233,21 @@ def build_windows(args, *, service_only=False):
               [(output / name, name) for name in (*WINDOWS_PAYLOAD, "Install.ps1", "payload.json")])
 
 
+def find_gradle() -> Path | None:
+    found = shutil.which("gradle") or shutil.which("gradle.bat")
+    if found:
+        return Path(found)
+    dists = Path.home() / ".gradle" / "wrapper" / "dists"
+    if dists.is_dir():
+        exe_name = "gradle.bat" if os.name == "nt" else "gradle"
+        candidates = sorted(dists.glob(f"gradle-8.*/**/bin/{exe_name}"), reverse=True)
+        if candidates:
+            return candidates[0]
+    return None
+
+
 def build_android(args):
-    env = os.environ | {"JAVA_HOME": str(args.java), "GOOS": "android", "CGO_ENABLED": "1",
+    env = os.environ | {"JAVA_HOME": str(args.java), "ANDROID_HOME": str(args.sdk), "GOOS": "android", "CGO_ENABLED": "1",
                         "GOTOOLCHAIN": "go1.26.6"}
     sdk = args.sdk
     tools = sdk / "build-tools/36.0.0"
@@ -231,13 +256,68 @@ def build_android(args):
     android_jar = sdk / "platforms/android-36/android.jar"
     java_bin = args.java / "bin"
     android_work = WORK / "android"
+    android_work.mkdir(parents=True, exist_ok=True)
+    if (args.mag_cxx_runtime and not args.mag_library) or (args.mag_library and args.emulator):
+        raise SystemExit("A Mag variant requires its matching C++ runtime and uses only one ABI")
+
+    targets = [("arm64-v8a", "arm64", "aarch64")]
+    if args.emulator:
+        targets.append(("x86_64", "amd64", "x86_64"))
+    elif args.mag_library and args.mag_abi == "x86_64":
+        targets = [("x86_64", "amd64", "x86_64")]
+
+    key = android_work / "debug.jks"
+    if not key.exists():
+        run(java_bin / "keytool.exe", "-genkeypair", "-keystore", key, "-storepass", "android",
+            "-alias", "androiddebugkey", "-keypass", "android", "-keyalg", "RSA", "-keysize", "2048",
+            "-validity", "3650", "-dname", "CN=AIS Local Development", env=env)
+
+    gradle_bin = None if getattr(args, "legacy_ui", False) else find_gradle()
+    if gradle_bin is not None and not args.emulator and not args.mag_cxx_runtime:
+        run("python", "-X", "utf8", ROOT / "design-system/generate_tokens.py")
+        abi, go_arch, clang_arch = targets[0]
+        so = android_work / abi / "libais.so"
+        so.parent.mkdir(exist_ok=True)
+        if args.mag_library:
+            needed = subprocess.check_output([str(readelf), "-d", str(args.mag_library)])
+            if b"libc++_shared.so" in needed:
+                raise SystemExit("Unexpected libc++_shared.so dependency in Mag library")
+            shutil.copyfile(args.mag_library, so)
+        else:
+            build_env = env | {"GOARCH": go_arch, "CC": str(llvm / "clang.exe") + f" --target={clang_arch}-linux-android26"}
+            run(args.go, "build", "-mod=readonly", "-trimpath", "-buildmode=c-shared",
+                "-ldflags=-s -w -extldflags '-Wl,-z,max-page-size=16384'",
+                "-o", so, "./cmd/android", env=build_env)
+        elf_problems = verify_elf_so(readelf, so, abi)
+        if elf_problems:
+            raise SystemExit("; ".join(elf_problems))
+        run(
+            gradle_bin, "-p", ROOT / "android", "assembleDebug", "--no-daemon",
+            f"-PaisMagLibrary={so.resolve()}",
+            f"-PaisMagAbi={abi}",
+            f"-PaisVersionCode={args.version_code}",
+            f"-PaisVersionName={args.version_name}",
+            env=env,
+        )
+        gradle_apk = ROOT / "android/app/build/outputs/apk/debug/app-debug.apk"
+        aligned = android_work / "aligned.apk"
+        run(tools / "zipalign.exe", "-f", "-P", "16", "4", gradle_apk, aligned, env=env)
+        flavor = ("arm64" if abi == "arm64-v8a" else "x86_64") + ("-mag" if args.mag_library else "")
+        if args.version_code != 1:
+            flavor += f"-v{args.version_code}"
+        apk = DIST / f"ais-companion-android-{flavor}-debug.apk"
+        run(tools / "apksigner.bat", "sign", "--v4-signing-enabled", "false", "--ks", key, "--ks-pass", "pass:android",
+            "--out", apk, aligned, env=env)
+        run(tools / "apksigner.bat", "verify", "--verbose", "--print-certs", apk, env=env)
+        run(tools / "zipalign.exe", "-c", "-P", "16", "4", apk, env=env)
+        run(readelf, "-hlWd", so, env=env)
+        return
+
     classes = android_work / "classes"
     classes.mkdir(parents=True, exist_ok=True)
     for compiled in classes.rglob("*.class"):
         compiled.unlink()
     java_sources = list((ROOT / "android/src").rglob("*.java"))
-    if (args.mag_cxx_runtime and not args.mag_library) or (args.mag_library and args.emulator):
-        raise SystemExit("A Mag variant requires its matching C++ runtime and uses only one ABI")
     if args.mag_library:
         needed = subprocess.check_output([str(readelf), "-d", str(args.mag_library)])
         if b"libc++_shared.so" in needed and not args.mag_cxx_runtime:
@@ -271,11 +351,6 @@ def build_android(args):
         "-I", android_jar, "--version-code", str(args.version_code), "--version-name", args.version_name, env=env)
     unsigned = android_work / "unsigned.apk"
     shutil.copyfile(stub, unsigned)
-    targets = [("arm64-v8a", "arm64", "aarch64")]
-    if args.emulator:
-        targets.append(("x86_64", "amd64", "x86_64"))
-    elif args.mag_library and args.mag_abi == "x86_64":
-        targets = [("x86_64", "amd64", "x86_64")]
     with zipfile.ZipFile(unsigned, "a") as apk:
         apk.write(dex, "classes.dex", compress_type=zipfile.ZIP_DEFLATED)
         for abi, go_arch, clang_arch in targets:
@@ -300,11 +375,6 @@ def build_android(args):
         apk.write(ROOT / "internal/receive/LICENSE-upstream.txt", "assets/LICENSE-upstream.txt")
     aligned = android_work / "aligned.apk"
     run(tools / "zipalign.exe", "-f", "-P", "16", "4", unsigned, aligned, env=env)
-    key = android_work / "debug.jks"
-    if not key.exists():
-        run(java_bin / "keytool.exe", "-genkeypair", "-keystore", key, "-storepass", "android",
-            "-alias", "androiddebugkey", "-keypass", "android", "-keyalg", "RSA", "-keysize", "2048",
-            "-validity", "3650", "-dname", "CN=AIS Local Development", env=env)
     flavor = "arm64-emulator" if args.emulator else "arm64"
     if args.mag_library:
         flavor = ("arm64" if args.mag_abi == "arm64-v8a" else "x86_64") + "-mag"
@@ -537,7 +607,7 @@ def audit_archives() -> list[str]:
 
 def source_archive_entries() -> list[tuple[Path, str]]:
     files = [ROOT / name for name in ("README.md", "go.mod", ".gitignore")]
-    for directory in ("android", "cmd", "docs", "extension", "internal", "native", "scripts", "windows"):
+    for directory in ("android", "cmd", "design-system", "desktop-ui", "docs", "extension", "internal", "native", "scripts", "windows"):
         for path in (ROOT / directory).rglob("*"):
             if not path.is_file() or SOURCE_EXCLUDED_DIRS.intersection(path.parts):
                 continue
@@ -590,17 +660,27 @@ def audit_android_apk(args, apk_path: Path) -> list[str]:
 
         with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(apk_path) as apk:
             if dexdump.is_file():
-                dex = Path(tmp) / "classes.dex"
-                dex.write_bytes(apk.read("classes.dex"))
-                disassembly = subprocess.check_output(
-                    [str(dexdump), "-d", str(dex)],
-                    encoding="utf-8", errors="replace", stderr=subprocess.STDOUT,
-                )
-                activity_dex = next(
-                    section for section in disassembly.split("Class #")
-                    if "Class descriptor  : 'Lapp/ais/local/companion/MainActivity;'" in section
-                )
-                if ("PackageManager;.getPackageInfo:" not in activity_dex or
+                activity_dex = None
+                dex_names = sorted(n for n in apk.namelist() if re.fullmatch(r"classes\d*\.dex", n))
+                for dex_name in dex_names:
+                    dex = Path(tmp) / dex_name
+                    dex.write_bytes(apk.read(dex_name))
+                    disassembly = subprocess.check_output(
+                        [str(dexdump), "-d", str(dex)],
+                        encoding="utf-8", errors="replace", stderr=subprocess.STDOUT,
+                    )
+                    found = next(
+                        (
+                            section for section in disassembly.split("Class #")
+                            if "Class descriptor  : 'Lapp/ais/local/companion/MainActivity;'" in section
+                        ),
+                        None,
+                    )
+                    if found is not None:
+                        activity_dex = found
+                        break
+                if (activity_dex is None or
+                    "PackageManager;.getPackageInfo:" not in activity_dex or
                     "PackageInfo;.versionName:" not in activity_dex or
                     re.search(r'const-string[^\n]*"v?\d+\.\d+\.\d+ 完整在线版', activity_dex)):
                     issues.append("Android APK header does not read the installed package version")
@@ -645,7 +725,7 @@ def audit_release(args):
         ("private_key_block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
         ("github_pat", re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}")),
     ]
-    scan_roots = ("android", "cmd", "docs", "evidence", "extension", "internal", "native", "scripts", "windows")
+    scan_roots = ("android", "cmd", "design-system", "desktop-ui", "docs", "evidence", "extension", "internal", "native", "scripts", "windows")
     scan_files: list[Path] = []
     for top_file in sorted(ROOT.iterdir()):
         if top_file.is_file():
@@ -655,12 +735,12 @@ def audit_release(args):
                 scan_files.append(top_file)
     for d in scan_roots:
         for p in (ROOT / d).rglob("*"):
-            if not p.is_file() or "__pycache__" in p.parts:
+            if not p.is_file() or SOURCE_EXCLUDED_DIRS.intersection(p.parts):
                 continue
             if p.suffix.lower() in FORBIDDEN_KEY_SUFFIXES:
                 issues.append(f"Forbidden key/DPAPI file in source tree: {p.relative_to(ROOT).as_posix()}")
                 continue
-            if p.suffix.lower() in (".png", ".jpg", ".zip", ".apk", ".exe", ".so", ".pyc"):
+            if p.suffix.lower() in (".png", ".jpg", ".ico", ".zip", ".apk", ".exe", ".so", ".pyc"):
                 continue
             scan_files.append(p)
     scanned = 0
@@ -738,6 +818,7 @@ def main():
     parser.add_argument("--mag-cxx-runtime", type=Path, help="Matching r30 NDK libc++_shared.so")
     parser.add_argument("--version-code", type=int, default=ANDROID_VERSION_CODE)
     parser.add_argument("--version-name", default=VERSION)
+    parser.add_argument("--legacy-ui", action="store_true", help="Build legacy WinForms / javac UI instead of Mineral Bloom modern UI")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True)
     DIST.mkdir(exist_ok=True)

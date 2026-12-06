@@ -176,6 +176,7 @@ namespace AisCompanion {
         }
     }
 
+#if !DESKTOP_HOST
     internal static class Program {
         private const string InstanceMutexName = "Local\\AisCompanionPrototype";
         private const string ShowWindowEventName = "Local\\AisCompanionShowWindow";
@@ -215,6 +216,7 @@ namespace AisCompanion {
             }
         }
     }
+#endif
 
     internal sealed class OfflineAccount {
         private static readonly byte[] Purpose = Encoding.UTF8.GetBytes("AIS Companion Offline Account v1");
@@ -277,6 +279,7 @@ namespace AisCompanion {
 
     internal sealed partial class CompanionForm : Form {
         private const string Version = "0.5.5";
+        internal static string AppVersion { get { return Version; } }
         private const string DiagnosticsPrefix = "diagnostics ";
         private const string CtrlReplyPrefix = "ctrl_reply ";
         private const string CtrlEventPrefix = "ctrl_event ";

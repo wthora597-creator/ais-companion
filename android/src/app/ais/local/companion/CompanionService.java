@@ -1289,8 +1289,10 @@ public final class CompanionService extends Service {
         else if ("reauth_required".equals(curState)) body = "账户会话已失效，请打开伴侣重新导入凭据";
         else if ("starting".equals(curState)) body = "正在启动本地服务…";
         else if (curMessage != null && !curMessage.isEmpty() && !"本地服务运行中".equals(curMessage)) body = curMessage;
+        int smallIcon = getResources().getIdentifier("ic_stat_ais_bloom", "drawable", getPackageName());
+        if (smallIcon == 0) smallIcon = android.R.drawable.ic_dialog_info;
         return new Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(smallIcon)
             .setContentTitle("AIS 本地伴侣").setContentText(body)
             .setContentIntent(open).setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "停止", stop).build())

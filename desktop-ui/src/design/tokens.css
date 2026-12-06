@@ -1,0 +1,126 @@
+/* AUTO-GENERATED from design-system/tokens.json — DO NOT EDIT MANUALLY */
+:root {
+  /* Foundation: Color */
+  --mb-f-charcoal950: #141318;
+  --mb-f-charcoal900: #1C1B20;
+  --mb-f-charcoal850: #222027;
+  --mb-f-ceramic800: #2A2830;
+  --mb-f-ceramic700: #343139;
+  --mb-f-ceramic600: #403C47;
+  --mb-f-ceramic500: #524D5B;
+  --mb-f-sugilite700: #5A3E70;
+  --mb-f-sugilite600: #74518F;
+  --mb-f-sugilite500: #8761A5;
+  --mb-f-sugilite400: #9E7DB8;
+  --mb-f-mist-violet300: #B39ACB;
+  --mb-f-mist-violet200: #D2C2E3;
+  --mb-f-bone100: #E7E3E8;
+  --mb-f-bone200: #C4BEC8;
+  --mb-f-ash400: #958E9C;
+  --mb-f-ash500: #6E6875;
+  --mb-f-jade600: #3D8266;
+  --mb-f-jade500: #4FA381;
+  --mb-f-jade300: #7EC9AA;
+  --mb-f-jade-surface: #1A2823;
+  --mb-f-ochre600: #AD7A32;
+  --mb-f-ochre500: #D49B4B;
+  --mb-f-ochre300: #E8BD7C;
+  --mb-f-ochre-surface: #29231A;
+  --mb-f-cinnabar600: #A3444A;
+  --mb-f-cinnabar500: #C95B61;
+  --mb-f-cinnabar300: #E68D92;
+  --mb-f-cinnabar-surface: #2C1C1F;
+  --mb-f-slate500: #7C7E8D;
+  --mb-f-slate300: #A8AAB8;
+  --mb-f-slate-surface: #23232A;
+
+  /* Semantic Tokens */
+  --mb-bg-monolith: #1C1B20;
+  --mb-bg-channel: #222027;
+  --mb-bg-recessed: #141318;
+  --mb-surface-ceramic: #2A2830;
+  --mb-surface-ceramic-raised: #343139;
+  --mb-surface-ceramic-hover: #403C47;
+  --mb-ink-primary: #E7E3E8;
+  --mb-ink-secondary: #C4BEC8;
+  --mb-ink-muted: #958E9C;
+  --mb-ink-disabled: #6E6875;
+  --mb-brand-primary: #74518F;
+  --mb-brand-hover: #8761A5;
+  --mb-brand-pressed: #5A3E70;
+  --mb-brand-highlight: #B39ACB;
+  --mb-brand-pale: #D2C2E3;
+  --mb-brand-surface: rgba(116, 81, 143, 0.16);
+  --mb-brand-gleam: rgba(179, 154, 203, 0.26);
+  --mb-status-ok: #4FA381;
+  --mb-status-ok-text: #7EC9AA;
+  --mb-status-ok-surface: #1A2823;
+  --mb-status-warn: #D49B4B;
+  --mb-status-warn-text: #E8BD7C;
+  --mb-status-warn-surface: #29231A;
+  --mb-status-error: #C95B61;
+  --mb-status-error-text: #E68D92;
+  --mb-status-error-surface: #2C1C1F;
+  --mb-status-idle: #7C7E8D;
+  --mb-status-idle-text: #A8AAB8;
+  --mb-status-idle-surface: #23232A;
+
+  /* Typography */
+  --mb-font-display: 'Bahnschrift', 'Segoe UI Variable Display', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+  --mb-font-body: 'Segoe UI Variable Text', 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans SC', sans-serif;
+  --mb-font-mono: 'Cascadia Mono', 'JetBrains Mono', 'Consolas', 'Noto Sans Mono', monospace;
+  --mb-text-editorial-xl: 30px;
+  --mb-text-editorial-lg: 22px;
+  --mb-text-section: 15px;
+  --mb-text-body: 13.5px;
+  --mb-text-caption: 12px;
+  --mb-text-micro: 10.5px;
+  --mb-leading-tight: 1.18;
+  --mb-leading-normal: 1.5;
+  --mb-leading-relaxed: 1.65;
+  --mb-tracking-editorial: -0.02em;
+  --mb-tracking-index: 0.14em;
+
+  /* Spacing & Geometry */
+  --mb-space-xxs: 2px;
+  --mb-space-xs: 4px;
+  --mb-space-sm: 8px;
+  --mb-space-md: 12px;
+  --mb-space-lg: 16px;
+  --mb-space-xl: 20px;
+  --mb-space-xxl: 24px;
+  --mb-space-section: 32px;
+  --mb-space-monolith: 40px;
+  --mb-radius-none: 0px;
+  --mb-radius-xs: 2px;
+  --mb-radius-sm: 4px;
+  --mb-radius-md: 8px;
+  --mb-radius-lg: 12px;
+
+  /* Engraved Borders & Shallow Relief */
+  --mb-border-groove: rgba(231, 227, 232, 0.085);
+  --mb-border-etched: rgba(231, 227, 232, 0.15);
+  --mb-border-etched-strong: rgba(231, 227, 232, 0.24);
+  --mb-border-accent: rgba(179, 154, 203, 0.42);
+  --mb-border-accent-strong: #B39ACB;
+  --mb-border-cavity: rgba(8, 7, 11, 0.62);
+  --mb-relief-sm: 0 1px 2px rgba(8, 7, 11, 0.50), inset 0 1px 0 rgba(231, 227, 232, 0.075);
+  --mb-relief-md: 0 4px 14px rgba(8, 7, 11, 0.48), inset 0 1px 0 rgba(231, 227, 232, 0.095);
+  --mb-relief-sugilite: 0 2px 8px rgba(10, 8, 14, 0.55), inset 0 1px 0 rgba(210, 194, 227, 0.26);
+  --mb-recessed: inset 0 1px 3px rgba(8, 7, 11, 0.68), 0 1px 0 rgba(231, 227, 232, 0.055);
+  --mb-gleam-pulse: 0 0 0 1px rgba(179, 154, 203, 0.55), inset 0 0 18px rgba(179, 154, 203, 0.22);
+
+  /* Mechanical Rhythm Motion */
+  --mb-dur-snap: 110ms;
+  --mb-dur-transition: 180ms;
+  --mb-dur-gleam: 520ms;
+  --mb-ease-mechanical: cubic-bezier(0.2, 0.9, 0.25, 1.0);
+  --mb-ease-decel: cubic-bezier(0.12, 0.85, 0.2, 1.0);
+
+  /* Desktop Component Metrics */
+  --mb-rail-width: 212px;
+  --mb-rail-compact-width: 64px;
+  --mb-control-height: 34px;
+  --mb-input-height: 34px;
+  --mb-outer-pad: 28px;
+}

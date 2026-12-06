@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AssemblyName>AIS Companion</AssemblyName>
+    <RootNamespace>AisCompanion</RootNamespace>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <ApplicationIcon>..\ais-companion.ico</ApplicationIcon>
+    <ApplicationManifest>..\AISCompanion.manifest</ApplicationManifest>
+    <DefineConstants>$(DefineConstants);DESKTOP_HOST</DefineConstants>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>false</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <NoWarn>$(NoWarn);CA1416;MSB3277;CS4014</NoWarn>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3124.44" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\AppConfig.cs" Link="Core\AppConfig.cs" />
+    <Compile Include="..\Companion.cs" Link="Core\Companion.cs" />
+    <Compile Include="..\ManagedAccount.cs" Link="Core\ManagedAccount.cs" />
+    <Compile Include="..\CompanionController.cs" Link="Core\CompanionController.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\desktop-ui\dist\index.html" LogicalName="AisCompanion.ui.html" />
+    <EmbeddedResource Include="..\ais-companion.ico" LogicalName="AisCompanion.app.ico" />
+  </ItemGroup>
+</Project>

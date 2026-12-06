@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Octagonal Ceramic Monolith Frame -->
+    <path
+        android:fillColor="#222027"
+        android:strokeColor="#6BB39ACB"
+        android:strokeWidth="1.6"
+        android:pathData="M38,22 L70,22 L86,38 L86,70 L70,86 L38,86 L22,70 L22,38 Z" />
+    <!-- Primary Bionic Stem & Branches -->
+    <path
+        android:strokeColor="#E7E3E8"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="square"
+        android:pathData="M54,77 L54,51 M46,77 L62,77 M54,60 L38,47 L38,37 M54,60 L70,47 L70,37" />
+    <!-- Central Sugilite Conduit -->
+    <path
+        android:strokeColor="#B39ACB"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="square"
+        android:pathData="M54,51 L54,32" />
+    <!-- Calibrated Ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#74518F"
+        android:strokeWidth="1.5"
+        android:pathData="M54,41 A10,10 0 1,1 53.99,41 Z" />
+    <!-- Central Sugilite Mineral Diamond -->
+    <path
+        android:fillColor="#74518F"
+        android:strokeColor="#B39ACB"
+        android:strokeWidth="1.8"
+        android:pathData="M54,44 L61,51 L54,58 L47,51 Z" />
+    <!-- Terminal Mineral Nodes -->
+    <path android:fillColor="#B39ACB" android:pathData="M54,28.5 A3.5,3.5 0 1,1 53.99,28.5 Z" />
+    <path android:fillColor="#E7E3E8" android:pathData="M38,33.5 A3,3 0 1,1 37.99,33.5 Z" />
+    <path android:fillColor="#E7E3E8" android:pathData="M70,33.5 A3,3 0 1,1 69.99,33.5 Z" />
+    <path android:fillColor="#E7E3E8" android:pathData="M54,49 A2,2 0 1,1 53.99,49 Z" />
+</vector>
