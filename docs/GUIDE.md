@@ -37,21 +37,49 @@
 
 适用场景：希望伴侣随 SillyTavern 自动启停、不想额外维护独立窗口或 Android 独立 APK、或需要在 Linux 服务器 / macOS / Android Termux 上一站式管理。
 
-#### 1. 在 SillyTavern 开启服务端插件支持
-编辑 SillyTavern 根目录下的 `config.yaml`，确保开启服务端插件加载：
-```yaml
-enableServerPlugins: true
-```
-> 若启用了 SillyTavern 多用户模式，仅**管理员账户**可访问伴侣管理面板与控制接口，普通用户会自动收到 403 提示且无法操作服务或读取配置。
+> **多用户权限说明**：若启用了 SillyTavern 多用户模式，仅**管理员账户**可访问伴侣管理面板与控制接口，普通用户会自动收到 403 提示且无法操作服务或读取配置。
 
-#### 2. 安装服务端插件（两种方式任选）
-- **通用轻量包（推荐，约 173 KB，零 npm 依赖）**：
-  1. 下载 `ais-companion-st-server-plugin-1.1.0.zip`，解压到 SillyTavern 根目录的 `plugins/` 下，确保路径结构为 `plugins/ais-companion/index.mjs`、`plugins/ais-companion/package.json`。
-  2. 重启 SillyTavern（Node.js 需 `>= 18.18.0`，无需执行 `npm install`）。
-  3. 浏览器打开酒馆后，直接访问 `http://<你的酒馆地址>/api/plugins/ais-companion/ui`（或安装配套前端扩展后点击「打开完整控制台」），在控制台「01 枢纽 / 引擎状态」点击 **「下载原生引擎」**——插件会自动按平台拉取对应 `ais-service-<platform>-1.1.0.gz` 并基于 `SHA256SUMS-1.1.0` 做严格 SHA-256 校验与原子解压安装（自动遵循你在「04 拓扑」配置的 HTTP / SOCKS5 代理）。
-- **离线直放 / Android Termux 免联网全量包**：
-  - **Android Termux 推荐直接下载** `ais-companion-st-server-plugin-android-arm64-1.1.0.zip`，解压至 `plugins/` 使二进制位于 `plugins/ais-companion/bin/ais-service-android-arm64`，重启 ST 即刻就绪，无需额外联网下载引擎。
-  - 其他平台如需离线安装：下载对应平台的 `ais-service-<platform>-1.1.0.gz`，解压出原生可执行文件放入 `plugins/ais-companion/bin/`（文件名与 `engine-manifest.json` 的 `binaryName` 一致，如 `ais-service-windows-amd64.exe`、`ais-service-linux-amd64`、`ais-service-android-arm64`），非 Windows 平台执行 `chmod 755` 即可。也可通过环境变量 `AIS_SERVICE_BINARY=/path/to/ais-service` 指定自定义路径。
+#### 1. 一键安装（Android Termux / Linux / macOS 推荐，全程免动文件管理器）
+
+> **无需打开文件管理器（MT 管理器等）**：一键脚本会自动找到酒馆目录、下载对应平台安装包并做 `SHA256SUMS-1.1.0` 强校验、解压至 `plugins/ais-companion/`（覆盖升级时自动保留 `.data/` 加密凭据）、自动赋可执行权限（`chmod 755`），并自动备份和修改 `config.yaml` 开启 `enableServerPlugins: true`。**跑完脚本后不需要再去文件管理器手动解压或改配置文件。**
+
+1. **打开可用命令行（兼容被酒馆一键自启动脚本占用的 Termux）**：
+   - 如果你的 Termux 一打开就自动启动酒馆或弹出菜单：在 Termux 屏幕**最左侧向右滑**拉出侧边栏 → **长按**底部的 **`NEW SESSION`** → 选择 **`Failsafe`**（跳过自启动脚本进入干净终端）；也可以按 `Ctrl + C` 退回命令行。
+   - 粘贴并执行以下一行命令（Android ARM64 会自动下载内置原生引擎的离线全量包）：
+     ```bash
+     export PATH="/data/data/com.termux/files/usr/bin:$PATH"; curl -fsSL https://raw.githubusercontent.com/wthora597-creator/ais-companion/main/scripts/install-termux.sh | bash
+     ```
+   - 常用环境变量（仅在需要时加在 `bash` 前）：
+     - 酒馆在冷门自定义路径（脚本未自动扫到）：`... | ST_DIR="$HOME/SillyTavern" bash`
+     - 使用 GitHub 下载加速前缀：`... | GH_PROXY=https://gh-proxy.com/ bash`
+     - 使用本地已下载 ZIP 离线安装：`LOCAL_ZIP=/path/to/ais-companion-st-server-plugin-android-arm64-1.1.0.zip bash scripts/install-termux.sh`
+2. **跑完脚本后，剩下 4 步即可开始聊天（全部在浏览器完成）**：
+   1. **重启 Termux / 酒馆**：彻底关闭 Termux 再重新打开，让酒馆重新读取 `config.yaml` 并加载服务端插件。
+   2. **浏览器进控制台导入 Cookie 并启动**：
+      - 打开 `http://127.0.0.1:8000/api/plugins/ais-companion/ui`（如果酒馆端口不是 `8000` 或通过局域网访问，替换为你的酒馆地址）。
+      - 在 **「02 凭据」** 粘贴或导入本人 Google AI Studio Cookie（手机需保持 VPN / 代理开启，或在 **「04 拓扑」** 配置代理）。
+      - 切回 **「01 枢纽」** 点击 **「启动服务」**，等待状态变为在线就绪后点击 **「复制配对密钥」**。
+   3. **在酒馆连接**：切到酒馆 **「API 连接」**，选择 `Chat Completion` → `Custom (OpenAI-compatible)`，地址填 `http://127.0.0.1:41891/v1`，API Key 粘贴刚才复制的**配对密钥**（不是 Google Cookie），开启流式输出并刷新选择 Gemini 模型（详见下方 [第三节](#三连接酒馆)）。
+      - *可选更省事*：在酒馆网页 **「扩展 → 安装扩展」** 粘贴 `https://github.com/wthora597-creator/ais-companion-st-extension` 安装配套前端扩展，之后可直接在酒馆扩展面板里一键打开控制台、复制配对密钥和填入本地连接。
+   4. **设置后台保活（建议）**：在手机系统设置里将 **Termux** 设为 **「不限制后台电量」**，防止锁屏后被系统杀掉。
+
+#### 2. 手动安装（Windows 或自行解压离线包时使用）
+
+> 仅手动安装时需要自己修改 `config.yaml` 和解压文件；使用上方一键脚本可跳过本节。
+
+1. **开启服务端插件支持**：编辑 SillyTavern 根目录下的 `config.yaml`，确保存在：
+   ```yaml
+   enableServerPlugins: true
+   ```
+2. **解压插件包（两种包任选）**：
+   - **通用轻量包（约 173 KB，零 npm 依赖）**：
+     1. 下载 `ais-companion-st-server-plugin-1.1.0.zip`，解压到 SillyTavern 根目录的 `plugins/` 下，确保路径结构为 `plugins/ais-companion/index.mjs`、`plugins/ais-companion/package.json`。
+     2. 重启 SillyTavern（Node.js 需 `>= 18.18.0`，无需执行 `npm install`）。
+     3. 浏览器打开 `http://<你的酒馆地址>/api/plugins/ais-companion/ui`，在「01 枢纽 / 引擎状态」点击 **「下载原生引擎」**——插件会自动按平台拉取对应 `ais-service-<platform>-1.1.0.gz` 并基于 `SHA256SUMS-1.1.0` 做严格 SHA-256 校验与原子解压安装（自动遵循「04 拓扑」的 HTTP / SOCKS5 代理）。
+   - **离线直放 / Android Termux 免联网全量包**：
+     - **Android Termux 手动安装**可下载 `ais-companion-st-server-plugin-android-arm64-1.1.0.zip`，解压至 `plugins/` 使二进制位于 `plugins/ais-companion/bin/ais-service-android-arm64`（确保 `chmod 755`），重启 ST 即刻就绪，无需额外联网下载引擎。
+     - 其他平台如需离线安装：下载对应平台的 `ais-service-<platform>-1.1.0.gz`，解压出原生可执行文件放入 `plugins/ais-companion/bin/`（文件名与 `engine-manifest.json` 的 `binaryName` 一致，如 `ais-service-windows-amd64.exe`、`ais-service-linux-amd64`、`ais-service-android-arm64`），非 Windows 平台执行 `chmod 755` 即可。也可通过环境变量 `AIS_SERVICE_BINARY=/path/to/ais-service` 指定自定义路径。
+3. **导入凭据并启动**：重启酒馆后打开 `http://<你的酒馆地址>/api/plugins/ais-companion/ui`，在 **「02 凭据」** 导入 Google AI Studio Cookie，切回 **「01 枢纽」** 启动服务并复制配对密钥。
 
 #### 3. Android Termux 免 APK 软保活与 WakeLock 指南
 在 Android Termux 中运行 SillyTavern + 伴侣服务端插件时，**无需再安装独立 Android APK**：
@@ -63,11 +91,6 @@ enableServerPlugins: true
 3. **请求懒唤醒与空闲休眠**：
    - 默认开启「请求懒唤醒（`lazyWakeEnabled`）」——即使你开启了「空闲休眠（如设为 10 分钟）」让 SpiderMonkey 引擎休眠释放内存，伴侣常驻环回轻网关仍在 `127.0.0.1:41891` 待命；下次酒馆发消息时会自动单飞（Single-Flight）唤醒引擎并透明流式返回。
 4. **系统电量白名单**：仍建议在 Android 系统设置中将 **Termux** 设为「不限制后台电池用量」，防止锁屏后 Android 一次性杀死整个 Termux 进程。
-
-#### 4. 在 Web 控制台导入账户并复制配对密钥
-1. 打开 `http://<你的酒馆地址>/api/plugins/ais-companion/ui`（与桌面端一致的五区矿花未来主义控制台）。
-2. 在 **「02 凭据」** 导入本人 Google AI Studio Cookie / JSON。
-3. 切回 **「01 枢纽」** 确认引擎就绪并启动服务，点击 **「复制配对密钥」**。
 
 ---
 
