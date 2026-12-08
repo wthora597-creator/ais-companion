@@ -10,6 +10,11 @@ on:
         description: 'Release version override (e.g. 1.1.0); defaults to server-plugin/package.json version'
         required: false
         type: string
+      publish_release:
+        description: 'Upload built engine .gz assets & merged SHA256SUMS to the matching GitHub Release'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -86,6 +91,16 @@ jobs:
               out.write(f"tag={tag}\n")
           print(f"Resolved release version={version}, tag={tag}")
           PY
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '9'
+
+      - name: Build desktop-ui for contract tests
+        run: |
+          pnpm --dir desktop-ui install --frozen-lockfile
+          pnpm --dir desktop-ui build
+          cp desktop-ui/dist/index.html server-plugin/ui/index.html
 
       - name: Lint build scripts and run server-plugin unit tests
         run: |
@@ -747,7 +762,7 @@ jobs:
           retention-days: 14
 
       - name: Publish GitHub Release assets
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
