@@ -57,11 +57,13 @@ if [ -z "$ZIP_PATH" ]; then
   echo "[ais-install] 正在下载 ${ASSET} ..."
   curl -fSL --retry 3 -o "$ZIP_PATH" "${BASE_URL}/${ASSET}"
   curl -fsSL --retry 3 -o "${TMP_DIR}/SHA256SUMS" "${BASE_URL}/SHA256SUMS-${VERSION}"
-  EXPECTED="$(awk -v f="$ASSET" '$2==f || $2=="*"f {print tolower($1); exit}' "${TMP_DIR}/SHA256SUMS")"
+  EXPECTED="$(tr -d '\r' < "${TMP_DIR}/SHA256SUMS" | awk -v f="$ASSET" '$2==f || $2=="*"f {print tolower($1); exit}')"
   if command -v sha256sum >/dev/null 2>&1; then
     ACTUAL="$(sha256sum "$ZIP_PATH" | awk '{print tolower($1)}')"
-  else
+  elif command -v shasum >/dev/null 2>&1; then
     ACTUAL="$(shasum -a 256 "$ZIP_PATH" | awk '{print tolower($1)}')"
+  else
+    die "缺少 sha256sum / shasum，无法校验安装包"
   fi
   [ -n "$EXPECTED" ] && [ "$ACTUAL" = "$EXPECTED" ] || die "SHA-256 校验失败（期望 ${EXPECTED:-未知}，实际 ${ACTUAL:-空}）"
 else
