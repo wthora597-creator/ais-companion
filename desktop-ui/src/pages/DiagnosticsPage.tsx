@@ -48,6 +48,8 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
   const diag = data.diagnostics;
   const effectiveHealth = health ?? diag.health ?? null;
   const effectiveUpdate = updateStatus ?? data.serviceStatus.update ?? null;
+  const supportsAppUpdater = data.hostCapabilities ? data.hostCapabilities.supportsAppUpdater : true;
+  const supportsOpenDir = data.hostCapabilities ? data.hostCapabilities.supportsOpenDiagnosticsDir : true;
   const svcState = data.serviceStatus.service_state || data.serviceStatus.state || 'not_started';
   const isRunningLike =
     svcState === 'running' ||
@@ -82,7 +84,10 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
     if (res.ok && res.result?.path) {
       setSavedPath(res.result.path);
       onGleam();
-      onNotify(`已导出脱敏诊断报告：${res.result.path}`, 'ok');
+      onNotify(
+        supportsOpenDir ? `已导出脱敏诊断报告：${res.result.path}` : res.result.path,
+        'ok'
+      );
     } else {
       onNotify(res.error || '导出诊断报告失败。', 'error');
     }
@@ -181,9 +186,11 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
             <span className="mb-eyebrow-sep">//</span>
             <span>节律断层</span>
             <span className="mb-eyebrow-sep">·</span>
-            <span className="mb-eyebrow-sub">6 层零探活健康 · 请求遥测 · 安全更新</span>
+            <span className="mb-eyebrow-sub">
+              {supportsAppUpdater ? '6 层零探活健康 · 请求遥测 · 安全更新' : '6 层零探活健康 · 请求遥测 · 脱敏导出'}
+            </span>
           </div>
-          <h1 className="mb-page-title">健康诊断与安全更新</h1>
+          <h1 className="mb-page-title">{supportsAppUpdater ? '健康诊断与安全更新' : '健康诊断与遥测'}</h1>
           <p className="mb-page-subtitle">
             脱敏诊断绝不包含 Cookie、配对密钥、代理密码或对话正文。健康检查绝不向 Google 发送任何模型生成请求。
           </p>
@@ -206,14 +213,16 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
               <IconRefresh size={14} />
               <span>刷新诊断</span>
             </button>
-            <button
-              type="button"
-              className="mb-btn mb-btn--ghost"
-              onClick={() => void host.openDiagnosticsFolder()}
-            >
-              <IconFolder size={14} />
-              <span>打开报告目录</span>
-            </button>
+            {supportsOpenDir && (
+              <button
+                type="button"
+                className="mb-btn mb-btn--ghost"
+                onClick={() => void host.openDiagnosticsFolder()}
+              >
+                <IconFolder size={14} />
+                <span>打开报告目录</span>
+              </button>
+            )}
           </div>
         </div>
         <div className="mb-masthead-glyph">
@@ -225,15 +234,23 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
         <section className="mb-section">
           <div className="mb-banner mb-banner--ok">
             <div>
-              脱敏诊断报告已保存至：<span className="mb-mono">{savedPath}</span>
+              {supportsOpenDir ? (
+                <>
+                  脱敏诊断报告已保存至：<span className="mb-mono">{savedPath}</span>
+                </>
+              ) : (
+                <span>{savedPath}</span>
+              )}
             </div>
-            <button
-              type="button"
-              className="mb-btn mb-btn--ghost mb-btn--sm"
-              onClick={() => void host.openDiagnosticsFolder()}
-            >
-              定位目录
-            </button>
+            {supportsOpenDir && (
+              <button
+                type="button"
+                className="mb-btn mb-btn--ghost mb-btn--sm"
+                onClick={() => void host.openDiagnosticsFolder()}
+              >
+                定位目录
+              </button>
+            )}
           </div>
         </section>
       )}
@@ -388,124 +405,126 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
         )}
       </section>
 
-      {/* 05.C In-App Safe Updates */}
-      <section className="mb-section">
-        <div className="mb-section-head">
-          <div className="mb-section-title-group">
-            <span className="mb-section-code">05.C</span>
-            <h2 className="mb-section-title">应用内版本检测与安全更新</h2>
-          </div>
-          <div className="mb-row">
-            <div className="mb-segment" role="group" aria-label="更新通道">
+      {/* 05.C In-App Safe Updates (Windows Desktop Only) */}
+      {supportsAppUpdater && (
+        <section className="mb-section">
+          <div className="mb-section-head">
+            <div className="mb-section-title-group">
+              <span className="mb-section-code">05.C</span>
+              <h2 className="mb-section-title">应用内版本检测与安全更新</h2>
+            </div>
+            <div className="mb-row">
+              <div className="mb-segment" role="group" aria-label="更新通道">
+                <button
+                  type="button"
+                  className="mb-segment-btn"
+                  aria-pressed={updateChannel === 'stable'}
+                  onClick={() => void handleSaveUpdatePrefs('stable', autoCheck)}
+                >
+                  稳定版
+                </button>
+                <button
+                  type="button"
+                  className="mb-segment-btn"
+                  aria-pressed={updateChannel === 'prerelease'}
+                  onClick={() => void handleSaveUpdatePrefs('prerelease', autoCheck)}
+                >
+                  预发布测试版
+                </button>
+              </div>
               <button
                 type="button"
-                className="mb-segment-btn"
-                aria-pressed={updateChannel === 'stable'}
-                onClick={() => void handleSaveUpdatePrefs('stable', autoCheck)}
+                className="mb-btn mb-btn--sm"
+                disabled={!isRunningLike || busy}
+                onClick={() => void handleCheckUpdate()}
               >
-                稳定版
-              </button>
-              <button
-                type="button"
-                className="mb-segment-btn"
-                aria-pressed={updateChannel === 'prerelease'}
-                onClick={() => void handleSaveUpdatePrefs('prerelease', autoCheck)}
-              >
-                预发布测试版
+                <IconRefresh size={13} />
+                <span>检查更新</span>
               </button>
             </div>
-            <button
-              type="button"
-              className="mb-btn mb-btn--sm"
-              disabled={!isRunningLike || busy}
-              onClick={() => void handleCheckUpdate()}
-            >
-              <IconRefresh size={13} />
-              <span>检查更新</span>
-            </button>
           </div>
-        </div>
 
-        <div className="mb-control-bench">
-          <div className="mb-bench-left">
-            <div className="mb-bench-title-row">
-              <span className="mb-mono" style={{ fontWeight: 600 }}>v{data.version}</span>
-              <StatusBadge
-                label={
-                  effectiveUpdate?.state === 'available'
-                    ? `发现新版 v${effectiveUpdate.info?.latest_version}`
-                    : effectiveUpdate?.state === 'downloading'
-                      ? `下载中 ${effectiveUpdate.progress_percent ?? 0}%`
-                      : effectiveUpdate?.state === 'ready_to_install'
-                        ? '校验通过待安装'
+          <div className="mb-control-bench">
+            <div className="mb-bench-left">
+              <div className="mb-bench-title-row">
+                <span className="mb-mono" style={{ fontWeight: 600 }}>v{data.version}</span>
+                <StatusBadge
+                  label={
+                    effectiveUpdate?.state === 'available'
+                      ? `发现新版 v${effectiveUpdate.info?.latest_version}`
+                      : effectiveUpdate?.state === 'downloading'
+                        ? `下载中 ${effectiveUpdate.progress_percent ?? 0}%`
+                        : effectiveUpdate?.state === 'ready_to_install'
+                          ? '校验通过待安装'
+                          : effectiveUpdate?.state === 'up_to_date'
+                            ? '已是最新'
+                            : '待检测'
+                  }
+                  tone={
+                    effectiveUpdate?.state === 'available' || effectiveUpdate?.state === 'ready_to_install'
+                      ? 'brand'
+                      : effectiveUpdate?.state === 'failed'
+                        ? 'error'
                         : effectiveUpdate?.state === 'up_to_date'
-                          ? '已是最新'
-                          : '待检测'
-                }
-                tone={
-                  effectiveUpdate?.state === 'available' || effectiveUpdate?.state === 'ready_to_install'
-                    ? 'brand'
-                    : effectiveUpdate?.state === 'failed'
-                      ? 'error'
-                      : effectiveUpdate?.state === 'up_to_date'
-                        ? 'ok'
-                        : 'idle'
-                }
-              />
-            </div>
-            <div className="mb-bench-desc">
-              {effectiveUpdate?.error
-                ? effectiveUpdate.error
-                : effectiveUpdate?.info?.update_available
-                  ? `资产 ${effectiveUpdate.info.asset_name} (${formatBytes(effectiveUpdate.info.asset_size)}) · 升级前强制 SHA-256 与 CMS 证书指纹校验，绝不在生成中自动重启。`
-                  : '经统一代理访问 GitHub Releases；默认绝不强制静默更新。'}
-            </div>
-            {effectiveUpdate?.state === 'downloading' && (
-              <div className="mb-progress-track" style={{ marginTop: 6 }}>
-                <div
-                  className="mb-progress-fill"
-                  style={{ width: `${effectiveUpdate.progress_percent ?? 0}%` }}
+                          ? 'ok'
+                          : 'idle'
+                  }
                 />
               </div>
-            )}
+              <div className="mb-bench-desc">
+                {effectiveUpdate?.error
+                  ? effectiveUpdate.error
+                  : effectiveUpdate?.info?.update_available
+                    ? `资产 ${effectiveUpdate.info.asset_name} (${formatBytes(effectiveUpdate.info.asset_size)}) · 升级前强制 SHA-256 与 CMS 证书指纹校验，绝不在生成中自动重启。`
+                    : '经统一代理访问 GitHub Releases；默认绝不强制静默更新。'}
+              </div>
+              {effectiveUpdate?.state === 'downloading' && (
+                <div className="mb-progress-track" style={{ marginTop: 6 }}>
+                  <div
+                    className="mb-progress-fill"
+                    style={{ width: `${effectiveUpdate.progress_percent ?? 0}%` }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="mb-bench-actions">
+              {effectiveUpdate?.state === 'available' && effectiveUpdate.info?.asset_url && (
+                <button
+                  type="button"
+                  className="mb-btn mb-btn--primary mb-btn--sm"
+                  disabled={busy}
+                  onClick={() => void handleDownloadUpdate()}
+                >
+                  <IconDownload size={13} />
+                  <span>下载更新包</span>
+                </button>
+              )}
+              {effectiveUpdate?.state === 'downloading' && (
+                <button
+                  type="button"
+                  className="mb-btn mb-btn--danger mb-btn--sm"
+                  onClick={() => void handleCancelDownload()}
+                >
+                  取消下载
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="mb-bench-actions">
-            {effectiveUpdate?.state === 'available' && effectiveUpdate.info?.asset_url && (
-              <button
-                type="button"
-                className="mb-btn mb-btn--primary mb-btn--sm"
-                disabled={busy}
-                onClick={() => void handleDownloadUpdate()}
-              >
-                <IconDownload size={13} />
-                <span>下载更新包</span>
-              </button>
-            )}
-            {effectiveUpdate?.state === 'downloading' && (
-              <button
-                type="button"
-                className="mb-btn mb-btn--danger mb-btn--sm"
-                onClick={() => void handleCancelDownload()}
-              >
-                取消下载
-              </button>
-            )}
+          <div className="mb-switch-row" style={{ marginTop: 8 }}>
+            <div className="mb-switch-copy">
+              <span className="mb-switch-title">启动后定期自动检查更新</span>
+              <span className="mb-switch-desc">每 24 小时检查一次新版本，仅提示不自动安装。</span>
+            </div>
+            <MechanicalSwitch
+              checked={autoCheck}
+              label="自动检查更新"
+              onChange={(v) => void handleSaveUpdatePrefs(updateChannel, v)}
+            />
           </div>
-        </div>
-
-        <div className="mb-switch-row" style={{ marginTop: 8 }}>
-          <div className="mb-switch-copy">
-            <span className="mb-switch-title">启动后定期自动检查更新</span>
-            <span className="mb-switch-desc">每 24 小时检查一次新版本，仅提示不自动安装。</span>
-          </div>
-          <MechanicalSwitch
-            checked={autoCheck}
-            label="自动检查更新"
-            onChange={(v) => void handleSaveUpdatePrefs(updateChannel, v)}
-          />
-        </div>
-      </section>
+        </section>
+      )}
 
       <Modal
         open={explainedError !== null}

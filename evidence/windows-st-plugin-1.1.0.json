@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "timestamp_utc": "2026-12-08T04:56:45.565Z",
+  "version": "1.1.0",
+  "environment": {
+    "os": "win32 x64",
+    "node_version": "v24.22.1",
+    "browser": "Chromium (Playwright)",
+    "st_port": 18761,
+    "gateway_port": 41961,
+    "isolated_data_root": true
+  },
+  "sillytavern": {
+    "pkgVersion": "1.18.0",
+    "gitBranch": "unknown",
+    "server_plugins_enabled": true
+  },
+  "phase1_console_ui": {
+    "meta_status": 200,
+    "meta_service": "ais-companion-plugin",
+    "meta_version": "1.1.0",
+    "engine_installed": true,
+    "auto_started_state": "running",
+    "desktop_viewport": "1280x800",
+    "desktop_onboarding_hidden": true,
+    "desktop_keepalive_visible_tray_hidden": true,
+    "desktop_keepalive_persisted_across_reload": true,
+    "desktop_updater_and_open_dir_hidden": true,
+    "desktop_diagnostics_download_verified": true,
+    "desktop_diagnostics_redacted": true,
+    "desktop_console_errors": 0,
+    "desktop_page_errors": 0,
+    "desktop_http_4xx_5xx": 0,
+    "mobile_viewport": "390x844 (Pixel 7 touch)",
+    "mobile_overflow_checks": {
+      "overview": {
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "overflowPx": 0
+      },
+      "accounts": {
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "overflowPx": 0
+      },
+      "models": {
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "overflowPx": 0
+      },
+      "network": {
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "overflowPx": 0
+      },
+      "diagnostics": {
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "overflowPx": 0
+      }
+    },
+    "mobile_console_errors": 0,
+    "mobile_page_errors": 0,
+    "mobile_http_4xx_5xx": 0
+  },
+  "phase2_st_extension_and_chat": {
+    "extension_mode": "server-plugin",
+    "console_link_href": "/api/plugins/ais-companion/ui",
+    "extension_status_pill": "运行中",
+    "configured_endpoint": "http://127.0.0.1:41961/v1",
+    "streaming_enabled": true,
+    "model_selected": "ais-offline",
+    "chat_1_reply": "本地响应🙂",
+    "mid_stream_cancel": {
+      "ui_stop_button_clicked": true,
+      "ui_partial_text": "本地",
+      "ui_settled_text": "本地",
+      "openai_stream_first_chunk": "本地",
+      "openai_stream_abort_error": "AbortError",
+      "post_cancel_recovery_reply": "本地响应🙂"
+    },
+    "kill_worker_lazy_wake": {
+      "killed_worker_pid": 16360,
+      "state_after_kill": "runtime_recovering",
+      "pids_right_after_kill": 0,
+      "manual_restart_clicked": false,
+      "woken_worker_pid": 8068,
+      "pid_changed": true,
+      "lazy_wake_reply": "本地响应🙂",
+      "lazy_wake_roundtrip_ms": 367,
+      "state_after_wake": "running"
+    },
+    "st_page_errors": 0,
+    "st_plugin_gateway_http_4xx_5xx": 0
+  },
+  "phase3_shutdown_and_regression": {
+    "woken_worker_exited_cleanly": true,
+    "orphan_cleanup_ms": 709,
+    "remaining_orphan_ais_service_count": 0,
+    "st_plugins_dir_restored": true,
+    "standalone_mode_regression": {
+      "passed": true,
+      "extension_version": "1.1.0",
+      "companion_version": "1.1.0",
+      "engine": "mag-client-spidermonkey-fixture",
+      "configured_through_ui": true,
+      "preserved_other_endpoint": true,
+      "chat_reply": "本地响应🙂",
+      "mid_stream_abort": "AbortError",
+      "recovered_reply": "本地响应🙂",
+      "reconnected_reply": "本地响应🙂",
+      "tool_parse_count": 2
+    }
+  },
+  "passed": true
+}

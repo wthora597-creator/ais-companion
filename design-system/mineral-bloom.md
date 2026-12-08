@@ -26,7 +26,7 @@
 - 静态状态下紫色保持沉静哑光矿釉感；仅在状态切换、连接建立、复制/刷新确认等离散事件触发时，沿结构边缘释放 `520ms` 单次**内透微光（inner gleam）**，结束后彻底回归静止。
 - 全部交互过渡采用精准无回弹机械曲线 `cubic-bezier(0.2, 0.9, 0.25, 1.0)`（点按 `110ms`，切换 `180ms`），零无限呼吸/漂浮/弹跳动画，严格尊重 `prefers-reduced-motion`。
 
-## 4. 统一仿生符号语法（[bionic-symbols.json](file:///c:/Users/aka/Documents/ChatGPT/findmamama/ais-companion/design-system/bionic-symbols.json)）
+## 4. 统一仿生符号语法（[bionic-symbols.json](file:///C:/workspace/ais-companion/design-system/bionic-symbols.json)）
 
 | 索引 | 一级页面 | 专属仿生图形 | 视觉与功能语义 |
 |---|---|---|---|

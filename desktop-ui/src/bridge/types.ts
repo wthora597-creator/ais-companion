@@ -213,12 +213,61 @@ export interface OfflineSessionStatus {
   expires_at_ms: number;
 }
 
+export interface EngineStatusSnapshot {
+  platformId: string | null;
+  supported: boolean;
+  installed: boolean;
+  source: 'env' | 'plugin_bin' | 'data_bin' | 'none' | string;
+  binaryPath: string;
+  expectedBinaryName: string;
+  manualBinDir: string;
+  version: string;
+  releaseTag?: string;
+  assetName?: string;
+  downloadState: 'idle' | 'downloading' | 'verifying' | 'ready' | 'failed' | 'cancelled' | string;
+  bytesDownloaded?: number;
+  totalBytes?: number;
+  progressPercent?: number;
+  verifiedSha256?: string;
+  errorCode?: string;
+  error?: string;
+}
+
+export interface PluginKeepaliveSettings {
+  autoStartService: boolean;
+  lazyWakeEnabled: boolean;
+  idleSleepMinutes: number;
+  wakeLockMode: 'auto' | 'always' | 'off' | string;
+  wakeLockStatus?: {
+    supported: boolean;
+    mode: string;
+    held: boolean;
+    activeRequests: number;
+  };
+}
+
+export interface HostCapabilities {
+  kind: 'windows-desktop' | 'st-server-plugin';
+  platformId?: string | null;
+  osLabel?: string;
+  isTermux?: boolean;
+  wakeLockSupported?: boolean;
+  supportsTray: boolean;
+  supportsAutoLaunch: boolean;
+  supportsAppUpdater: boolean;
+  supportsOpenDiagnosticsDir: boolean;
+  gatewayListening?: boolean;
+  gatewayError?: { code: string; message: string } | null;
+  engine?: EngineStatusSnapshot | null;
+  keepalive?: PluginKeepaliveSettings | null;
+}
+
 export interface DiagnosticReport {
   service?: string;
   version?: string;
   core_version?: string;
   abi?: string;
-  engine?: string;
+  engine?: string | EngineStatusSnapshot;
   mode?: string;
   state?: string;
   service_state?: string;
@@ -260,6 +309,8 @@ export interface BootstrapPayload {
     service_state?: ServiceState;
     listen_port: number;
     base_url: string;
+    gateway_listening?: boolean;
+    sleeping?: boolean;
     mode?: string;
     engine?: string;
     uptime_ms?: number;
@@ -278,6 +329,7 @@ export interface BootstrapPayload {
   proxy: RedactedProxyConfig;
   offlineSession: OfflineSessionStatus;
   diagnostics: DiagnosticReport;
+  hostCapabilities?: HostCapabilities | null;
 }
 
 export interface ControlEventMessage {

@@ -1,0 +1,826 @@
+name: Release Server Plugin & Native Engines
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version override (e.g. 1.1.0); defaults to server-plugin/package.json version'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-server-plugin-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve and validate release version
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+
+          ref_type = os.environ.get("REF_TYPE", "")
+          ref_name = os.environ.get("REF_NAME", "")
+          input_ver = os.environ.get("INPUT_VERSION", "").strip()
+
+          if ref_type == "tag" and ref_name.startswith("v"):
+              version = ref_name[1:]
+              tag = ref_name
+          elif input_ver:
+              version = input_ver.lstrip("v")
+              tag = f"v{version}"
+          else:
+              pkg = json.loads(Path("server-plugin/package.json").read_text(encoding="utf-8"))
+              version = str(pkg["version"]).strip()
+              tag = f"v{version}"
+
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-.][0-9A-Za-z.]+)?", version):
+              raise SystemExit(f"Invalid release version: {version!r}")
+
+          if ref_type == "tag" and ref_name.startswith("v"):
+              core_text = Path("internal/core/core.go").read_text(encoding="utf-8")
+              core_match = re.search(r'const\s+Version\s*=\s*"([^"]+)"', core_text)
+              core_ver = core_match.group(1) if core_match else "<missing>"
+              pkg_ver = str(
+                  json.loads(Path("server-plugin/package.json").read_text(encoding="utf-8")).get("version", "")
+              ).strip()
+              if core_ver != version:
+                  raise SystemExit(
+                      f"Tag version {version!r} does not match internal/core/core.go Version {core_ver!r}"
+                  )
+              if pkg_ver != version:
+                  raise SystemExit(
+                      f"Tag version {version!r} does not match server-plugin/package.json version {pkg_ver!r}"
+                  )
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+              out.write(f"tag={tag}\n")
+          print(f"Resolved release version={version}, tag={tag}")
+          PY
+
+      - name: Lint build scripts and run server-plugin unit tests
+        run: |
+          for f in scripts/*.sh; do
+            bash -n "$f"
+          done
+          node --test server-plugin/test/*.test.mjs
+
+  build-windows-amd64:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download and verify llvm-mingw toolchain
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'llvm-mingw-20261020-ucrt-x86_64.zip'
+          curl.exe --fail --show-error --location --retry 3 `
+            -o $archive `
+            'https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/llvm-mingw-20261020-ucrt-x86_64.zip'
+          @'
+          import hashlib
+          from pathlib import Path
+          import sys
+          import zipfile
+
+          archive = Path(sys.argv[1])
+          expected = "fd5462b7f5d93b2ff981fcd3f9c7e427e47f3203c64ea91c27bcc444eebd74cd"
+          h = hashlib.sha256()
+          with archive.open("rb") as f:
+              for chunk in iter(lambda: f.read(1048576), b""):
+                  h.update(chunk)
+          actual = h.hexdigest().lower()
+          if actual != expected:
+              raise SystemExit(f"llvm-mingw SHA-256 mismatch: expected {expected}, got {actual}")
+          with zipfile.ZipFile(archive) as zf:
+              zf.extractall(archive.parent)
+          print(f"Verified and extracted {archive.name}")
+          '@ | python -X utf8 - $archive
+
+      - name: Build ais-service-windows-amd64.exe
+        shell: pwsh
+        run: |
+          $goExe = (Get-Command go).Source
+          $mingwDir = Join-Path $env:RUNNER_TEMP 'llvm-mingw-20261020-ucrt-x86_64'
+          $outDir = Join-Path $env:RUNNER_TEMP 'out'
+          python -X utf8 scripts/build.py windows-service `
+            --go $goExe `
+            --mingw $mingwDir `
+            --windows-output $outDir
+
+      - name: Smoke test Windows native engine
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $serviceExe = Join-Path $env:RUNNER_TEMP 'out\ais-service.exe'
+          $smokeJson = Join-Path $env:RUNNER_TEMP 'smoke-windows-amd64.json'
+          python -X utf8 scripts/smoke.py --service $serviceExe --port 41894 | Set-Content -Encoding utf8 $smokeJson
+          @'
+          import json
+          from pathlib import Path
+          import sys
+
+          report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8-sig"))
+          expected_ver = sys.argv[2]
+          diag = report.get("diagnostics", {})
+          assert diag.get("version") == expected_ver, f"version mismatch: {diag.get('version')} != {expected_ver}"
+          assert diag.get("spidermonkey") == "initialized", f"spidermonkey not initialized: {diag.get('spidermonkey')}"
+          print(f"Windows smoke OK: version={diag['version']} spidermonkey={diag['spidermonkey']} medianReadyMs={report['medianReadyMs']}")
+          '@ | python -X utf8 - $smokeJson $env:EXPECTED_VERSION
+
+      - name: Package deterministic .gz asset
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $serviceExe = Join-Path $env:RUNNER_TEMP 'out\ais-service.exe'
+          $dstGz = "dist-engines/ais-service-windows-amd64-$($env:RELEASE_VERSION).gz"
+          @'
+          import gzip
+          from pathlib import Path
+          import shutil
+          import sys
+
+          src = Path(sys.argv[1])
+          dst = Path(sys.argv[2])
+          dst.parent.mkdir(parents=True, exist_ok=True)
+          with src.open("rb") as fin, dst.open("wb") as raw:
+              with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as gz:
+                  shutil.copyfileobj(fin, gz)
+          print(f"Packaged {dst} ({dst.stat().st_size} bytes)")
+          '@ | python -X utf8 - $serviceExe $dstGz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-windows-amd64
+          path: dist-engines/*.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  build-linux:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform_id: linux-amd64
+            arch: amd64
+            smoke: true
+          - platform_id: linux-arm64
+            arch: arm64
+            smoke: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Zig musl toolchain for portable static Linux builds
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      - name: Build ${{ matrix.platform_id }} native engine (static musl)
+        env:
+          PLATFORM_ID: ${{ matrix.platform_id }}
+          ARCH: ${{ matrix.arch }}
+          AIS_LINUX_LIBC: musl
+        run: |
+          bash scripts/build-service-linux.sh \
+            "$(go env GOROOT)" \
+            "$RUNNER_TEMP/linux-work" \
+            "$RUNNER_TEMP/out/ais-service-${PLATFORM_ID}" \
+            "$ARCH"
+
+      - name: Smoke test ${{ matrix.platform_id }} native engine
+        if: matrix.smoke
+        env:
+          PLATFORM_ID: ${{ matrix.platform_id }}
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 scripts/smoke.py \
+            --service "$RUNNER_TEMP/out/ais-service-${PLATFORM_ID}" \
+            --port 41894 > "$RUNNER_TEMP/smoke-${PLATFORM_ID}.json"
+          python3 - "$RUNNER_TEMP/smoke-${PLATFORM_ID}.json" "$EXPECTED_VERSION" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          expected_ver = sys.argv[2]
+          diag = report.get("diagnostics", {})
+          assert diag.get("version") == expected_ver, f"version mismatch: {diag.get('version')} != {expected_ver}"
+          assert diag.get("spidermonkey") == "initialized", f"spidermonkey not initialized: {diag.get('spidermonkey')}"
+          print(f"Linux smoke OK: version={diag['version']} spidermonkey={diag['spidermonkey']} medianReadyMs={report['medianReadyMs']}")
+          PY
+
+      - name: Package deterministic .gz asset
+        env:
+          PLATFORM_ID: ${{ matrix.platform_id }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 - "$RUNNER_TEMP/out/ais-service-${PLATFORM_ID}" "dist-engines/ais-service-${PLATFORM_ID}-${RELEASE_VERSION}.gz" <<'PY'
+          import gzip
+          from pathlib import Path
+          import shutil
+          import sys
+
+          src = Path(sys.argv[1])
+          dst = Path(sys.argv[2])
+          dst.parent.mkdir(parents=True, exist_ok=True)
+          with src.open("rb") as fin, dst.open("wb") as raw:
+              with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as gz:
+                  shutil.copyfileobj(fin, gz)
+          print(f"Packaged {dst} ({dst.stat().st_size} bytes)")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.platform_id }}
+          path: dist-engines/*.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  build-android-arm64:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Restore cached self-contained Bionic SpiderMonkey bundle
+        id: moz-cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ais-android-work/moz-bundle
+          key: android-spidermonkey-bundle-3fcda79339ccf7a674f7048c0bf129998cb5ba20-ndk-r30-aarch64
+
+      - name: Fetch NDK r30 and build Go + libwebp deps
+        run: |
+          mkdir -p /tmp/ais-android-work/toolchain /tmp/ais-android-work/deps
+          bash scripts/fetch-ndk-r30.sh /tmp/ais-android-work/toolchain
+          bash scripts/prepare-android-mag-deps.sh \
+            /tmp/ais-android-work/deps \
+            /tmp/ais-android-work/toolchain/android-ndk-r30 \
+            arm64-v8a
+
+      - name: Build and export self-contained Bionic SpiderMonkey bundle on cache miss
+        if: steps.moz-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends m4 nasm pkg-config autoconf2.13 clang llvm
+          rustup target add aarch64-linux-android
+          cargo install --locked cbindgen
+          firefox_dir=/tmp/ais-android-work/firefox
+          obj_dir=/tmp/ais-android-work/obj-android
+          bundle_dir=/tmp/ais-android-work/moz-bundle
+          git -c advice.detachedHead=false clone --filter=blob:none --no-checkout --depth=1 \
+            --branch v158.0.1-aistudio2api.2 https://github.com/Mag1cFall/firefox.git "$firefox_dir"
+          git -C "$firefox_dir" sparse-checkout init --cone
+          git -C "$firefox_dir" sparse-checkout set build config intl js memory mfbt modules mozglue python third_party
+          git -C "$firefox_dir" checkout
+          bash scripts/prepare-android-runtime-source.sh "$firefox_dir"
+          bash scripts/android-spidermonkey.sh "$firefox_dir" "$obj_dir" \
+            /tmp/ais-android-work/toolchain/android-ndk-r30 "$(command -v cbindgen)" aarch64
+          bash scripts/prepare-android-runtime-source.sh "$firefox_dir" "$obj_dir"
+          make -C "$obj_dir" -j"$(nproc)"
+          bash scripts/build-android-spidermonkey-rust.sh "$firefox_dir" "$obj_dir" \
+            /tmp/ais-android-work/toolchain/android-ndk-r30 aarch64
+          rm -rf "$bundle_dir"
+          mkdir -p "$bundle_dir/dist/include" "$bundle_dir/dist/lib" \
+            "$bundle_dir/js/src/build" "$bundle_dir/aarch64-linux-android/release"
+          cp -rL "$obj_dir/dist/include/." "$bundle_dir/dist/include/"
+          cp -L "$obj_dir/js/src/build/libjs_static.a" "$bundle_dir/js/src/build/libjs_static.a"
+          cp -L "$obj_dir/aarch64-linux-android/release/libjsrust.a" \
+            "$bundle_dir/aarch64-linux-android/release/libjsrust.a"
+          if [[ -n $(find "$bundle_dir" -type l) ]]; then
+            echo "Dangling or unresolved symlinks found in $bundle_dir" >&2
+            exit 1
+          fi
+
+      - name: Build and ELF-verify ais-service-android-arm64 (PIE)
+        run: |
+          bash scripts/build-service-android.sh \
+            /tmp/ais-android-work/toolchain/android-ndk-r30 \
+            /tmp/ais-android-work/deps \
+            /tmp/ais-android-work/moz-bundle \
+            "$RUNNER_TEMP/out/ais-service-android-arm64" \
+            aarch64
+
+      - name: Package deterministic .gz asset
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 - "$RUNNER_TEMP/out/ais-service-android-arm64" "dist-engines/ais-service-android-arm64-${RELEASE_VERSION}.gz" <<'PY'
+          import gzip
+          from pathlib import Path
+          import shutil
+          import sys
+
+          src = Path(sys.argv[1])
+          dst = Path(sys.argv[2])
+          dst.parent.mkdir(parents=True, exist_ok=True)
+          with src.open("rb") as fin, dst.open("wb") as raw:
+              with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as gz:
+                  shutil.copyfileobj(fin, gz)
+          print(f"Packaged {dst} ({dst.stat().st_size} bytes)")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-android-arm64
+          path: dist-engines/*.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  build-macos:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform_id: darwin-arm64
+            arch: arm64
+            runner: macos-14
+          - platform_id: darwin-amd64
+            arch: amd64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build ${{ matrix.platform_id }} native engine
+        env:
+          PLATFORM_ID: ${{ matrix.platform_id }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash scripts/build-service-macos.sh \
+            "$(go env GOROOT)" \
+            "$RUNNER_TEMP/macos-work" \
+            "$RUNNER_TEMP/out/ais-service-${PLATFORM_ID}" \
+            "$ARCH"
+
+      - name: Smoke test ${{ matrix.platform_id }} native engine
+        env:
+          PLATFORM_ID: ${{ matrix.platform_id }}
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 scripts/smoke.py \
+            --service "$RUNNER_TEMP/out/ais-service-${PLATFORM_ID}" \
+            --port 41894 > "$RUNNER_TEMP/smoke-${PLATFORM_ID}.json"
+          python3 - "$RUNNER_TEMP/smoke-${PLATFORM_ID}.json" "$EXPECTED_VERSION" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          expected_ver = sys.argv[2]
+          diag = report.get("diagnostics", {})
+          assert diag.get("version") == expected_ver, f"version mismatch: {diag.get('version')} != {expected_ver}"
+          assert diag.get("spidermonkey") == "initialized", f"spidermonkey not initialized: {diag.get('spidermonkey')}"
+          print(f"macOS smoke OK: version={diag['version']} spidermonkey={diag['spidermonkey']} medianReadyMs={report['medianReadyMs']}")
+          PY
+
+      - name: Package deterministic .gz asset
+        env:
+          PLATFORM_ID: ${{ matrix.platform_id }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 - "$RUNNER_TEMP/out/ais-service-${PLATFORM_ID}" "dist-engines/ais-service-${PLATFORM_ID}-${RELEASE_VERSION}.gz" <<'PY'
+          import gzip
+          from pathlib import Path
+          import shutil
+          import sys
+
+          src = Path(sys.argv[1])
+          dst = Path(sys.argv[2])
+          dst.parent.mkdir(parents=True, exist_ok=True)
+          with src.open("rb") as fin, dst.open("wb") as raw:
+              with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as gz:
+                  shutil.copyfileobj(fin, gz)
+          print(f"Packaged {dst} ({dst.stat().st_size} bytes)")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.platform_id }}
+          path: dist-engines/*.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  package-and-release:
+    needs: [prepare, build-windows-amd64, build-linux, build-android-arm64, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '9'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'engine-*'
+          path: release-assets
+          merge-multiple: true
+
+      - name: Build desktop-ui and sync server-plugin UI
+        run: |
+          pnpm --dir desktop-ui install --frozen-lockfile
+          pnpm --dir desktop-ui build
+          cp desktop-ui/dist/index.html server-plugin/ui/index.html
+
+      - name: Run server-plugin unit tests before staging release manifest
+        run: node --test server-plugin/test/*.test.mjs
+
+      - name: Stage plugin with populated engine-manifest.json, package ZIP, and merge versioned SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_REPO: ${{ github.repository }}
+        run: |
+          existing_sums="$RUNNER_TEMP/existing-SHA256SUMS-${RELEASE_VERSION}"
+          rm -f "$existing_sums"
+          view_err=$(mktemp)
+          trap 'rm -f "$view_err"' EXIT
+          if assets_json=$(gh release view "$RELEASE_TAG" --json assets 2>"$view_err"); then
+            has_sums=$(python3 -c 'import json, sys; assets = json.loads(sys.argv[1]).get("assets", []); print("1" if any(a.get("name") == sys.argv[2] for a in assets) else "0")' "$assets_json" "SHA256SUMS-${RELEASE_VERSION}")
+            if [[ "$has_sums" == "1" ]]; then
+              echo "Downloading existing SHA256SUMS-${RELEASE_VERSION} from release ${RELEASE_TAG} for merge..."
+              gh release download "$RELEASE_TAG" \
+                --pattern "SHA256SUMS-${RELEASE_VERSION}" \
+                --output "$existing_sums" \
+                --clobber
+            else
+              echo "Release ${RELEASE_TAG} exists without SHA256SUMS-${RELEASE_VERSION}; generating fresh versioned checksums."
+            fi
+          elif grep -Eqi "release not found|HTTP 404" "$view_err"; then
+            echo "Release ${RELEASE_TAG} does not exist yet; generating fresh SHA256SUMS-${RELEASE_VERSION}."
+          else
+            cat "$view_err" >&2
+            echo "Failed to inspect existing GitHub Release ${RELEASE_TAG}; refusing to clobber SHA256SUMS-${RELEASE_VERSION}." >&2
+            exit 1
+          fi
+          rm -f "$view_err"
+          trap - EXIT
+          export EXISTING_SUMS_PATH="$existing_sums"
+
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import zipfile
+
+          version = os.environ["RELEASE_VERSION"]
+          tag = os.environ["RELEASE_TAG"]
+          repo = os.environ["RELEASE_REPO"]
+          assets_dir = Path("release-assets")
+          plugin_dir = Path("server-plugin")
+          stage_dir = Path(os.environ["RUNNER_TEMP"]) / "plugin-stage"
+
+          if stage_dir.exists():
+              shutil.rmtree(stage_dir)
+          (stage_dir / "src").mkdir(parents=True)
+          (stage_dir / "ui").mkdir(parents=True)
+
+          for name in ("package.json", "index.mjs"):
+              shutil.copy2(plugin_dir / name, stage_dir / name)
+          shutil.copy2(plugin_dir / "ui" / "index.html", stage_dir / "ui" / "index.html")
+          for src_file in sorted((plugin_dir / "src").rglob("*.mjs")):
+              rel = src_file.relative_to(plugin_dir)
+              dest = stage_dir / rel
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(src_file, dest)
+
+          def sha256_file(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1048576), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          manifest = json.loads((plugin_dir / "engine-manifest.json").read_text(encoding="utf-8"))
+          manifest["version"] = version
+          manifest["releaseRepo"] = repo
+          manifest["releaseTag"] = tag
+          manifest["checksumsAsset"] = f"SHA256SUMS-{version}"
+
+          expected_built = [
+              "windows-amd64",
+              "linux-amd64",
+              "linux-arm64",
+              "android-arm64",
+              "darwin-arm64",
+              "darwin-amd64",
+          ]
+          for platform_id, entry in manifest.get("platforms", {}).items():
+              asset_name = f"ais-service-{platform_id}-{version}.gz"
+              entry["assetName"] = asset_name
+              asset_path = assets_dir / asset_name
+              if asset_path.is_file():
+                  entry["sha256"] = sha256_file(asset_path)
+              elif platform_id in expected_built:
+                  raise SystemExit(f"Missing expected engine artifact: {asset_path}")
+              else:
+                  entry["sha256"] = ""
+
+          staged_manifest_path = stage_dir / "engine-manifest.json"
+          staged_manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+          plugin_zip = assets_dir / f"ais-companion-st-server-plugin-{version}.zip"
+          stage_files = sorted(p for p in stage_dir.rglob("*") if p.is_file())
+          with zipfile.ZipFile(plugin_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for src in stage_files:
+                  rel = src.relative_to(stage_dir).as_posix()
+                  zf.write(src, f"ais-companion/{rel}")
+
+          # Never emit or overwrite the cumulative cross-version SHA256SUMS from this plugin-only workflow.
+          cumulative_sums = assets_dir / "SHA256SUMS"
+          if cumulative_sums.exists():
+              cumulative_sums.unlink()
+
+          # Merge into any existing SHA256SUMS-${version} downloaded from the target GitHub Release,
+          # updating/inserting ONLY filenames produced by this workflow while preserving non-CI entries.
+          merged_entries: dict[str, str] = {}
+          raw_existing = os.environ.get("EXISTING_SUMS_PATH", "").strip()
+          existing_sums_path = Path(raw_existing) if raw_existing else None
+          if existing_sums_path is not None and existing_sums_path.is_file():
+              for raw_line in existing_sums_path.read_text(encoding="utf-8-sig").splitlines():
+                  line = raw_line.strip()
+                  if not line:
+                      continue
+                  parts = line.split(maxsplit=1)
+                  if len(parts) != 2:
+                      raise SystemExit(f"Malformed line in existing SHA256SUMS-{version}: {raw_line!r}")
+                  digest, name = parts[0].lower(), parts[1].strip().lstrip("*")
+                  if not re.fullmatch(r"[0-9a-f]{64}", digest) or not name:
+                      raise SystemExit(f"Invalid checksum entry in existing SHA256SUMS-{version}: {raw_line!r}")
+                  merged_entries[name] = digest
+
+          ci_files = sorted(
+              p for p in assets_dir.iterdir()
+              if p.is_file() and (
+                  (p.name.startswith("ais-service-") and p.name.endswith(".gz"))
+                  or (p.name.startswith("ais-companion-st-server-plugin-") and p.name.endswith(".zip"))
+              )
+          )
+          for p in ci_files:
+              merged_entries[p.name] = sha256_file(p)
+
+          lines = [f"{digest}  {name}\n" for name, digest in merged_entries.items()]
+          checksums_text = "".join(lines)
+          (assets_dir / f"SHA256SUMS-{version}").write_text(checksums_text, encoding="utf-8")
+          print(checksums_text, end="")
+          PY
+
+      - name: Verify staged engine-manifest.json, plugin ZIP, and SHA256SUMS consistency
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import zipfile
+
+          version = os.environ["RELEASE_VERSION"]
+          tag = os.environ["RELEASE_TAG"]
+          assets_dir = Path("release-assets")
+          stage_dir = Path(os.environ["RUNNER_TEMP"]) / "plugin-stage"
+          staged_manifest_path = stage_dir / "engine-manifest.json"
+          existing_sums_path = Path(os.environ["RUNNER_TEMP"]) / f"existing-SHA256SUMS-{version}"
+
+          def sha256_file(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1048576), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          assert not (assets_dir / "SHA256SUMS").exists(), "Plugin-only workflow must not emit cumulative SHA256SUMS"
+
+          manifest_bytes = staged_manifest_path.read_bytes()
+          manifest = json.loads(manifest_bytes.decode("utf-8"))
+          assert manifest["version"] == version, manifest["version"]
+          assert manifest["releaseTag"] == tag, manifest["releaseTag"]
+          assert manifest["checksumsAsset"] == f"SHA256SUMS-{version}", manifest["checksumsAsset"]
+
+          sums_path = assets_dir / f"SHA256SUMS-{version}"
+          recorded = {}
+          for raw_line in sums_path.read_text(encoding="utf-8-sig").splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              digest, name = line.split(maxsplit=1)
+              name = name.strip().lstrip("*")
+              assert name not in recorded, f"Duplicate checksum entry in SHA256SUMS-{version}: {name}"
+              assert re.fullmatch(r"[0-9a-f]{64}", digest.lower()), f"Invalid sha256 in SHA256SUMS-{version}: {digest!r}"
+              recorded[name] = digest.lower()
+
+          expected_built = [
+              "windows-amd64",
+              "linux-amd64",
+              "linux-arm64",
+              "android-arm64",
+              "darwin-arm64",
+              "darwin-amd64",
+          ]
+          ci_names = set()
+          for platform_id in expected_built:
+              entry = manifest["platforms"][platform_id]
+              digest = entry["sha256"]
+              asset_name = entry["assetName"]
+              ci_names.add(asset_name)
+              assert re.fullmatch(r"[0-9a-f]{64}", digest), f"Invalid sha256 for {platform_id}: {digest!r}"
+              asset_path = assets_dir / asset_name
+              assert asset_path.is_file(), f"Missing {asset_path}"
+              actual = sha256_file(asset_path)
+              assert digest == actual, f"Manifest vs disk mismatch for {asset_name}: {digest} != {actual}"
+              assert recorded.get(asset_name) == actual, (
+                  f"SHA256SUMS vs disk mismatch for {asset_name}: {recorded.get(asset_name)} != {actual}"
+              )
+
+          plugin_zip = assets_dir / f"ais-companion-st-server-plugin-{version}.zip"
+          ci_names.add(plugin_zip.name)
+          assert recorded.get(plugin_zip.name) == sha256_file(plugin_zip)
+          with zipfile.ZipFile(plugin_zip) as zf:
+              assert zf.read("ais-companion/engine-manifest.json") == manifest_bytes
+
+          preserved_count = 0
+          if existing_sums_path.is_file():
+              for raw_line in existing_sums_path.read_text(encoding="utf-8-sig").splitlines():
+                  line = raw_line.strip()
+                  if not line:
+                      continue
+                  digest, name = line.split(maxsplit=1)
+                  name = name.strip().lstrip("*")
+                  if name not in ci_names:
+                      assert recorded.get(name) == digest.lower(), (
+                          f"Existing non-CI checksum entry lost or modified in SHA256SUMS-{version}: {name}"
+                      )
+                      preserved_count += 1
+
+          print(
+              f"Verified staged manifest, plugin ZIP, and SHA256SUMS-{version} for {len(expected_built)} engines "
+              f"(preserved {preserved_count} existing non-CI entries)."
+          )
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-plugin-release-${{ needs.prepare.outputs.version }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release assets
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          shopt -s nullglob
+          upload_files=(
+            release-assets/ais-service-*.gz
+            "release-assets/ais-companion-st-server-plugin-${RELEASE_VERSION}.zip"
+            "release-assets/SHA256SUMS-${RELEASE_VERSION}"
+          )
+          if [[ ${#upload_files[@]} -eq 0 ]]; then
+            echo "No release assets found to publish." >&2
+            exit 1
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${upload_files[@]}" --clobber
+          else
+            flags=()
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" "${upload_files[@]}" \
+              --verify-tag --generate-notes --title "$RELEASE_TAG" "${flags[@]}"
+          fi
+
+      - name: Optional guarded mirror sync to st-server-plugin repository
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          MIRROR_TOKEN: ${{ secrets.ST_PLUGIN_MIRROR_TOKEN }}
+          MIRROR_BRANCH: ${{ vars.ST_PLUGIN_MIRROR_BRANCH }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          MIRROR_REPO: wthora597-creator/ais-companion-st-server-plugin
+        run: |
+          set +x
+          if [[ -z "${MIRROR_TOKEN:-}" ]]; then
+            echo "ST_PLUGIN_MIRROR_TOKEN is not configured; skipping mirror repository sync."
+            exit 0
+          fi
+          target_branch="${MIRROR_BRANCH:-main}"
+          if [[ ! "$target_branch" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "Invalid ST_PLUGIN_MIRROR_BRANCH: $target_branch" >&2
+            exit 1
+          fi
+          askpass=$(mktemp)
+          chmod 0700 "$askpass"
+          trap 'rm -f "$askpass"' EXIT
+          cat > "$askpass" <<'ASKPASS'
+          #!/usr/bin/env bash
+          case "${1:-}" in
+            *Username*|*username*) printf '%s\n' 'x-access-token' ;;
+            *) printf '%s\n' "$MIRROR_TOKEN" ;;
+          esac
+          ASKPASS
+          export GIT_ASKPASS="$askpass"
+          export GIT_TERMINAL_PROMPT=0
+
+          stage_dir="$RUNNER_TEMP/plugin-stage"
+          mirror_dir="$RUNNER_TEMP/st-plugin-mirror"
+          rm -rf "$mirror_dir"
+          git clone --depth 1 "https://github.com/${MIRROR_REPO}.git" "$mirror_dir"
+          find "$mirror_dir" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -r "$stage_dir/." "$mirror_dir/"
+          cd "$mirror_dir"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "release: sync ais-companion-st-server-plugin ${RELEASE_TAG}"
+          fi
+          git tag -f "$RELEASE_TAG"
+          git push origin "HEAD:refs/heads/${target_branch}"
+          git push -f origin "refs/tags/${RELEASE_TAG}"
+          echo "Mirrored server-plugin ${RELEASE_TAG} to ${MIRROR_REPO} (${target_branch})"

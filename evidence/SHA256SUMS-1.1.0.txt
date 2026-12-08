@@ -1,0 +1,9 @@
+c84c5179acc2ab0bed6d880f306de1e686862dfe6956ed8dd7cc6078cb64947c  ais-companion-windows-x64-1.1.0.zip
+7ce065f0120802179c0541051f3d8941a8e76dbf9bd785b4dd2b9936f6f5351d  ais-companion-android-arm64-mag-v13-debug.apk
+68494339572d77a9074d82fbdb28acbe284f4abfc0dc1635f510f85259a6e2d7  ais-companion-st-extension-1.1.0.zip
+ea9736c2279bcfd257f19ab0da046db52bd897e87faaf7e7c0b4583fd31b5e28  ais-companion-st-server-plugin-1.1.0.zip
+b5fbc2d50b4bfe2a944b08648c0bd3f79677c8490068088392459c44750b6e27  ais-companion-source-1.1.0.zip
+0ffd6226c6b87619b869c250f5a2a067d942751adef9cca7bc13d62361fe8c92  ais-service-android-arm64-1.1.0.gz
+1503c4642aba5135a1a70c80711f27ad1d6bcf606d786ea0f4d01f68789af958  ais-service-linux-amd64-1.1.0.gz
+0bcbec139b2c17ce8fc6a23635cb968eaa3f833d70134586ca30cecab738f70f  ais-service-windows-amd64-1.1.0.gz
+5887315c405dd6700e2b60f7f37c4800ca539cc2d989591201d7604900915d78  ais-companion-st-server-plugin-android-arm64-1.1.0.zip

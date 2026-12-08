@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { host } from '../bridge/host';
-import type { BootstrapPayload } from '../bridge/types';
+import type { BootstrapPayload, PluginKeepaliveSettings } from '../bridge/types';
 import { BionicGlyph } from '../components/BionicGlyph';
 import { IconCheck, IconGlobe, IconRefresh } from '../components/Icons';
-import { MechanicalSwitch } from '../components/Primitives';
+import { MechanicalSwitch, StatusBadge } from '../components/Primitives';
 
 interface NetworkPageProps {
   data: BootstrapPayload;
@@ -18,6 +18,19 @@ const PROXY_MODES: { value: string; label: string }[] = [
   { value: 'direct', label: '直连' },
   { value: 'http', label: 'HTTP / HTTPS' },
   { value: 'socks5', label: 'SOCKS5' },
+];
+
+const IDLE_SLEEP_OPTIONS: { value: number; label: string }[] = [
+  { value: 0, label: '关闭 (0)' },
+  { value: 15, label: '15 分钟' },
+  { value: 30, label: '30 分钟' },
+  { value: 60, label: '60 分钟' },
+];
+
+const WAKELOCK_MODE_OPTIONS: { value: 'auto' | 'always' | 'off'; label: string }[] = [
+  { value: 'auto', label: '自动按需 (auto)' },
+  { value: 'always', label: '常驻 (always)' },
+  { value: 'off', label: '关闭 (off)' },
 ];
 
 export const NetworkPage: React.FC<NetworkPageProps> = ({
@@ -39,10 +52,24 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
   const [proxyPass, setProxyPass] = useState('');
   const [authEdited, setAuthEdited] = useState(false);
 
+  const isPlugin = data.hostCapabilities?.kind === 'st-server-plugin';
+  const supportsTray = data.hostCapabilities ? data.hostCapabilities.supportsTray : true;
+  const keepalive = data.hostCapabilities?.keepalive ?? null;
+  const wakeLockStatus = keepalive?.wakeLockStatus;
+  const wakeLockSupported = Boolean(
+    wakeLockStatus?.supported ?? data.hostCapabilities?.wakeLockSupported
+  );
+  const isTermux = Boolean(data.hostCapabilities?.isTermux);
+
   const [minTray, setMinTray] = useState(data.appSettings.minimizeToTray);
   const [closeTray, setCloseTray] = useState(data.appSettings.closeToTray);
   const [autoStart, setAutoStart] = useState(data.appSettings.autoStartEnabled);
-  const [autoService, setAutoService] = useState(data.appSettings.autoStartService);
+  const [autoService, setAutoService] = useState(
+    keepalive?.autoStartService ?? data.appSettings.autoStartService
+  );
+  const [lazyWake, setLazyWake] = useState(keepalive?.lazyWakeEnabled ?? true);
+  const [idleSleep, setIdleSleep] = useState(keepalive?.idleSleepMinutes ?? 0);
+  const [wakeLockMode, setWakeLockMode] = useState(keepalive?.wakeLockMode || 'auto');
 
   const [testingProxy, setTestingProxy] = useState(false);
   const [proxyTestMsg, setProxyTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -55,8 +82,16 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
     setMinTray(data.appSettings.minimizeToTray);
     setCloseTray(data.appSettings.closeToTray);
     setAutoStart(data.appSettings.autoStartEnabled);
-    setAutoService(data.appSettings.autoStartService);
-  }, [data.appSettings]);
+    setAutoService(data.hostCapabilities?.keepalive?.autoStartService ?? data.appSettings.autoStartService);
+  }, [data.appSettings, data.hostCapabilities?.keepalive?.autoStartService]);
+
+  useEffect(() => {
+    if (!keepalive) return;
+    setAutoService(Boolean(keepalive.autoStartService));
+    setLazyWake(Boolean(keepalive.lazyWakeEnabled));
+    setIdleSleep(Number(keepalive.idleSleepMinutes ?? 0));
+    setWakeLockMode(keepalive.wakeLockMode || 'auto');
+  }, [keepalive]);
 
   useEffect(() => {
     setProxyMode(data.proxy.mode || 'system');
@@ -184,6 +219,29 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
     }
   };
 
+  const handleUpdateKeepalive = async (patch: Partial<PluginKeepaliveSettings>) => {
+    if (patch.autoStartService !== undefined) setAutoService(patch.autoStartService);
+    if (patch.lazyWakeEnabled !== undefined) setLazyWake(patch.lazyWakeEnabled);
+    if (patch.idleSleepMinutes !== undefined) setIdleSleep(patch.idleSleepMinutes);
+    if (patch.wakeLockMode !== undefined) setWakeLockMode(patch.wakeLockMode);
+
+    const res = await host.updatePluginKeepalive(patch);
+    if (!res.ok) {
+      onNotify(res.error || '更新服务托管与保活设置失败。', 'error');
+      await onRefreshAll();
+      return;
+    }
+    if (res.result) {
+      setAutoService(Boolean(res.result.autoStartService));
+      setLazyWake(Boolean(res.result.lazyWakeEnabled));
+      setIdleSleep(Number(res.result.idleSleepMinutes ?? 0));
+      setWakeLockMode(res.result.wakeLockMode || 'auto');
+    }
+    onGleam();
+    onNotify('服务托管与移动端保活设置已保存。', 'ok');
+    await onRefreshAll();
+  };
+
   return (
     <div>
       <header className="mb-masthead">
@@ -193,11 +251,15 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
             <span className="mb-eyebrow-sep">//</span>
             <span>导管拓扑</span>
             <span className="mb-eyebrow-sep">·</span>
-            <span className="mb-eyebrow-sub">环回监听 · 代理 · 调度队列</span>
+            <span className="mb-eyebrow-sub">
+              {supportsTray ? '环回监听 · 代理 · 调度队列' : '环回监听 · 代理 · 托管与保活'}
+            </span>
           </div>
-          <h1 className="mb-page-title">网络与桌面设置</h1>
+          <h1 className="mb-page-title">{supportsTray ? '网络与桌面设置' : '网络与保活设置'}</h1>
           <p className="mb-page-subtitle">
-            配置严格环回监听端口、有界 FIFO 调度队列、加密上游代理以及 Windows 托盘与开机自启行为。
+            {supportsTray
+              ? '配置严格环回监听端口、有界 FIFO 调度队列、加密上游代理以及 Windows 托盘与开机自启行为。'
+              : '配置严格环回监听端口、有界 FIFO 调度队列、AES-256-GCM 加密上游代理以及服务托管与移动端保活策略。'}
           </p>
         </div>
         <div className="mb-masthead-glyph">
@@ -404,7 +466,9 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
               </div>
 
               <div className="mb-cell mb-field">
-                <label className="mb-label" htmlFor="cfg-proxy-pass">代理密码（DPAPI 加密）</label>
+                <label className="mb-label" htmlFor="cfg-proxy-pass">
+                  {isPlugin ? '代理密码（AES-256-GCM 加密）' : '代理密码（DPAPI 加密）'}
+                </label>
                 <input
                   id="cfg-proxy-pass"
                   type="password"
@@ -420,9 +484,13 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
             </div>
           ) : (
             <div className="mb-banner">
-              {proxyMode === 'system'
-                ? '当前自动读取 Windows 系统代理（支持 TUN 与代理软件切换，出口地区变化时自动自愈）。'
-                : '当前使用直连模式，忽略 Windows 系统代理设置。'}
+              {isPlugin
+                ? proxyMode === 'system'
+                  ? '当前自动读取系统/环境变量代理（TUN 模式直通，支持代理软件切换与出口地区自愈）。'
+                  : '当前使用直连模式，忽略系统/环境变量代理设置。'
+                : proxyMode === 'system'
+                  ? '当前自动读取 Windows 系统代理（支持 TUN 与代理软件切换，出口地区变化时自动自愈）。'
+                  : '当前使用直连模式，忽略 Windows 系统代理设置。'}
             </div>
           )}
 
@@ -434,65 +502,172 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
         </div>
       </section>
 
-      {/* Section 3: Windows Desktop Tray & Autostart */}
-      <section className="mb-section">
-        <div className="mb-section-head">
-          <div className="mb-section-title-group">
-            <span className="mb-section-code">04.C</span>
-            <h2 className="mb-section-title">Windows 系统托盘与启动行为</h2>
-          </div>
-        </div>
-
-        <div>
-          <div className="mb-switch-row">
-            <div className="mb-switch-copy">
-              <span className="mb-switch-title">最小化时隐藏到系统托盘</span>
-              <span className="mb-switch-desc">点击最小化按钮后收起到通知区域，双击托盘图标可恢复主窗口。</span>
+      {/* Section 3: Windows Desktop Tray & Autostart OR ST Plugin Keepalive */}
+      {supportsTray ? (
+        <section className="mb-section">
+          <div className="mb-section-head">
+            <div className="mb-section-title-group">
+              <span className="mb-section-code">04.C</span>
+              <h2 className="mb-section-title">Windows 系统托盘与启动行为</h2>
             </div>
-            <MechanicalSwitch
-              checked={minTray}
-              label="最小化时隐藏到系统托盘"
-              onChange={(v) => void handleToggleBg({ minimizeToTray: v })}
+          </div>
+
+          <div>
+            <div className="mb-switch-row">
+              <div className="mb-switch-copy">
+                <span className="mb-switch-title">最小化时隐藏到系统托盘</span>
+                <span className="mb-switch-desc">点击最小化按钮后收起到通知区域，双击托盘图标可恢复主窗口。</span>
+              </div>
+              <MechanicalSwitch
+                checked={minTray}
+                label="最小化时隐藏到系统托盘"
+                onChange={(v) => void handleToggleBg({ minimizeToTray: v })}
+              />
+            </div>
+
+            <div className="mb-switch-row">
+              <div className="mb-switch-copy">
+                <span className="mb-switch-title">关闭窗口时保持后台服务运行</span>
+                <span className="mb-switch-desc">点击窗口关闭按钮仅隐藏到托盘，不影响酒馆长时聊天；右键托盘可完全退出。</span>
+              </div>
+              <MechanicalSwitch
+                checked={closeTray}
+                label="关闭窗口时保持后台服务运行"
+                onChange={(v) => void handleToggleBg({ closeToTray: v })}
+              />
+            </div>
+
+            <div className="mb-switch-row">
+              <div className="mb-switch-copy">
+                <span className="mb-switch-title">登录 Windows 时自动启动（当前用户）</span>
+                <span className="mb-switch-desc">写入当前用户 HKCU 启动项，无需管理员权限。</span>
+              </div>
+              <MechanicalSwitch
+                checked={autoStart}
+                label="开机自动启动"
+                onChange={(v) => void handleToggleBg({ autoStartEnabled: v })}
+              />
+            </div>
+
+            <div className="mb-switch-row">
+              <div className="mb-switch-copy">
+                <span className="mb-switch-title">开机自启后自动运行本地服务</span>
+                <span className="mb-switch-desc">随系统自启拉起后立即自动启动 127.0.0.1 环回服务并恢复活动账户。</span>
+              </div>
+              <MechanicalSwitch
+                checked={autoService}
+                label="开机启动后自动运行本地服务"
+                onChange={(v) => void handleToggleBg({ autoStartService: v })}
+              />
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section className="mb-section">
+          <div className="mb-section-head">
+            <div className="mb-section-title-group">
+              <span className="mb-section-code">04.C</span>
+              <h2 className="mb-section-title">服务托管与移动端保活</h2>
+            </div>
+            <StatusBadge
+              label={
+                wakeLockSupported
+                  ? wakeLockStatus?.held
+                    ? 'WakeLock 已持有'
+                    : '已检测到 termux-wake-lock'
+                  : '未检测到 termux-wake-lock'
+              }
+              tone={wakeLockSupported ? (wakeLockStatus?.held ? 'ok' : 'brand') : 'idle'}
             />
           </div>
 
-          <div className="mb-switch-row">
-            <div className="mb-switch-copy">
-              <span className="mb-switch-title">关闭窗口时保持后台服务运行</span>
-              <span className="mb-switch-desc">点击窗口关闭按钮仅隐藏到托盘，不影响酒馆长时聊天；右键托盘可完全退出。</span>
-            </div>
-            <MechanicalSwitch
-              checked={closeTray}
-              label="关闭窗口时保持后台服务运行"
-              onChange={(v) => void handleToggleBg({ closeToTray: v })}
-            />
-          </div>
+          <div className="mb-col" style={{ gap: 14 }}>
+            <div>
+              <div className="mb-switch-row">
+                <div className="mb-switch-copy">
+                  <span className="mb-switch-title">随 SillyTavern 启动自动运行服务</span>
+                  <span className="mb-switch-desc">
+                    SillyTavern 启动并加载插件后在后台非阻塞拉起核心引擎（需已安装对应平台引擎）。
+                  </span>
+                </div>
+                <MechanicalSwitch
+                  checked={autoService}
+                  label="随 SillyTavern 启动自动运行服务"
+                  onChange={(v) => void handleUpdateKeepalive({ autoStartService: v })}
+                />
+              </div>
 
-          <div className="mb-switch-row">
-            <div className="mb-switch-copy">
-              <span className="mb-switch-title">登录 Windows 时自动启动（当前用户）</span>
-              <span className="mb-switch-desc">写入当前用户 HKCU 启动项，无需管理员权限。</span>
+              <div className="mb-switch-row">
+                <div className="mb-switch-copy">
+                  <span className="mb-switch-title">请求自动懒唤醒（防后台被杀断联）</span>
+                  <span className="mb-switch-desc">
+                    当核心引擎休眠或被手机系统回收退出后，酒馆发来已认证请求时自动唤醒并无缝转发。
+                  </span>
+                </div>
+                <MechanicalSwitch
+                  checked={lazyWake}
+                  label="请求自动懒唤醒（防后台被杀断联）"
+                  onChange={(v) => void handleUpdateKeepalive({ lazyWakeEnabled: v })}
+                />
+              </div>
             </div>
-            <MechanicalSwitch
-              checked={autoStart}
-              label="开机自动启动"
-              onChange={(v) => void handleToggleBg({ autoStartEnabled: v })}
-            />
-          </div>
 
-          <div className="mb-switch-row">
-            <div className="mb-switch-copy">
-              <span className="mb-switch-title">开机自启后自动运行本地服务</span>
-              <span className="mb-switch-desc">随系统自启拉起后立即自动启动 127.0.0.1 环回服务并恢复活动账户。</span>
+            <div className="mb-grid-2">
+              <div className="mb-cell mb-field">
+                <div className="mb-label">
+                  <span>空闲自动休眠释放内存</span>
+                  <span className="mb-label-hint">{idleSleep > 0 ? `${idleSleep} 分钟` : '已关闭'}</span>
+                </div>
+                <div className="mb-segment" role="group" aria-label="空闲自动休眠释放内存">
+                  {IDLE_SLEEP_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className="mb-segment-btn"
+                      aria-pressed={idleSleep === opt.value}
+                      onClick={() => void handleUpdateKeepalive({ idleSleepMinutes: opt.value })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="mb-muted" style={{ fontSize: 11.5 }}>
+                  无活跃请求超过设定时长后自动停止核心进程释放内存，仅保留轻量环回网关监听。
+                </span>
+              </div>
+
+              <div className="mb-cell mb-field">
+                <div className="mb-label">
+                  <span>Termux WakeLock 策略</span>
+                  <span className="mb-label-hint">
+                    {wakeLockSupported ? 'termux-wake-lock 可用' : '仅 Termux 生效'}
+                  </span>
+                </div>
+                <div className="mb-segment" role="group" aria-label="Termux WakeLock 策略">
+                  {WAKELOCK_MODE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className="mb-segment-btn"
+                      aria-pressed={wakeLockMode === opt.value}
+                      onClick={() => void handleUpdateKeepalive({ wakeLockMode: opt.value })}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="mb-muted" style={{ fontSize: 11.5 }}>
+                  {wakeLockSupported
+                    ? `已检测到 termux-wake-lock${wakeLockStatus?.held ? `（当前已持有，活跃请求 ${wakeLockStatus.activeRequests}）` : '（当前空闲未持有）'}。`
+                    : isTermux
+                      ? '当前为 Termux 环境，但未检测到 termux-wake-lock 命令（安装 termux-api 后生效，当前保存不会报错）。'
+                      : `当前平台（${data.hostCapabilities?.osLabel || data.hostCapabilities?.platformId || '非 Termux'}）未检测到 termux-wake-lock，仅在 Android Termux 生效（当前为只读兼容提示，不影响运行）。`}
+                </span>
+              </div>
             </div>
-            <MechanicalSwitch
-              checked={autoService}
-              label="开机启动后自动运行本地服务"
-              onChange={(v) => void handleToggleBg({ autoStartService: v })}
-            />
           </div>
-        </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 };

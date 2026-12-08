@@ -190,6 +190,29 @@
   background: color-mix(in srgb, currentColor 5%, transparent);
 }
 
+#ais-companion-settings .ais-mb-mode-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+#ais-companion-settings .ais-mb-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.42rem;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--ais-mist) 42%, transparent);
+  background: color-mix(in srgb, var(--ais-sugilite) 18%, transparent);
+  color: inherit;
+  font-family: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+  font-size: 0.7rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
 #ais-companion-settings code.ais-mb-code {
   display: block;
   padding: 0;
@@ -260,6 +283,7 @@
   font-size: 0.78rem;
   font-weight: 500;
   line-height: 1.2;
+  text-align: center;
   text-decoration: none;
   cursor: pointer;
   transition:
@@ -291,13 +315,16 @@
   cursor: not-allowed;
 }
 
-#ais-companion-settings button.ais-mb-btn--primary {
+#ais-companion-settings button.ais-mb-btn--primary,
+#ais-companion-settings a.ais-mb-btn--primary,
+#ais-companion-settings a.ais-mb-btn--primary:visited {
   background: var(--ais-sugilite);
   border-color: color-mix(in srgb, var(--ais-mist) 52%, transparent);
   color: #F4F1F7;
 }
 
-#ais-companion-settings button.ais-mb-btn--primary:hover:not(:disabled) {
+#ais-companion-settings button.ais-mb-btn--primary:hover:not(:disabled),
+#ais-companion-settings a.ais-mb-btn--primary:hover {
   background: var(--ais-sugilite-hover);
   border-color: var(--ais-mist);
 }

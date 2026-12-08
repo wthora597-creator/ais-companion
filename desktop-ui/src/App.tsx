@@ -3,6 +3,7 @@ import { host } from './bridge/host';
 import type {
   BootstrapPayload,
   ControlEventMessage,
+  EngineStatusSnapshot,
   HealthSnapshot,
   ModelRecord,
   PageId,
@@ -87,7 +88,10 @@ export const App: React.FC = () => {
     const res = await host.bootstrap();
     setBusy(false);
     if (!res.ok || !res.result) {
-      setBootError(res.error || '无法初始化本地桌面控制器。');
+      setBootError(
+        res.error ||
+          (host.isServerPlugin ? '无法连接 SillyTavern 插件控制接口。' : '无法初始化本地桌面控制器。')
+      );
       return;
     }
     setBootError('');
@@ -129,8 +133,54 @@ export const App: React.FC = () => {
       const skipped = lastSeqRef.current > 0 && evt.seq > lastSeqRef.current + 1;
       if (evt.seq > 0) lastSeqRef.current = evt.seq;
 
-      if (evt.type === 'events_overflow' || skipped) {
+      if (evt.type === 'events_overflow') {
+        lastSeqRef.current = 0;
         void refreshAll();
+        return;
+      }
+
+      if (skipped) {
+        void refreshAll();
+        return;
+      }
+
+      if (evt.type === 'engine_state_changed') {
+        const p = evt.payload as Partial<EngineStatusSnapshot> | null;
+        if (p && typeof p === 'object') {
+          setData((prev) => {
+            if (!prev?.hostCapabilities) return prev;
+            const prevEngine = prev.hostCapabilities.engine;
+            const mergedEngine: EngineStatusSnapshot = {
+              platformId: p.platformId !== undefined ? p.platformId : (prevEngine?.platformId ?? null),
+              supported: p.supported ?? prevEngine?.supported ?? false,
+              installed: p.installed ?? prevEngine?.installed ?? false,
+              source: p.source ?? prevEngine?.source ?? 'none',
+              binaryPath: p.binaryPath ?? prevEngine?.binaryPath ?? '',
+              expectedBinaryName: p.expectedBinaryName ?? prevEngine?.expectedBinaryName ?? '',
+              manualBinDir: p.manualBinDir ?? prevEngine?.manualBinDir ?? '',
+              version: p.version ?? prevEngine?.version ?? '',
+              releaseTag: p.releaseTag ?? prevEngine?.releaseTag,
+              assetName: p.assetName ?? prevEngine?.assetName,
+              downloadState: p.downloadState ?? prevEngine?.downloadState ?? 'idle',
+              bytesDownloaded: p.bytesDownloaded ?? prevEngine?.bytesDownloaded,
+              totalBytes: p.totalBytes ?? prevEngine?.totalBytes,
+              progressPercent: p.progressPercent ?? prevEngine?.progressPercent,
+              verifiedSha256: p.verifiedSha256 ?? prevEngine?.verifiedSha256,
+              errorCode: p.errorCode ?? '',
+              error: p.error ?? '',
+            };
+            return {
+              ...prev,
+              hostCapabilities: {
+                ...prev.hostCapabilities,
+                engine: mergedEngine,
+              },
+            };
+          });
+          if (p.downloadState === 'ready' || p.installed) {
+            triggerGleam();
+          }
+        }
         return;
       }
 
@@ -199,12 +249,21 @@ export const App: React.FC = () => {
         <div className="mb-col" style={{ alignItems: 'center', gap: 14, maxWidth: 420, textAlign: 'center' }}>
           <BionicGlyph id="brandMark" size={44} />
           <div style={{ fontSize: 15, fontWeight: 500 }}>
-            {bootError ? '本地桌面宿主未就绪' : '正在连接 AIS 本地伴侣…'}
+            {bootError
+              ? host.isServerPlugin
+                ? 'ST 服务端插件未就绪'
+                : '本地桌面宿主未就绪'
+              : '正在连接 AIS 本地伴侣…'}
           </div>
           {bootError && (
-            <div className="mb-banner mb-banner--error" style={{ textAlign: 'left' }}>
-              {bootError}
-            </div>
+            <>
+              <div className="mb-banner mb-banner--error" style={{ textAlign: 'left' }}>
+                {bootError}
+              </div>
+              <button type="button" className="mb-btn mb-btn--sm" disabled={busy} onClick={() => void refreshAll()}>
+                重新连接
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -215,6 +274,11 @@ export const App: React.FC = () => {
   const svcMeta = serviceStateMeta(svcState);
   const endpoint = data.serviceStatus.base_url || `http://127.0.0.1:${data.appSettings.listenPort}/v1`;
   const hasReauth = svcState === 'reauth_required' || data.serviceStatus.account?.state === 'expired';
+  const isServerPlugin = data.hostCapabilities?.kind === 'st-server-plugin';
+  const supportsAppUpdater = data.hostCapabilities ? data.hostCapabilities.supportsAppUpdater : true;
+  const brandMeta = isServerPlugin
+    ? `ST 服务端插件 · ${data.hostCapabilities?.platformId || data.hostCapabilities?.osLabel || 'plugin'}`
+    : `v${data.version} · 本机中继`;
 
   return (
     <div className="mb-shell">
@@ -226,7 +290,9 @@ export const App: React.FC = () => {
           </div>
           <div className="mb-brand-copy">
             <div className="mb-brand-title">AIS 本地伴侣</div>
-            <div className="mb-brand-meta">v{data.version} · 本机中继</div>
+            <div className="mb-brand-meta" title={brandMeta}>
+              {brandMeta}
+            </div>
           </div>
         </div>
 
@@ -238,7 +304,7 @@ export const App: React.FC = () => {
               else if (data.accounts.length > 0) badge = { text: String(data.accounts.length) };
             } else if (item.id === 'models' && models.length > 0) {
               badge = { text: String(models.filter((m) => !m.hidden).length) };
-            } else if (item.id === 'diagnostics' && updateStatus?.info?.update_available) {
+            } else if (item.id === 'diagnostics' && supportsAppUpdater && updateStatus?.info?.update_available) {
               badge = { text: '新版', tone: 'warn' };
             }
 

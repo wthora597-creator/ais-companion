@@ -1,0 +1,43 @@
+{
+  "version": "1.1.0",
+  "releaseRepo": "wthora597-creator/ais-companion",
+  "releaseTag": "v1.1.0",
+  "checksumsAsset": "SHA256SUMS-1.1.0",
+  "platforms": {
+    "android-arm64": {
+      "binaryName": "ais-service-android-arm64",
+      "assetName": "ais-service-android-arm64-1.1.0.gz",
+      "sha256": "0ffd6226c6b87619b869c250f5a2a067d942751adef9cca7bc13d62361fe8c92"
+    },
+    "android-x86_64": {
+      "binaryName": "ais-service-android-x86_64",
+      "assetName": "ais-service-android-x86_64-1.1.0.gz",
+      "sha256": ""
+    },
+    "windows-amd64": {
+      "binaryName": "ais-service-windows-amd64.exe",
+      "assetName": "ais-service-windows-amd64-1.1.0.gz",
+      "sha256": "0bcbec139b2c17ce8fc6a23635cb968eaa3f833d70134586ca30cecab738f70f"
+    },
+    "linux-amd64": {
+      "binaryName": "ais-service-linux-amd64",
+      "assetName": "ais-service-linux-amd64-1.1.0.gz",
+      "sha256": "1503c4642aba5135a1a70c80711f27ad1d6bcf606d786ea0f4d01f68789af958"
+    },
+    "linux-arm64": {
+      "binaryName": "ais-service-linux-arm64",
+      "assetName": "ais-service-linux-arm64-1.1.0.gz",
+      "sha256": ""
+    },
+    "darwin-arm64": {
+      "binaryName": "ais-service-darwin-arm64",
+      "assetName": "ais-service-darwin-arm64-1.1.0.gz",
+      "sha256": ""
+    },
+    "darwin-amd64": {
+      "binaryName": "ais-service-darwin-amd64",
+      "assetName": "ais-service-darwin-amd64-1.1.0.gz",
+      "sha256": ""
+    }
+  }
+}

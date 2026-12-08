@@ -6,6 +6,7 @@ import {
   IconCheck,
   IconChevron,
   IconCopy,
+  IconDownload,
   IconEye,
   IconEyeOff,
   IconGlobe,
@@ -18,8 +19,10 @@ import {
 import {
   Modal,
   StatusBadge,
+  type StatusTone,
   accountStateMeta,
   envSourceLabel,
+  formatBytes,
   formatDurationMs,
   serviceStateMeta,
 } from '../components/Primitives';
@@ -68,6 +71,19 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const env = data.diagnostics.account_environment;
   const queue = data.serviceStatus.queue ?? data.diagnostics.queue;
   const endpoint = data.serviceStatus.base_url || `http://127.0.0.1:${data.appSettings.listenPort}/v1`;
+  const isPlugin = data.hostCapabilities?.kind === 'st-server-plugin';
+  const engine = isPlugin ? (data.hostCapabilities?.engine ?? null) : null;
+  const engineInstalled = isPlugin ? Boolean(engine?.installed) : true;
+  const engineState = engine?.downloadState || 'idle';
+  const engineDownloading = engineState === 'downloading' || engineState === 'verifying';
+  const showEngineCard =
+    isPlugin &&
+    (!engine?.installed ||
+      engineState === 'downloading' ||
+      engineState === 'verifying' ||
+      (engineState === 'failed' && !engine?.installed));
+  const gatewayError =
+    isPlugin && data.hostCapabilities?.gatewayListening === false ? data.hostCapabilities?.gatewayError : null;
 
   const [endpointCopied, setEndpointCopied] = useState(false);
   const [pairingVisible, setPairingVisible] = useState(false);
@@ -76,6 +92,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const [confirmForget, setConfirmForget] = useState(false);
   const [offlineOpen, setOfflineOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
+  const [engineBusy, setEngineBusy] = useState(false);
 
   useEffect(() => {
     if (clipSeconds <= 0) return;
@@ -140,9 +157,61 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     if (res.ok) {
       setClipSeconds(res.result?.expiresInSec ?? 60);
       onGleam();
-      onNotify('配对密钥已安全复制（已排除云剪贴板，60 秒后自动清空）。', 'ok');
+      onNotify(
+        isPlugin
+          ? '配对密钥已复制（60 秒后将在浏览器处于前台时尝试自动清空）。'
+          : '配对密钥已安全复制（已排除云剪贴板，60 秒后自动清空）。',
+        'ok'
+      );
     } else {
       onNotify(res.error || '无法读取配对密钥。', 'error');
+    }
+  };
+
+  const handleDownloadEngine = async () => {
+    setEngineBusy(true);
+    const res = await host.downloadEngine();
+    setEngineBusy(false);
+    if (res.ok) {
+      onGleam();
+      onNotify('原生核心引擎下载并校验完成，现在可以启动服务。', 'ok');
+      await onRefreshAll();
+    } else if (res.error_code === 'cancelled') {
+      onNotify('已取消原生核心引擎下载。', 'brand');
+      await onRefreshAll();
+    } else {
+      onNotify(res.error || '核心引擎下载失败，请检查网络或代理设置后重试。', 'error');
+      await onRefreshAll();
+    }
+  };
+
+  const handleCancelEngineDownload = async () => {
+    const res = await host.cancelEngineDownload();
+    if (res.ok) {
+      onNotify(res.result?.cancelled ? '已请求取消引擎下载。' : '当前无进行中的下载任务。', 'brand');
+      await onRefreshAll();
+    } else {
+      onNotify(res.error || '取消引擎下载失败。', 'error');
+    }
+  };
+
+  const handleRescanEngine = async () => {
+    setEngineBusy(true);
+    const res = await host.rescanEngine();
+    setEngineBusy(false);
+    if (res.ok) {
+      if (res.result?.installed) {
+        onGleam();
+        onNotify('已检测到原生核心引擎，现在可以启动服务。', 'ok');
+      } else {
+        onNotify(
+          `尚未检测到 ${engine?.expectedBinaryName || 'ais-service'}，请确认文件已放入指定目录。`,
+          'brand'
+        );
+      }
+      await onRefreshAll();
+    } else {
+      onNotify(res.error || '重新扫描核心引擎失败。', 'error');
     }
   };
 
@@ -223,6 +292,24 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     cleared: '尚未创建本地测试会话。离线模型 ais-offline 可直接用于连通性自检。',
   };
 
+  const engineBadgeMeta: { label: string; tone: StatusTone } =
+    engineState === 'downloading'
+      ? { label: `下载中 ${engine?.progressPercent ?? 0}%`, tone: 'brand' }
+      : engineState === 'verifying'
+        ? { label: 'SHA-256 校验中', tone: 'warn' }
+        : engineState === 'failed'
+          ? { label: '下载失败', tone: 'error' }
+          : engineState === 'cancelled'
+            ? { label: '已取消', tone: 'idle' }
+            : engine && !engine.supported
+              ? { label: '需手动提供', tone: 'warn' }
+              : engineInstalled
+                ? { label: '已就绪', tone: 'ok' }
+                : { label: '未安装', tone: 'warn' };
+
+  const detectedPlatformLabel = engine?.platformId || data.hostCapabilities?.platformId || '未识别平台';
+  const expectedBinaryName = engine?.expectedBinaryName || 'ais-service';
+
   return (
     <div>
       {/* Editorial Asymmetric Masthead */}
@@ -234,18 +321,167 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <span>根脉枢纽</span>
             <span className="mb-eyebrow-sep">·</span>
             <span className="mb-eyebrow-sub">
-              v{data.version} · {data.diagnostics.core_version ? data.diagnostics.core_version.split('/')[0].trim() : '本机环回'}
+              v{data.version} · {data.diagnostics.core_version ? data.diagnostics.core_version.split('/')[0].trim() : isPlugin ? detectedPlatformLabel : '本机环回'}
             </span>
           </div>
           <h1 className="mb-page-title">本机中继枢纽</h1>
           <p className="mb-page-subtitle">
-            在同设备环回地址提供 OpenAI 兼容接口，凭据仅以 Windows DPAPI 加密留存本机。
+            {isPlugin
+              ? '由 SillyTavern 服务端插件托管 127.0.0.1 环回 OpenAI 兼容接口，凭据以 AES-256-GCM 加密保存于本机数据目录。'
+              : '在同设备环回地址提供 OpenAI 兼容接口，凭据仅以 Windows DPAPI 加密留存本机。'}
           </p>
         </div>
         <div className="mb-masthead-glyph">
           <BionicGlyph id="overview" size={96} gleamKey={gleamKey} statusColor={nodeColor} />
         </div>
       </header>
+
+      {/* Engine Onboarding Card (ST Server Plugin Mode) */}
+      {showEngineCard && (
+        <section className="mb-section" aria-label="原生核心引擎引导">
+          <div className="mb-section-head">
+            <div className="mb-section-title-group">
+              <span className="mb-section-code">01.0</span>
+              <h2 className="mb-section-title">原生核心引擎管理</h2>
+            </div>
+            <span className="mb-section-note">
+              {data.hostCapabilities?.osLabel || detectedPlatformLabel}
+            </span>
+          </div>
+
+          <div className="mb-control-bench">
+            <div className="mb-bench-left" style={{ gap: 8 }}>
+              <div className="mb-bench-title-row">
+                <StatusBadge label={engineBadgeMeta.label} tone={engineBadgeMeta.tone} />
+                <span className="mb-bench-headline">
+                  {engineState === 'downloading'
+                    ? '正在下载原生核心引擎…'
+                    : engineState === 'verifying'
+                      ? '正在校验 SHA-256 并解压引擎…'
+                      : engineState === 'failed'
+                        ? '原生核心引擎下载失败'
+                        : '需要安装原生核心引擎后方可启动服务'}
+                </span>
+              </div>
+
+              <div className="mb-row" style={{ gap: 6 }}>
+                <span className="mb-tag mb-tag--brand">平台 {detectedPlatformLabel}</span>
+                <span className="mb-tag">文件名 {expectedBinaryName}</span>
+                {engine?.version && <span className="mb-tag">v{engine.version}</span>}
+              </div>
+
+              <div className="mb-bench-desc">
+                {engine && !engine.supported
+                  ? '当前系统架构暂不在预编译发行清单中，请手动放置自行编译的核心二进制文件或设置 AIS_SERVICE_BINARY 环境变量后点击重新扫描。'
+                  : '点击一键下载将经当前插件代理拉取官方发行包，并强制执行 SHA-256 完整性校验与原子落盘。'}
+              </div>
+
+              {engineDownloading && (
+                <div className="mb-col" style={{ gap: 5, marginTop: 2 }}>
+                  <div className="mb-row-between" style={{ fontSize: 11.5 }}>
+                    <span className="mb-muted">
+                      {engineState === 'verifying'
+                        ? 'SHA-256 完整性校验与解压中…'
+                        : engine?.totalBytes && engine.totalBytes > 0
+                          ? `已下载 ${formatBytes(engine.bytesDownloaded)} / ${formatBytes(engine.totalBytes)}`
+                          : engine?.bytesDownloaded && engine.bytesDownloaded > 0
+                            ? `已下载 ${formatBytes(engine.bytesDownloaded)}`
+                            : '正在连接发行源并校验清单…'}
+                    </span>
+                    <span className="mb-mono mb-muted">
+                      {engineState === 'verifying' ? '100%' : `${engine?.progressPercent ?? 0}%`}
+                    </span>
+                  </div>
+                  <div className="mb-progress-track" aria-label="引擎下载进度">
+                    <div
+                      className="mb-progress-fill"
+                      style={{
+                        width: `${engineState === 'verifying' ? 100 : (engine?.progressPercent ?? 0)}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="mb-bench-actions">
+              {engineDownloading ? (
+                <button
+                  type="button"
+                  className="mb-btn mb-btn--danger"
+                  onClick={() => void handleCancelEngineDownload()}
+                >
+                  取消下载
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="mb-btn mb-btn--primary"
+                    disabled={engineBusy || !engine?.supported}
+                    onClick={() => void handleDownloadEngine()}
+                  >
+                    <IconDownload size={14} />
+                    <span>{engineState === 'failed' ? '重试下载原生引擎' : '下载原生引擎'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mb-btn mb-btn--ghost"
+                    disabled={engineBusy}
+                    onClick={() => void handleRescanEngine()}
+                  >
+                    <IconRefresh size={14} />
+                    <span>重新扫描</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {(engineState === 'failed' || (engineState !== 'cancelled' && Boolean(engine?.error))) &&
+            !engine?.installed && (
+            <div className="mb-banner mb-banner--error" style={{ marginTop: 12 }}>
+              <div>
+                <strong>{engine?.errorCode ? `错误 (${engine.errorCode})：` : '下载异常：'}</strong>
+                {engine?.error || '未能完成核心引擎下载或校验。'}
+              </div>
+              <button
+                type="button"
+                className="mb-btn mb-btn--ghost mb-btn--sm"
+                onClick={() => onNavigate('network')}
+              >
+                检查代理
+              </button>
+            </div>
+          )}
+
+          {engine?.manualBinDir && (
+            <div className="mb-col" style={{ gap: 6, marginTop: 12 }}>
+              <div className="mb-label">
+                <span>离线手动放置路径</span>
+                <span className="mb-label-hint">预期文件名：{expectedBinaryName}</span>
+              </div>
+              <div className="mb-slot">
+                <span className="mb-slot-code" title={engine.manualBinDir}>
+                  {engine.manualBinDir}
+                </span>
+                <button
+                  type="button"
+                  className="mb-btn mb-btn--ghost mb-btn--sm"
+                  disabled={engineBusy || engineDownloading}
+                  onClick={() => void handleRescanEngine()}
+                >
+                  <IconRefresh size={12} />
+                  <span>重新扫描</span>
+                </button>
+              </div>
+              <span className="mb-muted" style={{ fontSize: 12 }}>
+                可将对应平台的 <span className="mb-mono">{expectedBinaryName}</span> 手动放入上方目录（或通过环境变量 <span className="mb-mono">AIS_SERVICE_BINARY</span> 指定路径）后点击「重新扫描」。
+              </span>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Primary Service Control Bench */}
       <section className="mb-section">
@@ -261,7 +497,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     : meta.label}
               </span>
             </div>
-            <div className="mb-bench-desc">{meta.detail}</div>
+            <div className="mb-bench-desc">
+              {isPlugin && !engineInstalled
+                ? `尚未安装适用于 ${detectedPlatformLabel} 的原生核心引擎，请先在上方点击「下载原生引擎」或手动放置 ${expectedBinaryName} 后再启动服务。`
+                : data.serviceStatus.sleeping
+                  ? '核心引擎当前已进入空闲休眠以释放内存；开启请求自动懒唤醒后，酒馆发来新请求会自动唤醒。'
+                  : meta.detail}
+            </div>
           </div>
 
           <div className="mb-bench-actions">
@@ -269,7 +511,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               <button
                 type="button"
                 className="mb-btn mb-btn--primary mb-btn--lg"
-                disabled={isTransitioning || actionBusy || busy}
+                disabled={isTransitioning || actionBusy || busy || (isPlugin && !engineInstalled)}
+                title={isPlugin && !engineInstalled ? '请先安装当前平台的原生核心引擎' : undefined}
                 onClick={handleStart}
               >
                 <IconPlay size={14} />
@@ -358,6 +601,22 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           </div>
         </div>
 
+        {gatewayError && (
+          <div className="mb-banner mb-banner--error" style={{ marginTop: 14 }}>
+            <div>
+              <strong>本地环回网关未监听（{gatewayError.code}）：</strong>
+              {gatewayError.message || '当前配置的 127.0.0.1 监听端口已被占用，请在网络设置中更换可用端口。'}
+            </div>
+            <button
+              type="button"
+              className="mb-btn mb-btn--ghost mb-btn--sm"
+              onClick={() => onNavigate('network')}
+            >
+              修改端口
+            </button>
+          </div>
+        )}
+
         {deviceBound && (
           <div className="mb-banner mb-banner--warn" style={{ marginTop: 14 }}>
             <div>
@@ -428,7 +687,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <div className="mb-label">
               <span>本机配对密钥（API Key）</span>
               <span className="mb-label-hint">
-                {clipSeconds > 0 ? `剪贴板 ${clipSeconds}s 后清空` : 'DPAPI 加密保存'}
+                {clipSeconds > 0
+                  ? `剪贴板 ${clipSeconds}s 后清空`
+                  : isPlugin
+                    ? 'AES-256-GCM 加密保存'
+                    : 'DPAPI 加密保存'}
               </span>
             </div>
             <div className="mb-slot">
@@ -538,7 +801,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         }
       >
         <p style={{ margin: 0, color: 'var(--mb-ink-secondary)', fontSize: 13 }}>
-          将立即停止本地服务、清除剪贴板中的配对密钥并删除本机 DPAPI 配对记录。下次连接酒馆时需复制新生成的配对密钥。
+          {isPlugin
+            ? '将立即停止本地服务、轮换并清除本机加密配对密钥。下次连接酒馆时需复制新生成的配对密钥。'
+            : '将立即停止本地服务、清除剪贴板中的配对密钥并删除本机 DPAPI 配对记录。下次连接酒馆时需复制新生成的配对密钥。'}
         </p>
       </Modal>
     </div>

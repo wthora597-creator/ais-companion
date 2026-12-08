@@ -4,10 +4,12 @@ import type {
   BootstrapPayload,
   ControlEventMessage,
   DiagnosticReport,
+  EngineStatusSnapshot,
   ErrorExplanation,
   HealthSnapshot,
   ModelRecord,
   OfflineSessionStatus,
+  PluginKeepaliveSettings,
   RedactedProxyConfig,
   RequestHistoryEntry,
   RpcResult,
@@ -16,6 +18,7 @@ import type {
 
 declare global {
   interface Window {
+    __AIS_PLUGIN_BASE__?: string;
     chrome?: {
       webview?: {
         postMessage: (msg: unknown) => void;
@@ -25,6 +28,8 @@ declare global {
     };
   }
 }
+
+export type HostKind = 'webview2' | 'st-server-plugin' | 'preview';
 
 export interface HostProxyPayload {
   mode: string;
@@ -38,17 +43,663 @@ export interface HostProxyPayload {
 
 type EventListenerFn = (evt: ControlEventMessage) => void;
 
+const MAX_ACCOUNT_FILE_BYTES = 262144; // 256 KiB
+const PLUGIN_PATH_MARKER = '/api/plugins/ais-companion';
+
+function detectHostKind(): HostKind {
+  if (typeof window === 'undefined') return 'preview';
+  if (window.chrome?.webview?.postMessage) return 'webview2';
+  if (Boolean(window.__AIS_PLUGIN_BASE__) || window.location.pathname.includes(PLUGIN_PATH_MARKER)) {
+    return 'st-server-plugin';
+  }
+  return 'preview';
+}
+
+function resolvePluginBase(): string {
+  if (typeof window !== 'undefined') {
+    const injected = typeof window.__AIS_PLUGIN_BASE__ === 'string' ? window.__AIS_PLUGIN_BASE__.trim() : '';
+    if (injected) {
+      return injected.replace(/\/+$/, '') || PLUGIN_PATH_MARKER;
+    }
+    const idx = window.location.pathname.indexOf(PLUGIN_PATH_MARKER);
+    if (idx >= 0) {
+      return window.location.pathname.slice(0, idx + PLUGIN_PATH_MARKER.length);
+    }
+  }
+  return PLUGIN_PATH_MARKER;
+}
+
+function resolveCsrfUrl(pluginBase: string): string {
+  const apiMarker = '/api/plugins/';
+  const idx = pluginBase.indexOf(apiMarker);
+  if (idx > 0) {
+    return `${pluginBase.slice(0, idx)}/csrf-token`;
+  }
+  return '/csrf-token';
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback (e.g. non-HTTPS LAN origins on mobile).
+    }
+  }
+
+  if (typeof document === 'undefined' || !document.body) {
+    return false;
+  }
+
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '-9999px';
+  ta.style.left = '-9999px';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  try {
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    ta.remove();
+  }
+}
+
+function readFileAsText(file: File): Promise<string> {
+  if (typeof file.text === 'function') {
+    return file.text();
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('读取本地文件失败。'));
+    reader.readAsText(file, 'utf-8');
+  });
+}
+
+function normalizeRpcResponse<T>(raw: unknown, fallbackStatus?: number): RpcResult<T> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if ('ok' in obj) {
+      return {
+        ok: Boolean(obj.ok),
+        result: obj.result as T | undefined,
+        error_code: typeof obj.error_code === 'string' ? obj.error_code : undefined,
+        error: typeof obj.error === 'string' ? obj.error : undefined,
+        explanation: (obj.explanation as ErrorExplanation | null | undefined) ?? null,
+      };
+    }
+    if (typeof obj.error === 'string') {
+      return {
+        ok: false,
+        error_code: typeof obj.error_code === 'string' ? obj.error_code : fallbackStatus === 403 ? 'forbidden' : 'http_error',
+        error: obj.error,
+      };
+    }
+  }
+  if (fallbackStatus === 403) {
+    return {
+      ok: false,
+      error_code: 'forbidden',
+      error: 'CSRF 校验失败或无管理员权限（HTTP 403），请刷新页面后重试。',
+    };
+  }
+  return {
+    ok: false,
+    error_code: 'http_error',
+    error: fallbackStatus ? `插件接口返回异常状态（HTTP ${fallbackStatus}）。` : '插件接口返回了无法解析的响应。',
+  };
+}
+
+export class WebPluginBridge {
+  private csrfToken: string | null = null;
+  private csrfPromise: Promise<string> | null = null;
+  private sse: EventSource | null = null;
+  private sseAttached = false;
+  private sseHadError = false;
+  private reconnectTimer: number | null = null;
+  private unloadBound = false;
+  private emitFn: EventListenerFn | null = null;
+  private hasListenersFn: (() => boolean) | null = null;
+  private lastEndpoint = '';
+  private clipClearTimer: number | null = null;
+
+  get pluginBase(): string {
+    return resolvePluginBase();
+  }
+
+  get csrfUrl(): string {
+    return resolveCsrfUrl(this.pluginBase);
+  }
+
+  private async fetchCsrfToken(forceRefresh = false): Promise<string> {
+    if (!forceRefresh && this.csrfToken) {
+      return this.csrfToken;
+    }
+    if (!forceRefresh && this.csrfPromise) {
+      return this.csrfPromise;
+    }
+
+    const req = (async () => {
+      try {
+        const res = await fetch(this.csrfUrl, {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (!res.ok) {
+          return '';
+        }
+        const data = (await res.json()) as { token?: unknown } | null;
+        const token = typeof data?.token === 'string' ? data.token.trim() : '';
+        if (token) {
+          this.csrfToken = token;
+        }
+        return token;
+      } catch {
+        return '';
+      }
+    })();
+
+    this.csrfPromise = req;
+    try {
+      return await req;
+    } finally {
+      if (this.csrfPromise === req) {
+        this.csrfPromise = null;
+      }
+    }
+  }
+
+  private captureEndpointFromResult(action: string, result: unknown): void {
+    if (!result || typeof result !== 'object') return;
+    const obj = result as Record<string, unknown>;
+    if (action === 'host.bootstrap') {
+      const svc = obj.serviceStatus as Record<string, unknown> | undefined;
+      if (typeof svc?.base_url === 'string' && svc.base_url) {
+        this.lastEndpoint = svc.base_url;
+      }
+    } else if (
+      (action === 'service.status' || action === 'service.start' || action === 'config.update_port') &&
+      typeof obj.base_url === 'string' &&
+      obj.base_url
+    ) {
+      this.lastEndpoint = obj.base_url;
+    }
+  }
+
+  private async postRpc<T>(
+    action: string,
+    params: Record<string, unknown> | undefined,
+    timeoutMs: number
+  ): Promise<RpcResult<T>> {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    const rpcUrl = `${this.pluginBase}/rpc`;
+    const bodyText = JSON.stringify({ action, params: params ?? {} });
+
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const token = await this.fetchCsrfToken(attempt > 0);
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (token) {
+          headers['X-CSRF-Token'] = token;
+        }
+
+        const res = await fetch(rpcUrl, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers,
+          body: bodyText,
+          signal: controller.signal,
+        });
+
+        // Review Focus #5: On HTTP 403 (stale/rotated ST CSRF token), invalidate cache,
+        // re-fetch /csrf-token, and transparently retry ONCE.
+        if (res.status === 403 && attempt === 0) {
+          if (!token || this.csrfToken === token) {
+            this.csrfToken = null;
+          }
+          continue;
+        }
+
+        let parsed: unknown = null;
+        try {
+          parsed = await res.json();
+        } catch {
+          parsed = null;
+        }
+
+        const normalized = normalizeRpcResponse<T>(parsed, res.status);
+        if (normalized.ok) {
+          this.captureEndpointFromResult(action, normalized.result);
+        }
+        return normalized;
+      }
+
+      return {
+        ok: false,
+        error_code: 'forbidden',
+        error: 'CSRF 校验失败或无管理员权限（HTTP 403），请刷新页面后重试。',
+      };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return {
+          ok: false,
+          error_code: 'request_timeout',
+          error: '插件服务响应超时，请稍后重试。',
+        };
+      }
+      return {
+        ok: false,
+        error_code: 'network_error',
+        error: '无法连接 SillyTavern 插件服务，请确认服务端正在运行。',
+      };
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  private openEventSource(): void {
+    if (typeof EventSource === 'undefined' || this.sse) return;
+    const eventsUrl = `${this.pluginBase}/events`;
+    const es = new EventSource(eventsUrl, { withCredentials: true });
+    this.sse = es;
+
+    es.onopen = () => {
+      if (this.sseHadError) {
+        this.sseHadError = false;
+        this.emitFn?.({
+          seq: 0,
+          type: 'events_overflow',
+          timestamp_ms: Date.now(),
+          payload: { resync_required: true },
+        });
+      }
+    };
+
+    es.onerror = () => {
+      this.sseHadError = true;
+      if (es.readyState === EventSource.CLOSED) {
+        es.close();
+        if (this.sse === es) {
+          this.sse = null;
+        }
+        if (this.reconnectTimer === null) {
+          this.reconnectTimer = window.setTimeout(() => {
+            this.reconnectTimer = null;
+            if (this.sseAttached) {
+              this.openEventSource();
+            }
+          }, 3000);
+        }
+      }
+    };
+
+    es.onmessage = (ev) => {
+      if (typeof ev.data !== 'string' || !ev.data) return;
+      try {
+        const evt = JSON.parse(ev.data) as ControlEventMessage;
+        if (evt && typeof evt === 'object' && typeof evt.type === 'string') {
+          const payload = evt.payload as Record<string, unknown> | null;
+          if (payload && typeof payload.base_url === 'string' && payload.base_url) {
+            this.lastEndpoint = payload.base_url;
+          }
+          this.emitFn?.(evt);
+        }
+      } catch {
+        // Ignore malformed SSE frames.
+      }
+    };
+  }
+
+  dispose(): void {
+    this.sseAttached = false;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.clipClearTimer !== null) {
+      window.clearTimeout(this.clipClearTimer);
+      this.clipClearTimer = null;
+    }
+    if (this.sse) {
+      this.sse.close();
+      this.sse = null;
+    }
+  }
+
+  ensureAttached(emit: EventListenerFn, hasListeners?: () => boolean): void {
+    this.emitFn = emit;
+    if (hasListeners) {
+      this.hasListenersFn = hasListeners;
+    }
+    if (this.sseAttached) return;
+    this.sseAttached = true;
+    this.openEventSource();
+
+    if (!this.unloadBound && typeof window !== 'undefined') {
+      this.unloadBound = true;
+      const closeStream = () => this.dispose();
+      const onPageShow = (ev: Event) => {
+        const persisted = Boolean((ev as PageTransitionEvent | undefined)?.persisted);
+        if (!persisted || this.sseAttached || !this.emitFn) return;
+        if (this.hasListenersFn && !this.hasListenersFn()) return;
+        this.sseHadError = true;
+        this.ensureAttached(this.emitFn, this.hasListenersFn ?? undefined);
+      };
+      window.addEventListener('beforeunload', closeStream);
+      window.addEventListener('pagehide', closeStream);
+      window.addEventListener('pageshow', onPageShow);
+    }
+  }
+
+  private pickAndImportAccountFile<T>(
+    params: Record<string, unknown> | undefined,
+    timeoutMs: number
+  ): Promise<RpcResult<T>> {
+    if (typeof document === 'undefined' || !document.body) {
+      return Promise.resolve({
+        ok: false,
+        error_code: 'unsupported',
+        error: '当前浏览器环境不支持本地文件选择。',
+      });
+    }
+
+    const addAsNew = params?.addAsNew === undefined ? true : Boolean(params.addAsNew);
+    const displayName = typeof params?.displayName === 'string' ? params.displayName : '';
+
+    return new Promise<RpcResult<T>>((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.json,.txt';
+      input.style.position = 'fixed';
+      input.style.left = '-9999px';
+      input.style.opacity = '0';
+
+      let settled = false;
+      let focusTimer: number | null = null;
+
+      const cleanup = () => {
+        if (focusTimer !== null) {
+          window.clearTimeout(focusTimer);
+          focusTimer = null;
+        }
+        input.removeEventListener('change', onChange);
+        input.removeEventListener('cancel', onCancel);
+        window.removeEventListener('focus', onWindowFocus);
+        input.remove();
+      };
+
+      const finish = (result: RpcResult<T>) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(result);
+      };
+
+      const onCancel = () => {
+        finish({ ok: true, result: { cancelled: true } as T });
+      };
+
+      const onWindowFocus = () => {
+        if (settled) return;
+        if (focusTimer !== null) window.clearTimeout(focusTimer);
+        focusTimer = window.setTimeout(() => {
+          if (settled) return;
+          if (!input.files || input.files.length === 0) {
+            finish({ ok: true, result: { cancelled: true } as T });
+          }
+        }, 500);
+      };
+
+      const onChange = () => {
+        if (settled) return;
+        const file = input.files?.[0];
+        if (!file) {
+          finish({ ok: true, result: { cancelled: true } as T });
+          return;
+        }
+        if (file.size === 0) {
+          finish({
+            ok: false,
+            error_code: 'invalid_input',
+            error: '所选文件为空，请选择有效的 Cookie 或会话 JSON 文件。',
+          });
+          return;
+        }
+        if (file.size > MAX_ACCOUNT_FILE_BYTES) {
+          finish({
+            ok: false,
+            error_code: 'invalid_input',
+            error: '所选文件超过 256 KiB 安全上限，请确认选择的是 Cookie 或会话导出文件。',
+          });
+          return;
+        }
+
+        settled = true;
+        cleanup();
+        void readFileAsText(file)
+          .then((text) =>
+            this.postRpc<T>(
+              'accounts.import_text',
+              { text, addAsNew, displayName },
+              timeoutMs
+            )
+          )
+          .then(resolve)
+          .catch(() =>
+            resolve({
+              ok: false,
+              error_code: 'invalid_input',
+              error: '读取所选会话文件失败，请确认文件为 UTF-8 文本格式。',
+            })
+          );
+      };
+
+      input.addEventListener('change', onChange);
+      input.addEventListener('cancel', onCancel);
+      window.addEventListener('focus', onWindowFocus);
+      document.body.appendChild(input);
+      input.click();
+    });
+  }
+
+  private async handleCopyEndpoint<T>(timeoutMs: number): Promise<RpcResult<T>> {
+    let endpoint = this.lastEndpoint;
+    if (!endpoint) {
+      const statusRes = await this.postRpc<BootstrapPayload['serviceStatus']>('service.status', {}, timeoutMs);
+      endpoint = statusRes.result?.base_url || '';
+      if (endpoint) {
+        this.lastEndpoint = endpoint;
+      }
+    }
+    if (!endpoint) {
+      return {
+        ok: false,
+        error_code: 'service_not_running',
+        error: '无法读取本地 API 端点地址。',
+      };
+    }
+    const copied = await copyTextToClipboard(endpoint);
+    if (!copied) {
+      return {
+        ok: false,
+        error_code: 'clipboard_error',
+        error: '浏览器拒绝写入剪贴板，请手动选中端点地址复制。',
+      };
+    }
+    return { ok: true, result: { copied: true } as T };
+  }
+
+  private async handleCopyPairingKey<T>(timeoutMs: number): Promise<RpcResult<T>> {
+    const keyRes = await this.postRpc<{ key: string }>('pairing.get', {}, timeoutMs);
+    const secret = keyRes.result?.key || '';
+    if (!keyRes.ok || !secret) {
+      return {
+        ok: false,
+        error_code: keyRes.error_code || 'runtime_error',
+        error: keyRes.error || '无法读取配对密钥。',
+        explanation: keyRes.explanation ?? null,
+      };
+    }
+
+    const copied = await copyTextToClipboard(secret);
+    if (!copied) {
+      return {
+        ok: false,
+        error_code: 'clipboard_error',
+        error: '浏览器拒绝自动复制，请点击显示按钮后手动复制配对密钥。',
+      };
+    }
+
+    if (this.clipClearTimer !== null) {
+      window.clearTimeout(this.clipClearTimer);
+      this.clipClearTimer = null;
+    }
+    const copiedSecret = secret;
+    this.clipClearTimer = window.setTimeout(() => {
+      this.clipClearTimer = null;
+      if (typeof document === 'undefined' || !document.hasFocus()) return;
+      if (!navigator.clipboard?.readText || !navigator.clipboard?.writeText) return;
+      void navigator.clipboard
+        .readText()
+        .then((current) => {
+          if (current === copiedSecret) {
+            return navigator.clipboard.writeText('');
+          }
+          return undefined;
+        })
+        .catch(() => {
+          // Silently ignore clipboard read/write permission errors in browser environments.
+        });
+    }, 60000);
+
+    return { ok: true, result: { copied: true, expiresInSec: 60 } as T };
+  }
+
+  private handleSaveDiagnostics<T>(): RpcResult<T> {
+    if (typeof document === 'undefined' || !document.body) {
+      return {
+        ok: false,
+        error_code: 'unsupported',
+        error: '当前浏览器环境不支持触发文件下载。',
+      };
+    }
+    const downloadUrl = `${this.pluginBase}/diagnostics/download`;
+    const anchor = document.createElement('a');
+    anchor.href = downloadUrl;
+    anchor.setAttribute('download', '');
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    try {
+      anchor.click();
+    } finally {
+      anchor.remove();
+    }
+    return {
+      ok: true,
+      result: { path: '浏览器已开始下载脱敏诊断 JSON' } as T,
+    };
+  }
+
+  private handleOpenExternal<T>(params: Record<string, unknown> | undefined): RpcResult<T> {
+    const rawUrl = typeof params?.url === 'string' ? params.url.trim() : '';
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return {
+          ok: false,
+          error_code: 'invalid_input',
+          error: '仅允许打开 http:// 或 https:// 链接。',
+        };
+      }
+      window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+      return { ok: true, result: { opened: true } as T };
+    } catch {
+      return {
+        ok: false,
+        error_code: 'invalid_input',
+        error: '无效的外部链接地址。',
+      };
+    }
+  }
+
+  call<T = unknown>(action: string, params?: Record<string, unknown>, timeoutMs = 100000): Promise<RpcResult<T>> {
+    // Keep file picker synchronous within click gesture before any await.
+    if (action === 'accounts.import_file') {
+      return this.pickAndImportAccountFile<T>(params, timeoutMs);
+    }
+    if (action === 'clipboard.copy_endpoint') {
+      return this.handleCopyEndpoint<T>(timeoutMs);
+    }
+    if (action === 'clipboard.copy_pairing_key') {
+      return this.handleCopyPairingKey<T>(timeoutMs);
+    }
+    if (action === 'diagnostics.save') {
+      return Promise.resolve(this.handleSaveDiagnostics<T>());
+    }
+    if (action === 'shell.open_url') {
+      return Promise.resolve(this.handleOpenExternal<T>(params));
+    }
+    if (action === 'shell.open_diagnostics_dir') {
+      return Promise.resolve({
+        ok: false,
+        error_code: 'unsupported',
+        error: 'ST 服务端插件模式不支持直接打开服务端本地文件夹。',
+      });
+    }
+    return this.postRpc<T>(action, params, timeoutMs);
+  }
+}
+
 class WebViewHostBridge {
   private reqId = 0;
   private pending = new Map<string, { resolve: (r: RpcResult<unknown>) => void; timer: number }>();
   private listeners = new Set<EventListenerFn>();
   private attached = false;
+  private webPlugin = new WebPluginBridge();
+
+  get hostKind(): HostKind {
+    return detectHostKind();
+  }
 
   get isNative(): boolean {
-    return Boolean(window.chrome?.webview?.postMessage);
+    return this.hostKind === 'webview2';
+  }
+
+  get isServerPlugin(): boolean {
+    return this.hostKind === 'st-server-plugin';
+  }
+
+  private emitToListeners(evt: ControlEventMessage): void {
+    for (const fn of this.listeners) {
+      try {
+        fn(evt);
+      } catch {
+        /* isolate subscriber errors */
+      }
+    }
   }
 
   private ensureAttached(): void {
+    if (this.hostKind === 'st-server-plugin') {
+      this.webPlugin.ensureAttached(
+        (evt) => this.emitToListeners(evt),
+        () => this.listeners.size > 0
+      );
+      return;
+    }
     if (this.attached || !window.chrome?.webview) return;
     this.attached = true;
     window.chrome.webview.addEventListener('message', (ev) => {
@@ -80,13 +731,7 @@ class WebViewHostBridge {
         }
       } else if (msg.kind === 'event' && msg.event && typeof msg.event === 'object') {
         const evt = msg.event as ControlEventMessage;
-        for (const fn of this.listeners) {
-          try {
-            fn(evt);
-          } catch {
-            /* isolate subscriber errors */
-          }
-        }
+        this.emitToListeners(evt);
       }
     });
   }
@@ -100,7 +745,12 @@ class WebViewHostBridge {
   }
 
   call<T = unknown>(action: string, params?: Record<string, unknown>, timeoutMs = 100000): Promise<RpcResult<T>> {
-    if (!this.isNative) {
+    const kind = this.hostKind;
+    if (kind === 'st-server-plugin') {
+      this.ensureAttached();
+      return this.webPlugin.call<T>(action, params, timeoutMs);
+    }
+    if (kind !== 'webview2') {
       return previewHandle<T>(action, params);
     }
     this.ensureAttached();
@@ -248,6 +898,23 @@ class WebViewHostBridge {
   updateBackground(settings: Pick<AppSettings, 'minimizeToTray' | 'closeToTray' | 'autoStartEnabled' | 'autoStartService'>): Promise<RpcResult<AppSettings>> {
     return this.call('config.update_background', settings);
   }
+  updatePluginKeepalive(patch: Partial<PluginKeepaliveSettings>): Promise<RpcResult<PluginKeepaliveSettings>> {
+    return this.call('config.update_plugin_keepalive', patch as Record<string, unknown>);
+  }
+
+  // Engine Management (ST Server Plugin)
+  getEngineStatus(): Promise<RpcResult<EngineStatusSnapshot>> {
+    return this.call('engine.status');
+  }
+  downloadEngine(): Promise<RpcResult<EngineStatusSnapshot>> {
+    return this.call('engine.download', {}, 600000);
+  }
+  cancelEngineDownload(): Promise<RpcResult<{ cancelled: boolean }>> {
+    return this.call('engine.cancel_download');
+  }
+  rescanEngine(): Promise<RpcResult<EngineStatusSnapshot>> {
+    return this.call('engine.rescan');
+  }
 
   // Updates
   getUpdateStatus(): Promise<RpcResult<UpdateStatusSnapshot>> {
@@ -270,10 +937,23 @@ class WebViewHostBridge {
 export const host = new WebViewHostBridge();
 
 // Strictly gated preview-only handler (only active in standalone browser preview with ?preview=1;
-// never used when hosted inside WebView2).
+// never used when hosted inside WebView2 or ST Server Plugin).
 const previewState = {
   running: true,
   port: 41891,
+  engineInstalled: false,
+  keepalive: {
+    autoStartService: true,
+    lazyWakeEnabled: true,
+    idleSleepMinutes: 15,
+    wakeLockMode: 'auto',
+    wakeLockStatus: {
+      supported: false,
+      mode: 'auto',
+      held: false,
+      activeRequests: 0,
+    },
+  } as PluginKeepaliveSettings,
   models: [
     {
       id: 'gemini-3.8-flash',
@@ -315,14 +995,38 @@ const previewState = {
   ] as ModelRecord[],
 };
 
+function buildPreviewEngineStatus(): EngineStatusSnapshot {
+  return {
+    platformId: 'android-arm64',
+    supported: true,
+    installed: previewState.engineInstalled,
+    source: previewState.engineInstalled ? 'data_bin' : 'none',
+    binaryPath: previewState.engineInstalled ? '/data/data/com.termux/files/home/.ais-companion/bin/ais-service' : '',
+    expectedBinaryName: 'ais-service',
+    manualBinDir: '/data/data/com.termux/files/home/.ais-companion/bin',
+    version: '1.1.0',
+    releaseTag: 'v1.1.0',
+    assetName: 'ais-service-android-arm64.gz',
+    downloadState: previewState.engineInstalled ? 'ready' : 'idle',
+    bytesDownloaded: 0,
+    totalBytes: 0,
+    progressPercent: previewState.engineInstalled ? 100 : 0,
+    verifiedSha256: '',
+    errorCode: '',
+    error: '',
+  };
+}
+
 async function previewHandle<T>(action: string, params?: Record<string, unknown>): Promise<RpcResult<T>> {
-  const allowPreview = new URLSearchParams(window.location.search).get('preview') === '1';
+  const search = new URLSearchParams(window.location.search);
+  const allowPreview = search.get('preview') === '1';
   if (!allowPreview) {
     return { ok: false, error_code: 'host_unavailable', error: '未连接到 AIS Companion 本地桌面宿主。' };
   }
+  const previewPluginMode = search.get('host') === 'plugin';
   if (action === 'host.bootstrap') {
     const payload: BootstrapPayload = {
-      version: '1.0.0',
+      version: previewPluginMode ? '1.1.0' : '1.0.0',
       serviceStatus: {
         state: previewState.running ? 'running' : 'stopped',
         service_state: previewState.running ? 'running' : 'stopped',
@@ -376,10 +1080,10 @@ async function previewHandle<T>(action: string, params?: Record<string, unknown>
       migrationError: '',
       appSettings: {
         listenPort: previewState.port,
-        minimizeToTray: true,
-        closeToTray: true,
+        minimizeToTray: !previewPluginMode,
+        closeToTray: !previewPluginMode,
         autoStartEnabled: false,
-        autoStartService: true,
+        autoStartService: previewState.keepalive.autoStartService,
         queueMaxSize: 4,
         queueTimeoutSec: 60,
         updateChannel: 'stable',
@@ -389,9 +1093,9 @@ async function previewHandle<T>(action: string, params?: Record<string, unknown>
       proxy: { mode: 'system', scheme: 'http', host: '', port: 0, has_auth: false },
       offlineSession: { state: 'cleared', expires_at_ms: 0 },
       diagnostics: {
-        version: '1.0.0',
+        version: previewPluginMode ? '1.1.0' : '1.0.0',
         core_version: '0.3.16',
-        abi: 'amd64',
+        abi: previewPluginMode ? 'arm64' : 'amd64',
         mode: 'online',
         state: previewState.running ? 'running' : 'stopped',
         spidermonkey: 'v158.0.1-aistudio2api.2',
@@ -426,6 +1130,25 @@ async function previewHandle<T>(action: string, params?: Record<string, unknown>
         },
         memory: { go_heap_objects_bytes: 2740000, go_goroutines: 46, go_gc_cycles: 14 },
       },
+      ...(previewPluginMode
+        ? {
+            hostCapabilities: {
+              kind: 'st-server-plugin' as const,
+              platformId: 'android-arm64',
+              osLabel: 'Android / Termux (arm64)',
+              isTermux: true,
+              wakeLockSupported: false,
+              supportsTray: false,
+              supportsAutoLaunch: false,
+              supportsAppUpdater: false,
+              supportsOpenDiagnosticsDir: false,
+              gatewayListening: true,
+              gatewayError: null,
+              engine: buildPreviewEngineStatus(),
+              keepalive: { ...previewState.keepalive },
+            },
+          }
+        : {}),
     };
     return { ok: true, result: payload as T };
   }
@@ -436,6 +1159,23 @@ async function previewHandle<T>(action: string, params?: Record<string, unknown>
   if (action === 'service.stop') {
     previewState.running = false;
     return { ok: true, result: { state: 'stopped' } as T };
+  }
+  if (action === 'engine.status' || action === 'engine.rescan') {
+    return { ok: true, result: buildPreviewEngineStatus() as T };
+  }
+  if (action === 'engine.download') {
+    previewState.engineInstalled = true;
+    return { ok: true, result: buildPreviewEngineStatus() as T };
+  }
+  if (action === 'engine.cancel_download') {
+    return { ok: true, result: { cancelled: false } as T };
+  }
+  if (action === 'config.update_plugin_keepalive') {
+    previewState.keepalive = {
+      ...previewState.keepalive,
+      ...(params as Partial<PluginKeepaliveSettings>),
+    };
+    return { ok: true, result: { ...previewState.keepalive } as T };
   }
   if (action === 'models.list') {
     return { ok: true, result: previewState.models as T };

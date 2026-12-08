@@ -30,6 +30,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
 }) => {
   const accounts = data.accounts;
   const activeAccount = accounts.find((a) => a.active) ?? accounts[0];
+  const isPlugin = data.hostCapabilities?.kind === 'st-server-plugin';
   const svcState = data.serviceStatus.service_state || data.serviceStatus.state || 'not_started';
   const isRunningLike =
     svcState === 'running' ||
@@ -196,7 +197,9 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
             <span className="mb-eyebrow-sep">//</span>
             <span>晶簇分枝</span>
             <span className="mb-eyebrow-sep">·</span>
-            <span className="mb-eyebrow-sub">DPAPI V2 独立多账户隔离</span>
+            <span className="mb-eyebrow-sub">
+              {isPlugin ? 'AES-256-GCM 独立多账户隔离' : 'DPAPI V2 独立多账户隔离'}
+            </span>
           </div>
           <h1 className="mb-page-title">本机凭据管理</h1>
           <p className="mb-page-subtitle">
@@ -398,7 +401,9 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
             <div className="mb-col" style={{ gap: 3 }}>
               <span style={{ fontWeight: 500, fontSize: 13.5 }}>退出并清除全部本机账户</span>
               <span className="mb-muted" style={{ fontSize: 12 }}>
-                立即终止当前生成、删除 DPAPI 加密账户库与运行时缓存（原始导出文件需自行管理）。
+                {isPlugin
+                  ? '立即终止当前生成、删除 AES-256-GCM 加密账户库与运行时缓存（原始导出文件需自行管理）。'
+                  : '立即终止当前生成、删除 DPAPI 加密账户库与运行时缓存（原始导出文件需自行管理）。'}
               </span>
             </div>
             <button
@@ -446,7 +451,9 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
         }
       >
         <div className="mb-banner">
-          凭据仅保存于本机 Windows DPAPI 加密存储，启动服务后直连 Google AI Studio 验证。
+          {isPlugin
+            ? '凭据仅保存于本机 AES-256-GCM 加密存储，启动服务后直连 Google AI Studio 验证。'
+            : '凭据仅保存于本机 Windows DPAPI 加密存储，启动服务后直连 Google AI Studio 验证。'}
         </div>
         {accounts.length > 0 && (
           <div className="mb-field">
@@ -631,7 +638,9 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
         }
       >
         <p style={{ margin: 0, fontSize: 13, color: 'var(--mb-ink-secondary)' }}>
-          将删除该账户的本机 DPAPI 加密凭据。若为当前活动账户，将自动切换至剩余其他账户。
+          {isPlugin
+            ? '将删除该账户的本机 AES-256-GCM 加密凭据。若为当前活动账户，将自动切换至剩余其他账户。'
+            : '将删除该账户的本机 DPAPI 加密凭据。若为当前活动账户，将自动切换至剩余其他账户。'}
         </p>
       </Modal>
 

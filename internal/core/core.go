@@ -10,7 +10,7 @@ const Model = "ais-offline"
 const SessionFixtureModel = "ais-session-fixture"
 const DefaultPort = 41891
 const Address = "127.0.0.1:41891"
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 var (
 	ErrQuota                       = errors.New("upstream quota exceeded")

@@ -11,3 +11,5 @@ android/.kotlin/
 android/build/
 android/app/build/
 android/local.properties
+server-plugin/.data/
+server-plugin/bin/

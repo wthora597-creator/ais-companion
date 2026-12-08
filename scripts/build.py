@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -17,8 +18,8 @@ from mag_overlay import build_generation_overlays, replace_once
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".work"
 DIST = ROOT / "dist"
-VERSION = "1.0.0"
-ANDROID_VERSION_CODE = 12
+VERSION = "1.1.0"
+ANDROID_VERSION_CODE = 13
 MAG = "3a85bded75697e23025a9ac7875b27005d7732e2"
 SPIDERMONKEY = "v158.0.1-aistudio2api.2"
 WEBP = "v1.6.0-aistudio2api.1"
@@ -30,11 +31,13 @@ WINDOWS_PAYLOAD = (
     "LICENSE-upstream.txt",
 )
 EXTENSION_FILES = ("manifest.json", "index.js", "style.css")
+SERVER_PLUGIN_FIXED_FILES = ("package.json", "index.mjs", "engine-manifest.json", "ui/index.html")
 FORBIDDEN_KEY_SUFFIXES = (".jks", ".keystore", ".p12", ".pfx", ".dpapi")
+FORBIDDEN_SECRET_FILENAMES = ("master.key", "vault.enc.json")
 SOURCE_EXCLUDED_SUFFIXES = FORBIDDEN_KEY_SUFFIXES + (".tmp", ".log", ".pyc", ".pyo", ".bak", ".swp")
 SOURCE_EXCLUDED_DIRS = {
     "__pycache__", ".git", ".pytest_cache", "node_modules", "dist",
-    "bin", "obj", "build", ".gradle", ".kotlin", ".playwright-cli",
+    "bin", "obj", "build", ".gradle", ".kotlin", ".playwright-cli", ".data",
 }
 EXPECTED_ELF_MACHINE = {
     "arm64-v8a": "AArch64",
@@ -95,10 +98,17 @@ def asset(repo, version, name, platform):
     return base
 
 
-def zip_files(dest, entries):
+def zip_files(dest, entries, *, executable_arcnames: set[str] | None = None):
+    exec_names = executable_arcnames or set()
     with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as package:
         for path, name in entries:
-            package.write(path, name)
+            if name in exec_names:
+                info = zipfile.ZipInfo(name)
+                info.create_system = 3
+                info.external_attr = 0o100755 << 16
+                package.writestr(info, Path(path).read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+            else:
+                package.write(path, name)
 
 
 def find_llvm_readelf(sdk: Path | None) -> Path | None:
@@ -430,31 +440,195 @@ def probe_android_runtime(args):
     return result.returncode
 
 
+def server_plugin_archive_entries() -> list[tuple[Path, str]]:
+    plugin_dir = ROOT / "server-plugin"
+    entries: list[tuple[Path, str]] = []
+    for rel in SERVER_PLUGIN_FIXED_FILES:
+        src = plugin_dir / rel
+        if not src.is_file():
+            raise SystemExit(f"Missing required server-plugin file: {src}")
+        entries.append((src, f"ais-companion/{rel}"))
+    src_dir = plugin_dir / "src"
+    if not src_dir.is_dir():
+        raise SystemExit(f"Missing required server-plugin directory: {src_dir}")
+    for path in sorted(src_dir.rglob("*.mjs")):
+        if not path.is_file():
+            continue
+        rel_parts = path.relative_to(plugin_dir).parts
+        if {".data", "bin", "test", "node_modules"}.intersection(rel_parts):
+            continue
+        entries.append((path, f"ais-companion/{path.relative_to(plugin_dir).as_posix()}"))
+    entries.sort(key=lambda item: item[1])
+    return entries
+
+
+def build_server_plugin(args):
+    desktop_ui_html = ROOT / "desktop-ui" / "dist" / "index.html"
+    plugin_ui_html = ROOT / "server-plugin" / "ui" / "index.html"
+    if not args.skip_ui_build:
+        pnpm = shutil.which("pnpm") or "pnpm.cmd"
+        run(pnpm, "build", cwd=ROOT / "desktop-ui")
+        if not desktop_ui_html.is_file():
+            raise SystemExit(f"Expected built UI bundle not found: {desktop_ui_html}")
+    if desktop_ui_html.is_file():
+        plugin_ui_html.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(desktop_ui_html, plugin_ui_html)
+    elif not plugin_ui_html.is_file():
+        raise SystemExit(f"Missing server-plugin UI bundle: {plugin_ui_html} (run without --skip-ui-build)")
+
+    entries = server_plugin_archive_entries()
+    lightweight_zip = DIST / f"ais-companion-st-server-plugin-{VERSION}.zip"
+    zip_files(lightweight_zip, entries)
+
+    result = {
+        "zip": lightweight_zip.relative_to(ROOT).as_posix(),
+        "size_bytes": lightweight_zip.stat().st_size,
+        "sha256": sha(lightweight_zip),
+        "entries": [arcname for _, arcname in entries],
+    }
+
+    if bool(args.bundle_platform) != bool(args.bundle_binary):
+        raise SystemExit("--bundle-platform and --bundle-binary must be provided together")
+    if args.bundle_platform and args.bundle_binary:
+        manifest_path = ROOT / "server-plugin" / "engine-manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        platforms = manifest.get("platforms", {})
+        if args.bundle_platform not in platforms:
+            raise SystemExit(
+                f"Unknown platform {args.bundle_platform!r}; expected one of: {', '.join(sorted(platforms))}"
+            )
+        binary_path = args.bundle_binary.resolve()
+        if not binary_path.is_file():
+            raise SystemExit(f"Bundled engine binary not found: {binary_path}")
+        binary_name = str(platforms[args.bundle_platform]["binaryName"])
+        arcname = f"ais-companion/bin/{binary_name}"
+        bundled_entries = list(entries) + [(binary_path, arcname)]
+        exec_names = set() if binary_name.lower().endswith(".exe") else {arcname}
+        bundled_zip = DIST / f"ais-companion-st-server-plugin-{args.bundle_platform}-{VERSION}.zip"
+        zip_files(bundled_zip, bundled_entries, executable_arcnames=exec_names)
+        result["bundled_zip"] = bundled_zip.relative_to(ROOT).as_posix()
+        result["bundled_size_bytes"] = bundled_zip.stat().st_size
+        result["bundled_sha256"] = sha(bundled_zip)
+        result["bundled_binary"] = arcname
+
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+def build_engine_gz(args):
+    if not args.platform or not args.binary:
+        raise SystemExit("engine-gz requires --platform <platformId> and --binary <path>")
+    manifest_path = ROOT / "server-plugin" / "engine-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    platforms = manifest.get("platforms", {})
+    if args.platform not in platforms:
+        raise SystemExit(
+            f"Unknown platform {args.platform!r}; expected one of: {', '.join(sorted(platforms))}"
+        )
+    binary_path = args.binary.resolve()
+    if not binary_path.is_file():
+        raise SystemExit(f"Engine binary not found: {binary_path}")
+
+    asset_name = f"ais-service-{args.platform}-{VERSION}.gz"
+    dst = DIST / asset_name
+    tmp = DIST / f".{asset_name}.tmp"
+    try:
+        with binary_path.open("rb") as fin, tmp.open("wb") as raw:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as gz:
+                shutil.copyfileobj(fin, gz)
+        tmp.replace(dst)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+    digest = sha(dst)
+    size_bytes = dst.stat().st_size
+    if args.update_manifest:
+        platforms[args.platform]["assetName"] = asset_name
+        platforms[args.platform]["sha256"] = digest
+        manifest_tmp = manifest_path.with_suffix(".json.tmp")
+        try:
+            with manifest_tmp.open("w", encoding="utf-8", newline="\n") as fh:
+                fh.write(json.dumps(manifest, indent=2) + "\n")
+            manifest_tmp.replace(manifest_path)
+        finally:
+            if manifest_tmp.exists():
+                manifest_tmp.unlink()
+
+    print(json.dumps({
+        "platform": args.platform,
+        "asset": asset_name,
+        "size_bytes": size_bytes,
+        "sha256": digest,
+    }, ensure_ascii=False, indent=2))
+
+
 def release_artifact_names():
     return (
         f"ais-companion-windows-x64-{VERSION}.zip",
         f"ais-companion-android-arm64-mag-v{ANDROID_VERSION_CODE}-debug.apk",
         f"ais-companion-st-extension-{VERSION}.zip",
+        f"ais-companion-st-server-plugin-{VERSION}.zip",
         f"ais-companion-source-{VERSION}.zip",
     )
 
 
+def versioned_engine_gz_names() -> list[str]:
+    if not DIST.is_dir():
+        return []
+    suffix = f"-{VERSION}.gz"
+    return sorted(
+        p.name
+        for p in DIST.iterdir()
+        if p.is_file() and p.name.startswith("ais-service-") and p.name.endswith(suffix)
+    )
+
+
+def versioned_bundled_plugin_names() -> list[str]:
+    if not DIST.is_dir():
+        return []
+    prefix = "ais-companion-st-server-plugin-"
+    suffix = f"-{VERSION}.zip"
+    canonical = f"{prefix}{VERSION}.zip"
+    return sorted(
+        p.name
+        for p in DIST.iterdir()
+        if p.is_file() and p.name.startswith(prefix) and p.name.endswith(suffix) and p.name != canonical
+    )
+
+
+def versioned_checksum_artifact_names() -> list[str]:
+    return [*release_artifact_names(), *versioned_engine_gz_names(), *versioned_bundled_plugin_names()]
+
+
 def write_checksums():
-    artifacts = {p.name: sha(p) for p in sorted(DIST.iterdir()) if p.is_file() and p.suffix in (".apk", ".zip")}
-    (DIST / "SHA256SUMS").write_text("".join(f"{digest}  {name}\n" for name, digest in artifacts.items()), encoding="ascii")
+    artifacts = {
+        p.name: sha(p)
+        for p in sorted(DIST.iterdir())
+        if p.is_file() and p.suffix in (".apk", ".zip", ".gz")
+    }
+    (DIST / "SHA256SUMS").write_text(
+        "".join(f"{digest}  {name}\n" for name, digest in artifacts.items()),
+        encoding="ascii",
+    )
     missing = [name for name in release_artifact_names() if name not in artifacts]
     if missing:
         print("Versioned checksums require these release artifacts: " + ", ".join(missing))
         return
-    version_sums = "".join(f"{artifacts[name]}  {name}\n" for name in release_artifact_names())
+    version_names = versioned_checksum_artifact_names()
+    version_sums = "".join(f"{artifacts[name]}  {name}\n" for name in version_names)
     (DIST / f"SHA256SUMS-{VERSION}").write_text(version_sums, encoding="ascii")
     (ROOT / "evidence" / f"SHA256SUMS-{VERSION}.txt").write_text(version_sums, encoding="ascii")
 
 
 def audit_checksums():
-    names = release_artifact_names()
-    expected = {name: sha(DIST / name) for name in names if (DIST / name).is_file()}
-    issues = [f"Missing release artifact: {name}" for name in names if name not in expected]
+    required_names = release_artifact_names()
+    version_names = versioned_checksum_artifact_names()
+    expected = {name: sha(DIST / name) for name in version_names if (DIST / name).is_file()}
+    issues = [f"Missing release artifact: {name}" for name in required_names if name not in expected]
+    versioned_manifests = {
+        DIST / f"SHA256SUMS-{VERSION}",
+        ROOT / "evidence" / f"SHA256SUMS-{VERSION}.txt",
+    }
     manifests = (DIST / "SHA256SUMS", DIST / f"SHA256SUMS-{VERSION}", ROOT / "evidence" / f"SHA256SUMS-{VERSION}.txt")
     for manifest in manifests:
         label = manifest.relative_to(ROOT).as_posix()
@@ -476,6 +650,9 @@ def audit_checksums():
         for name, digest in expected.items():
             if recorded.get(name) != digest:
                 issues.append(f"Missing or mismatched checksum in {label}: {name}")
+        if manifest in versioned_manifests:
+            for extra in sorted(set(recorded.keys()) - set(expected.keys())):
+                issues.append(f"Unexpected entry in {label}: {extra}")
     return issues
 
 
@@ -486,15 +663,22 @@ def audit_doc_references() -> list[str]:
         "0.5.3.zip",
         "0.5.4.zip",
         "0.5.5.zip",
+        "1.0.0.zip",
         "mag-v3-debug.apk",
         "mag-v9-debug.apk",
         "mag-v10-debug.apk",
         "mag-v11-debug.apk",
+        "mag-v12-debug.apk",
         "st-extension-0.5.1.zip",
     )
-    zip_re = re.compile(r"ais-companion-(?:windows-x64|st-extension|source)-(\d+\.\d+\.\d+)\.zip")
+    zip_re = re.compile(
+        r"ais-companion-(?:windows-x64|st-extension|st-server-plugin|source)-(\d+\.\d+\.\d+)\.zip"
+    )
     apk_re = re.compile(r"ais-companion-android-(?:arm64|x86_64)-mag-v(\d+)-debug\.apk")
-    for rel in ("README.md", "docs/GUIDE.md"):
+    engine_gz_re = re.compile(
+        r"ais-service-(?:android-arm64|android-x86_64|windows-amd64|linux-amd64|linux-arm64|darwin-arm64|darwin-amd64)-(\d+\.\d+\.\d+)\.gz"
+    )
+    for rel in ("README.md", "docs/GUIDE.md", f"docs/{VERSION}.md"):
         path = ROOT / rel
         if not path.is_file():
             issues.append(f"Missing required documentation file: {rel}")
@@ -511,6 +695,9 @@ def audit_doc_references() -> list[str]:
                 issues.append(
                     f"Outdated APK reference {m.group(0)!r} in {rel} (expected v{ANDROID_VERSION_CODE})"
                 )
+        for m in engine_gz_re.finditer(text):
+            if m.group(1) != VERSION:
+                issues.append(f"Outdated engine archive reference {m.group(0)!r} in {rel} (expected {VERSION})")
     return issues
 
 
@@ -586,6 +773,106 @@ def audit_archives() -> list[str]:
         except (OSError, zipfile.BadZipFile) as exc:
             issues.append(f"Could not inspect {ext_zip.name}: {exc}")
 
+    plugin_zip = DIST / f"ais-companion-st-server-plugin-{VERSION}.zip"
+    expected_plugin: dict[str, Path] | None = None
+    if plugin_zip.is_file() or versioned_bundled_plugin_names():
+        try:
+            expected_plugin = {name: path for path, name in server_plugin_archive_entries()}
+        except (OSError, SystemExit) as exc:
+            issues.append(f"Could not enumerate server-plugin archive entries: {exc}")
+
+    if plugin_zip.is_file() and expected_plugin is not None:
+        try:
+            with zipfile.ZipFile(plugin_zip) as zf:
+                names = zf.namelist()
+                present = set(names)
+                if len(names) != len(present):
+                    issues.append(f"Duplicate entries in {plugin_zip.name}")
+                for name in names:
+                    parts = set(Path(name).parts)
+                    if {".data", "bin", "test", "node_modules"}.intersection(parts):
+                        issues.append(f"Forbidden directory entry in {plugin_zip.name}: {name}")
+                    if Path(name).name.lower() in FORBIDDEN_SECRET_FILENAMES:
+                        issues.append(f"Forbidden secret file in {plugin_zip.name}: {name}")
+                for name in sorted(expected_plugin.keys() - present):
+                    issues.append(f"{plugin_zip.name} is missing {name}")
+                for name in sorted(present - expected_plugin.keys()):
+                    issues.append(f"Unexpected entry in {plugin_zip.name}: {name}")
+                for name in sorted(expected_plugin.keys() & present):
+                    if sha_bytes(zf.read(name)) != sha(expected_plugin[name]):
+                        issues.append(f"{plugin_zip.name} entry {name} differs from server-plugin/")
+        except (OSError, SystemExit, zipfile.BadZipFile) as exc:
+            issues.append(f"Could not inspect {plugin_zip.name}: {exc}")
+
+    bundled_plugin_names = versioned_bundled_plugin_names()
+    if bundled_plugin_names and expected_plugin is not None:
+        manifest_platforms: dict = {}
+        manifest_path = ROOT / "server-plugin" / "engine-manifest.json"
+        try:
+            loaded_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_manifest, dict) and isinstance(loaded_manifest.get("platforms"), dict):
+                manifest_platforms = loaded_manifest["platforms"]
+            else:
+                issues.append("server-plugin/engine-manifest.json is invalid for bundled plugin audit")
+        except (OSError, json.JSONDecodeError) as exc:
+            issues.append(f"Could not load server-plugin/engine-manifest.json for bundled plugin audit: {exc}")
+
+        bundle_prefix = "ais-companion-st-server-plugin-"
+        bundle_suffix = f"-{VERSION}.zip"
+        for bundled_name in bundled_plugin_names:
+            platform_id = bundled_name[len(bundle_prefix):-len(bundle_suffix)]
+            bundled_zip = DIST / bundled_name
+            platform_entry = manifest_platforms.get(platform_id)
+            if not isinstance(platform_entry, dict) or not platform_entry.get("binaryName"):
+                issues.append(
+                    f"Bundled server-plugin archive {bundled_name} has unknown platform {platform_id!r}"
+                )
+                continue
+            binary_name = str(platform_entry["binaryName"])
+            expected_bin_arc = f"ais-companion/bin/{binary_name}"
+            try:
+                with zipfile.ZipFile(bundled_zip) as zf:
+                    names = zf.namelist()
+                    present = set(names)
+                    if len(names) != len(present):
+                        issues.append(f"Duplicate entries in {bundled_name}")
+                    bin_entries: list[str] = []
+                    non_bin_present: set[str] = set()
+                    for name in names:
+                        parts = set(Path(name).parts)
+                        if {".data", "test", "node_modules"}.intersection(parts):
+                            issues.append(f"Forbidden directory entry in {bundled_name}: {name}")
+                        if Path(name).name.lower() in FORBIDDEN_SECRET_FILENAMES:
+                            issues.append(f"Forbidden secret file in {bundled_name}: {name}")
+                        if "bin" in parts:
+                            bin_entries.append(name)
+                        else:
+                            non_bin_present.add(name)
+                    for name in sorted(expected_plugin.keys() - non_bin_present):
+                        issues.append(f"{bundled_name} is missing {name}")
+                    for name in sorted(non_bin_present - expected_plugin.keys()):
+                        issues.append(f"Unexpected entry in {bundled_name}: {name}")
+                    for name in sorted(expected_plugin.keys() & non_bin_present):
+                        if sha_bytes(zf.read(name)) != sha(expected_plugin[name]):
+                            issues.append(f"{bundled_name} entry {name} differs from server-plugin/")
+                    if bin_entries != [expected_bin_arc]:
+                        issues.append(
+                            f"{bundled_name} bin entries mismatch: expected [{expected_bin_arc}], got {bin_entries}"
+                        )
+                    else:
+                        info = zf.getinfo(expected_bin_arc)
+                        if info.file_size <= 0:
+                            issues.append(f"{bundled_name} bundled binary {expected_bin_arc} is empty")
+                        if not binary_name.lower().endswith(".exe"):
+                            unix_mode = info.external_attr >> 16
+                            if unix_mode != 0o100755:
+                                issues.append(
+                                    f"{bundled_name} bundled binary {expected_bin_arc} has mode "
+                                    f"{oct(unix_mode)} (expected 0o100755)"
+                                )
+            except (OSError, KeyError, zipfile.BadZipFile) as exc:
+                issues.append(f"Could not inspect {bundled_name}: {exc}")
+
     source_zip = DIST / f"ais-companion-source-{VERSION}.zip"
     if source_zip.is_file():
         expected_source = {name: path for path, name in source_archive_entries()}
@@ -595,6 +882,12 @@ def audit_archives() -> list[str]:
                 present = set(names)
                 if len(names) != len(present):
                     issues.append(f"Duplicate entries in {source_zip.name}")
+                for name in names:
+                    p = Path(name)
+                    if ".data" in p.parts:
+                        issues.append(f"Forbidden .data entry in {source_zip.name}: {name}")
+                    if p.name.lower() in FORBIDDEN_SECRET_FILENAMES or p.suffix.lower() in FORBIDDEN_KEY_SUFFIXES:
+                        issues.append(f"Forbidden secret/key entry in {source_zip.name}: {name}")
                 for name in sorted(expected_source.keys() - present):
                     issues.append(f"{source_zip.name} is missing {name}")
                 for name in sorted(present - expected_source.keys()):
@@ -609,11 +902,34 @@ def audit_archives() -> list[str]:
 
 def source_archive_entries() -> list[tuple[Path, str]]:
     files = [ROOT / name for name in ("README.md", "go.mod", ".gitignore")]
-    for directory in ("android", "cmd", "design-system", "desktop-ui", "docs", "extension", "internal", "native", "scripts", "windows"):
-        for path in (ROOT / directory).rglob("*"):
-            if not path.is_file() or SOURCE_EXCLUDED_DIRS.intersection(path.parts):
+    for directory in (
+        ".github",
+        "android",
+        "cmd",
+        "design-system",
+        "desktop-ui",
+        "docs",
+        "extension",
+        "internal",
+        "native",
+        "scripts",
+        "server-plugin",
+        "windows",
+    ):
+        base = ROOT / directory
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*"):
+            if not path.is_file():
                 continue
-            if path.suffix.lower() in SOURCE_EXCLUDED_SUFFIXES or path.name.endswith("~"):
+            rel_parts = path.relative_to(ROOT).parts
+            if SOURCE_EXCLUDED_DIRS.intersection(rel_parts):
+                continue
+            if (
+                path.suffix.lower() in SOURCE_EXCLUDED_SUFFIXES
+                or path.name.lower() in FORBIDDEN_SECRET_FILENAMES
+                or path.name.endswith("~")
+            ):
                 continue
             files.append(path)
     return [(path, f"ais-companion/{path.relative_to(ROOT).as_posix()}") for path in sorted(files)]
@@ -706,7 +1022,7 @@ def audit_release(args):
         if not (ROOT / rel).is_file():
             issues.append(f"Missing required license file: {rel}")
 
-    # 2. Scan source, root README.md, and docs/evidence for secrets or forbidden key/DPAPI files.
+    # 2. Scan source, root README.md, and docs/evidence for secrets or forbidden key/DPAPI/vault files.
     cookie_names = r"(?:__Secure-1PSID|__Secure-3PSID|SAPISID|__Secure-1PAPISID|__Secure-3PAPISID|__Secure-1PSIDTS)"
     canary_guard = r"(?!(?:ais-canary-|canary-secret-))"
     secret_patterns = [
@@ -727,24 +1043,64 @@ def audit_release(args):
         ("private_key_block", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
         ("github_pat", re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}")),
     ]
-    scan_roots = ("android", "cmd", "design-system", "desktop-ui", "docs", "evidence", "extension", "internal", "native", "scripts", "windows")
+    scan_roots = (
+        ".github",
+        "android",
+        "cmd",
+        "design-system",
+        "desktop-ui",
+        "docs",
+        "evidence",
+        "extension",
+        "internal",
+        "native",
+        "scripts",
+        "server-plugin",
+        "windows",
+    )
+    walk_prune_dirs = {
+        "__pycache__", ".git", ".pytest_cache", "node_modules", "dist",
+        "obj", "build", ".gradle", ".kotlin", ".playwright-cli",
+    }
     scan_files: list[Path] = []
+    if (ROOT / ".data").exists():
+        issues.append("Forbidden runtime .data directory in repository root")
     for top_file in sorted(ROOT.iterdir()):
         if top_file.is_file():
             if top_file.suffix.lower() in FORBIDDEN_KEY_SUFFIXES:
                 issues.append(f"Forbidden key/DPAPI file in repository root: {top_file.name}")
+            if top_file.name.lower() in FORBIDDEN_SECRET_FILENAMES:
+                issues.append(f"Forbidden secret/vault file in repository root: {top_file.name}")
             if top_file.name == "README.md":
                 scan_files.append(top_file)
     for d in scan_roots:
-        for p in (ROOT / d).rglob("*"):
-            if not p.is_file() or SOURCE_EXCLUDED_DIRS.intersection(p.parts):
-                continue
-            if p.suffix.lower() in FORBIDDEN_KEY_SUFFIXES:
-                issues.append(f"Forbidden key/DPAPI file in source tree: {p.relative_to(ROOT).as_posix()}")
-                continue
-            if p.suffix.lower() in (".png", ".jpg", ".ico", ".zip", ".apk", ".exe", ".so", ".pyc"):
-                continue
-            scan_files.append(p)
+        root_dir = ROOT / d
+        if not root_dir.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root_dir):
+            cur = Path(dirpath)
+            if ".data" in dirnames:
+                rel_data = (cur / ".data").relative_to(ROOT).as_posix()
+                issues.append(f"Forbidden runtime .data directory in source tree: {rel_data}")
+            if d == "server-plugin" and "bin" in dirnames:
+                rel_bin = (cur / "bin").relative_to(ROOT).as_posix()
+                issues.append(f"Forbidden binary directory in server-plugin source tree: {rel_bin}")
+            dirnames[:] = [
+                dn for dn in sorted(dirnames)
+                if dn not in walk_prune_dirs and dn not in (".data", "bin")
+            ]
+            for fname in sorted(filenames):
+                p = cur / fname
+                rel_posix = p.relative_to(ROOT).as_posix()
+                if fname.lower() in FORBIDDEN_SECRET_FILENAMES:
+                    issues.append(f"Forbidden secret/vault file in source tree: {rel_posix}")
+                    continue
+                if p.suffix.lower() in FORBIDDEN_KEY_SUFFIXES:
+                    issues.append(f"Forbidden key/DPAPI file in source tree: {rel_posix}")
+                    continue
+                if p.suffix.lower() in (".png", ".jpg", ".ico", ".zip", ".apk", ".exe", ".so", ".gz", ".pyc"):
+                    continue
+                scan_files.append(p)
     scanned = 0
     for p in scan_files:
         scanned += 1
@@ -756,23 +1112,122 @@ def audit_release(args):
             if pat.search(text):
                 issues.append(f"Potential secret ({label}) in {p.relative_to(ROOT).as_posix()}")
 
-    # 3. Verify version consistency across core, Windows (Companion.cs + Install.ps1), extension, and docs.
+    # 3. Verify version consistency across core, Windows, extension, server-plugin, and docs.
     core_text = (ROOT / "internal/core/core.go").read_text(encoding="utf-8")
     win_text = (ROOT / "windows/Companion.cs").read_text(encoding="utf-8")
+    win_manifest_text = (ROOT / "windows/AISCompanion.manifest").read_text(encoding="utf-8")
     install_text = (ROOT / "windows/Install.ps1").read_text(encoding="utf-8-sig")
-    ext_manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
+    ext_manifest = None
+    try:
+        ext_manifest = json.loads((ROOT / "extension/manifest.json").read_text(encoding="utf-8"))
+        if not isinstance(ext_manifest, dict):
+            issues.append("extension/manifest.json must be a JSON object")
+            ext_manifest = None
+    except (OSError, json.JSONDecodeError) as exc:
+        issues.append(f"Could not parse extension/manifest.json: {exc}")
     if f'const Version = "{VERSION}"' not in core_text:
         issues.append("internal/core/core.go version mismatch")
     if f'private const string Version = "{VERSION}";' not in win_text:
         issues.append("windows/Companion.cs version mismatch")
     if f'[assembly: AssemblyVersion("{VERSION}.0")]' not in win_text:
         issues.append("windows/Companion.cs AssemblyVersion mismatch")
+    if f'version="{VERSION}.0"' not in win_manifest_text:
+        issues.append("windows/AISCompanion.manifest version mismatch")
     install_ver_match = re.search(r"version\.txt'\)\s+-Value\s+'([^']+)'", install_text)
     if not install_ver_match or install_ver_match.group(1) != VERSION:
         actual = install_ver_match.group(1) if install_ver_match else "<missing>"
         issues.append(f"windows/Install.ps1 version mismatch (expected {VERSION}, got {actual})")
-    if ext_manifest.get("version") != VERSION:
+    if ext_manifest is not None and ext_manifest.get("version") != VERSION:
         issues.append("extension/manifest.json version mismatch")
+
+    # Server plugin package.json, engine-manifest.json, and embedded UI consistency.
+    plugin_pkg_path = ROOT / "server-plugin/package.json"
+    if not plugin_pkg_path.is_file():
+        issues.append("Missing server-plugin/package.json")
+    else:
+        try:
+            plugin_pkg = json.loads(plugin_pkg_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            issues.append(f"Could not parse server-plugin/package.json: {exc}")
+            plugin_pkg = None
+        if plugin_pkg is not None and not isinstance(plugin_pkg, dict):
+            issues.append("server-plugin/package.json must be a JSON object")
+            plugin_pkg = None
+        if plugin_pkg is not None:
+            if plugin_pkg.get("version") != VERSION:
+                issues.append(f"server-plugin/package.json version mismatch (expected {VERSION}, got {plugin_pkg.get('version')})")
+            if plugin_pkg.get("type") != "module":
+                issues.append("server-plugin/package.json must set type='module'")
+            if plugin_pkg.get("main") != "index.mjs":
+                issues.append("server-plugin/package.json must set main='index.mjs'")
+            if "dependencies" in plugin_pkg:
+                issues.append("server-plugin/package.json must not declare runtime 'dependencies'")
+
+    plugin_manifest_path = ROOT / "server-plugin/engine-manifest.json"
+    if not plugin_manifest_path.is_file():
+        issues.append("Missing server-plugin/engine-manifest.json")
+    else:
+        try:
+            plugin_manifest = json.loads(plugin_manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            issues.append(f"Could not parse server-plugin/engine-manifest.json: {exc}")
+            plugin_manifest = None
+        if plugin_manifest is not None and not isinstance(plugin_manifest, dict):
+            issues.append("server-plugin/engine-manifest.json must be a JSON object")
+            plugin_manifest = None
+        if plugin_manifest is not None:
+            if plugin_manifest.get("version") != VERSION:
+                issues.append(
+                    f"server-plugin/engine-manifest.json version mismatch (expected {VERSION}, got {plugin_manifest.get('version')})"
+                )
+            if plugin_manifest.get("releaseTag") != f"v{VERSION}":
+                issues.append(
+                    f"server-plugin/engine-manifest.json releaseTag mismatch (expected v{VERSION}, got {plugin_manifest.get('releaseTag')})"
+                )
+            if plugin_manifest.get("checksumsAsset") != f"SHA256SUMS-{VERSION}":
+                issues.append(
+                    f"server-plugin/engine-manifest.json checksumsAsset mismatch (expected SHA256SUMS-{VERSION})"
+                )
+            platforms = plugin_manifest.get("platforms", {})
+            if not isinstance(platforms, dict) or not platforms:
+                issues.append("server-plugin/engine-manifest.json platforms map is empty")
+            else:
+                for platform_id, entry in platforms.items():
+                    if not isinstance(entry, dict):
+                        issues.append(f"server-plugin/engine-manifest.json invalid platform entry for {platform_id}")
+                        continue
+                    expected_asset = f"ais-service-{platform_id}-{VERSION}.gz"
+                    asset_name = entry.get("assetName")
+                    manifest_sha = str(entry.get("sha256", ""))
+                    if asset_name != expected_asset:
+                        issues.append(
+                            f"server-plugin/engine-manifest.json assetName mismatch for {platform_id}: "
+                            f"expected {expected_asset}, got {asset_name}"
+                        )
+                    if manifest_sha and not re.fullmatch(r"[0-9a-f]{64}", manifest_sha):
+                        issues.append(f"server-plugin/engine-manifest.json invalid sha256 for {platform_id}")
+                    gz_path = DIST / expected_asset
+                    if gz_path.is_file():
+                        actual_sha = sha(gz_path)
+                        if manifest_sha != actual_sha:
+                            issues.append(
+                                f"server-plugin/engine-manifest.json sha256 mismatch for {platform_id} vs dist/{expected_asset}"
+                            )
+                    elif manifest_sha and args.require_artifacts:
+                        issues.append(
+                            f"server-plugin/engine-manifest.json records sha256 for {platform_id} but dist/{expected_asset} is missing"
+                        )
+
+    plugin_ui_html = ROOT / "server-plugin/ui/index.html"
+    desktop_ui_html = ROOT / "desktop-ui/dist/index.html"
+    if not plugin_ui_html.is_file():
+        issues.append("Missing server-plugin/ui/index.html")
+    elif desktop_ui_html.is_file():
+        if sha(plugin_ui_html) != sha(desktop_ui_html):
+            issues.append("server-plugin/ui/index.html SHA-256 differs from desktop-ui/dist/index.html")
+    elif args.require_artifacts:
+        issues.append("Missing desktop-ui/dist/index.html for server-plugin UI parity check")
+
     activity = (ROOT / "android/src/app/ais/local/companion/MainActivity.java").read_text(encoding="utf-8")
     if "installedVersion() +" not in activity or ".versionName" not in activity:
         issues.append("Android header must read the installed package version")
@@ -806,7 +1261,22 @@ def audit_release(args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("target", choices=("windows", "windows-service", "android", "android-test", "extension", "source", "probe-android-runtime", "checksums", "audit-release"))
+    parser.add_argument(
+        "target",
+        choices=(
+            "windows",
+            "windows-service",
+            "android",
+            "android-test",
+            "extension",
+            "server-plugin",
+            "engine-gz",
+            "source",
+            "probe-android-runtime",
+            "checksums",
+            "audit-release",
+        ),
+    )
     parser.add_argument("--go", type=Path, default=Path.home() / "go-sdk/go/bin/go.exe")
     parser.add_argument("--sdk", type=Path, default=Path("D:/android-sdk"))
     parser.add_argument("--java", type=Path, default=Path("D:/airi-toolchain/jdk21/jdk-21.0.12.1+1"))
@@ -821,6 +1291,12 @@ def main():
     parser.add_argument("--version-code", type=int, default=ANDROID_VERSION_CODE)
     parser.add_argument("--version-name", default=VERSION)
     parser.add_argument("--legacy-ui", action="store_true", help="Build legacy WinForms / javac UI instead of Mineral Bloom modern UI")
+    parser.add_argument("--skip-ui-build", action="store_true", help="Skip pnpm desktop-ui build during server-plugin packaging")
+    parser.add_argument("--bundle-platform", help="Optional platformId to emit an additional self-contained server-plugin ZIP")
+    parser.add_argument("--bundle-binary", type=Path, help="Path to native engine binary matching --bundle-platform")
+    parser.add_argument("--platform", help="Target platformId for engine-gz (must exist in server-plugin/engine-manifest.json)")
+    parser.add_argument("--binary", type=Path, help="Path to native engine binary for engine-gz")
+    parser.add_argument("--update-manifest", action="store_true", help="Write deterministic .gz SHA-256 back to server-plugin/engine-manifest.json")
     args = parser.parse_args()
     WORK.mkdir(exist_ok=True)
     DIST.mkdir(exist_ok=True)
@@ -838,6 +1314,10 @@ def main():
                 raise SystemExit(f"Missing required extension file: {src}")
             entries.append((src, f"ais-companion/{name}"))
         zip_files(DIST / f"ais-companion-st-extension-{VERSION}.zip", entries)
+    elif args.target == "server-plugin":
+        build_server_plugin(args)
+    elif args.target == "engine-gz":
+        build_engine_gz(args)
     elif args.target == "source":
         zip_files(DIST / f"ais-companion-source-{VERSION}.zip", source_archive_entries())
     elif args.target == "checksums":
