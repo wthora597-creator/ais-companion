@@ -406,7 +406,7 @@ jobs:
         include:
           - platform_id: darwin-arm64
             arch: arm64
-            runner: macos-14
+            runner: macos-15
           - platform_id: darwin-amd64
             arch: amd64
             runner: macos-15-intel
