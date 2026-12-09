@@ -24,7 +24,11 @@ for entries in root.get('patch', {}).values():
             paths.add(setting['path'].rstrip('/'))
 paths.discard('')
 paths.discard('.')
-paths.update({'storage', 'image', 'netwerk', 'widget', 'remote', 'servo'})
+paths.update({
+    '.cargo', 'dom', 'gfx', 'image', 'layout', 'media', 'netwerk', 'nsprpub',
+    'remote', 'security', 'servo', 'storage', 'testing', 'toolkit', 'tools',
+    'widget', 'xpcom',
+})
 for path in sorted(paths):
     print(path)
 PY
@@ -37,7 +41,7 @@ import sys
 
 root = pathlib.Path.cwd()
 obj = pathlib.Path(sys.argv[1]).resolve() if sys.argv[1] else root
-for _ in range(24):
+for _ in range(256):
     features = ["--all-features"] if sys.argv[1] else ["--no-deps", "--offline"]
     probe = subprocess.run(
         ["cargo", "metadata", *features, "--format-version", "1", "--manifest-path", str(root / "Cargo.toml")],

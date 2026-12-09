@@ -336,6 +336,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends m4 nasm pkg-config autoconf2.13 clang llvm
           rustup target add aarch64-linux-android
           cargo install --locked cbindgen
+          export PATH="$HOME/.cargo/bin:$PATH"
           firefox_dir=/tmp/ais-android-work/firefox
           obj_dir=/tmp/ais-android-work/obj-android
           bundle_dir=/tmp/ais-android-work/moz-bundle
