@@ -11,7 +11,8 @@ AIS 本地伴侣 · 会话无感保活扩展（Chrome / Edge 版）v1.3.0
 --------
 本扩展在 `manifest.json` 中内置了固定公钥（`key`），加载后浏览器派生的扩展 ID 恒定为：
 fcfaijebhjnofkikoamkedmabfmmfgam
-AIS 本地伴侣本地服务（`ais-service.exe`）通过回环地址 + Origin 白名单双重校验，仅放行该官方扩展 ID 与 Firefox 保活扩展，彻底阻断任何外部网页的跨站请求（CSRF）。
+扩展需要访问 Google 网站登录信息，并将相关 Cookie 同步给本机伴侣。请仅在可信设备上加载。不要分享浏览器配置目录或导出的 Cookie。
+旧版用户请在使用的每份浏览器配置里重新加载新扩展，并检查版本号。
 
 安装步骤（Microsoft Edge / Google Chrome）
 ------------------------------------------

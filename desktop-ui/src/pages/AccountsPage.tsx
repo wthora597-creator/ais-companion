@@ -440,7 +440,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                   <span className="mb-tag">纯本机 127.0.0.1</span>
                 </div>
                 <span className="mb-muted" style={{ fontSize: 12.5 }}>
-                  通过本机 Firefox 或 Chrome / Edge 扩展后台同源静默刷新滚动 Cookie，全程不弹网页、不触发异地/无头风控，自动加密回写本机账号。
+                  请保持浏览器在后台运行。扩展将 Google 登录信息同步给本机伴侣，账号库加密保存。Google 要求重新登录时，请在原浏览器中完成验证。
                 </span>
               </div>
 
@@ -550,7 +550,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
                     onChange={(e) => void handleSaveKeepalive({ autoSwitchOnQuota: e.target.checked })}
                   />
                   <span>
-                    429 额度用尽自动切换下一个已启用账号并当场无感重发请求（本次会话内不再自动切回已 429 的账号，除非手动切换或全部已满）
+                    额度用尽（429）时，若尚未输出回复，允许用下一个已启用账号重新发送本次对话。仅在所有启用账号都适合接收对话内容时开启。
                   </span>
                 </label>
               </div>
