@@ -32,6 +32,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
+      pinned: ${{ steps.meta.outputs.pinned }}
     steps:
       - uses: actions/checkout@v4
 
@@ -86,9 +87,23 @@ jobs:
                       f"Tag version {version!r} does not match server-plugin/package.json version {pkg_ver!r}"
                   )
 
+          # A full release is uploaded as one reviewed set. Rebuilding on a tag
+          # would overwrite the engines and invalidate hashes in bundled ZIPs.
+          sums = Path(f"evidence/SHA256SUMS-{version}.txt")
+          pinned = os.environ["GITHUB_EVENT_NAME"] == "push" and sums.is_file()
+          if pinned:
+              manifest = json.loads(Path("server-plugin/engine-manifest.json").read_text(encoding="utf-8"))
+              entries = set(sums.read_text(encoding="ascii").splitlines())
+              for platform in ("windows-amd64", "android-arm64", "linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"):
+                  digest = manifest["platforms"][platform]["sha256"]
+                  if not re.fullmatch("[0-9a-f]{64}", digest) or f"{digest}  ais-service-{platform}-{version}.gz" not in entries:
+                      raise SystemExit(f"Release checksum mismatch for {platform}")
+              print("Pinned release checksums verified. Skipping tag rebuild, upload and mirror.")
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"version={version}\n")
               out.write(f"tag={tag}\n")
+              out.write(f"pinned={str(pinned).lower()}\n")
           print(f"Resolved release version={version}, tag={tag}")
           PY
 
@@ -111,6 +126,7 @@ jobs:
 
   build-windows-amd64:
     needs: prepare
+    if: needs.prepare.outputs.pinned != 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -214,6 +230,7 @@ jobs:
 
   build-linux:
     needs: prepare
+    if: needs.prepare.outputs.pinned != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -305,6 +322,7 @@ jobs:
 
   build-android-arm64:
     needs: prepare
+    if: needs.prepare.outputs.pinned != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -401,6 +419,7 @@ jobs:
 
   build-macos:
     needs: prepare
+    if: needs.prepare.outputs.pinned != 'true'
     strategy:
       fail-fast: false
       matrix:

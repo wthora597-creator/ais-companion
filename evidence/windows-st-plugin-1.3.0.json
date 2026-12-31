@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp_utc": "2026-12-31T04:55:08.143Z",
+  "timestamp_utc": "2026-12-31T05:11:55.827Z",
   "version": "1.3.0",
   "environment": {
     "os": "win32 x64",
@@ -80,14 +80,14 @@
       "post_cancel_recovery_reply": "本地响应🙂"
     },
     "kill_worker_lazy_wake": {
-      "killed_worker_pid": 11076,
+      "killed_worker_pid": 30120,
       "state_after_kill": "runtime_recovering",
       "pids_right_after_kill": 1,
       "manual_restart_clicked": false,
-      "woken_worker_pid": 31220,
+      "woken_worker_pid": 20420,
       "pid_changed": true,
       "lazy_wake_reply": "本地响应🙂",
-      "lazy_wake_roundtrip_ms": 441,
+      "lazy_wake_roundtrip_ms": 343,
       "state_after_wake": "running"
     },
     "st_page_errors": 0,
@@ -95,7 +95,7 @@
   },
   "phase3_shutdown_and_regression": {
     "woken_worker_exited_cleanly": true,
-    "orphan_cleanup_ms": 2760,
+    "orphan_cleanup_ms": 2416,
     "remaining_orphan_ais_service_count": 0,
     "st_plugins_dir_restored": true,
     "standalone_mode_regression": {

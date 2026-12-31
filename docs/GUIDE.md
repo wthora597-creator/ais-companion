@@ -1,189 +1,130 @@
-# AIS 本地伴侣（1.3.0）使用教程
+# AIS 本地伴侣 1.3.0 使用教程
 
-**AIS 本地伴侣**在你的本机运行，通过你本人的 Google AI Studio 账户凭据直连 AI Studio，并在本机环回地址（默认 `http://127.0.0.1:41891/v1`，支持自定义本地端口）提供标准 OpenAI 兼容接口（含流式聊天、工具调用与图片输入），供同设备上的 **SillyTavern（ST）** 或 **TauriTavern（TT）** 聊天使用。
+第一次使用建议先跑通离线对话，再接入自己的 Google 账号。已经在用旧版的用户先看[升级与回退](#upgrade)。
 
-> **1.3.0 候选版使用范围**：
-> 1. **新增反代图片输入（Vision）**：兼容 OpenAI 标准 `image_url` 与 `input_image` 块（支持 PNG/JPEG/WebP/GIF/BMP/TIFF/HEIC/HEIF，单图与总解码上限 20 MiB、最多 32 张图、单请求体上限 32 MiB）；在线通道自动复用 Google Drive 上传并在受限时无缝回退内联发送。
-> 2. **全新 Material 3 界面与通俗中文文案**：Web / 服务端插件控制台、SillyTavern 扩展、Windows 桌面端与 Android APK（`v15`）全面重构为 Google Material 3 风格（浅色 / 深色 / 自动），一级导航简化为 **首页、账号、模型、网络、诊断**。
-> 3. **全平台 SillyTavern 服务端插件（零 npm 依赖）与双模扩展**：继续支持 Windows、Linux、macOS 与 Android Termux 免 APK 托管运行、请求懒唤醒与 Termux 软保活。
+| 我的环境 | 从哪里开始 |
+| --- | --- |
+| Windows 电脑，希望关闭 AI Studio 标签页后继续续期 | [桌面版与浏览器扩展](#browser) |
+| Android 里的 Termux 酒馆 | [Termux 安装](#termux) |
+| Windows、Linux、macOS 上的 SillyTavern，希望随酒馆启动 | [服务端插件](#server) |
+| Android 上的 TauriTavern | [独立 APK](#android) |
+| 伴侣已经启动 | [填写连接参数，发第一条消息](#connect) |
 
-> **凭据保护**  Google 登录凭据具备会话权限。Windows 账号库使用当前用户 DPAPI，Android 使用 Keystore，酒馆服务端插件使用本机密钥和加密库。不要分享导出的 Cookie、浏览器配置、账号库或插件 .data 目录。设置和账号元数据不等同于加密凭据。在线请求会发往 Google。
+在**运行酒馆后端的设备**上选一种方式启动伴侣。例如手机浏览器访问电脑上的 SillyTavern，伴侣就装在电脑上。不要同时让桌面版和服务端插件占用同一端口。
 
----
+<a id="browser"></a>
+## Windows 桌面版与浏览器保活
 
-## 一、准备工作
+1. 下载 [Windows x64 完整包](https://github.com/wthora597-creator/ais-companion/releases/download/v1.3.0/ais-companion-windows-x64-1.3.0.zip)，将整个 ZIP 解压到一个准备长期保留的目录。不要只拖出 EXE。若系统提示缺少运行环境，安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0) 和 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
+2. 打开 `AIS Companion.exe`，在「首页」点「启动服务」。只想确认酒馆能否连上时，可以直接跳到[离线自检](#connect)。
+3. 在日常使用的浏览器配置中登录自己的 [Google AI Studio](https://aistudio.google.com/)，确认能进入对话页。回到伴侣的「账号」页，找到「浏览器扩展持续保活」。安装按钮会提供本地文件和操作指引，最后一步需要在浏览器里完成。
 
-### 1. 准备网络环境
-- 伴侣需要直连 Google AI Studio（`aistudio.google.com` 等域名）。
-- **Windows / macOS / Linux**：如访问 Google 需要代理，开启代理软件的**系统代理**或 **TUN 模式**即可，伴侣默认自动跟随系统代理；也可在 **「04 拓扑」** 手动配置 HTTP / HTTPS / SOCKS5 代理。
-- **Android（Termux 服务端插件或独立 APK）**：开启手机上的 VPN / 代理软件（TUN 模式或本地 HTTP/SOCKS5 代理）；伴侣支持在 **「04 拓扑」** 手动配置上游代理，或跟随系统网络切换自动恢复。
+**授权之前**　扩展有权访问 Google 网站及登录 Cookie，并向本机伴侣同步会话。只在可信的电脑与浏览器配置中加载。希望把工作账号和私人账号隔开时，建议单独建立浏览器配置，只登录要导入的账号。
 
-### 2. 导出本人 Google AI Studio 凭据（任选其一）
-用浏览器登录 [Google AI Studio](https://aistudio.google.com/) 并确认能正常打开对话页后，导出以下任意一种格式（大小上限 256 KiB）：
-- **Cookie-Editor 等扩展导出的 JSON**（推荐，导出 `.json` 文件或复制全部 JSON）
-- **Playwright `storage_state.json`**
-- **Netscape `cookies.txt`**
-- **单行 `Cookie:` 请求头文本**（需包含 `__Secure-1PSID`、`SAPISID`、`__Secure-1PAPISID`、`__Secure-3PAPISID`）
+### Chrome 和 Edge
 
-> **设备绑定会话说明**：现代 Chrome 导出的 Cookie 常含设备绑定字段 `__Secure-1PSIDRTS`。伴侣会**直接放行导入并显示提醒**，但此类会话绑定原浏览器设备，通常约 **2 小时后可能失效**，失效后重新导出导入即可；如需更长有效期，建议改用 Firefox 或无痕窗口重新登录 AI Studio 后导出普通会话。
+1. 点「安装 Chrome/Edge 扩展」。Chrome 地址栏输入 `chrome://extensions/`，Edge 输入 `edge://extensions/`。
+2. 打开「开发者模式」或「开发人员模式」，点「加载已解压的扩展程序」。
+3. 选择完整包里的 **`extensions/chrome-edge` 文件夹**。选到能看到 `manifest.json` 的这一层。保留这个文件夹，移动或删除它会影响下次加载。[Chrome 官方步骤](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world)
 
----
+### Firefox 正式版
 
-## 二、选择部署方式并启动伴侣
+1. 点「安装 Firefox 扩展」。在 Firefox 地址栏输入 `about:debugging#/runtime/this-firefox` 并回车。
+2. 在「此 Firefox」中点「临时载入附加组件」，选 **`extensions/firefox/manifest.json` 文件**。看到扩展出现在「临时扩展」列表后，可关闭调试页。
+3. **每次完全退出 Firefox 再打开，都要重新执行前两步**。本版没有 Mozilla 签名，直接双击随包的 XPI 可能被拒绝。请保留签名验证开启。[Mozilla 临时安装说明](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
 
-候选版请使用随附的本地安装包。公开发布后可在 [Releases](https://github.com/wthora597-creator/ais-companion/releases) 检查版本及 SHA256SUMS。发布前远程安装脚本和按需下载可能不可用。
+Firefox 只有默认容器支持周期同步，其他容器可手动导入。需要长期后台运行且不想每次重载时，优先用 Chrome 或 Edge。
 
-### 方式 A（推荐）：SillyTavern 服务端插件（Windows / Linux / macOS / Android Termux 免 APK）
+### 导入账号并检查续期
 
-适用场景：希望伴侣随 SillyTavern 自动启停、不想额外维护独立窗口或 Android 独立 APK、或需要在 Linux 服务器 / macOS / Android Termux 上一站式管理。
+1. 回到「账号」。如果状态一直是「等待扩展连接」，确认服务、浏览器和刚才装扩展的用户配置都已打开。
+2. 显示已连接后点「从浏览器一键导入」，也可以点扩展弹窗的「导入浏览器账号」。核对识别出的账号，选择要使用的账号，停用不希望参与请求的账号。
+3. 点「立即免开网页续期」，查看同步时间与结果。以后可关闭 AI Studio 标签页，保持浏览器和伴侣运行。默认约每 30 分钟尝试一次。自动启动浏览器默认关闭。系统休眠、浏览器退出、Google 要求重新登录时，续期可能中断。
 
-> **多用户权限说明**：若启用了 SillyTavern 多用户模式，仅**管理员账户**可访问伴侣管理面板与控制接口，普通用户会自动收到 403 提示且无法操作服务或读取配置。
+**多账号行为**　回复开始前遇到 401 时，伴侣可尝试恢复登录。遇到 429 时默认允许改用其他已启用账号重试，同一段对话内容可能因此发给另一个账号。若要求隔离，请关闭额度自动切换或只启用一个账号。回复已经开始后不会自动换号续写。停用只影响请求分配，同一浏览器会话内的账号仍可能同步。要停止同步，请在对应浏览器配置里停用或移除扩展，必要时退出 Google 登录。
 
-#### 1. 一键安装（Android Termux / Linux / macOS 推荐，全程免动文件管理器）
+<a id="termux"></a>
+## Android 上的 Termux 酒馆
 
-> **无需打开文件管理器（MT 管理器等）**：一键脚本会自动找到酒馆目录、下载对应平台安装包并做 `SHA256SUMS-1.3.0` 强校验、解压至 `plugins/ais-companion/`（覆盖升级时自动保留 `.data/` 加密凭据）、自动赋可执行权限（`chmod 755`），并自动备份和修改 `config.yaml` 开启 `enableServerPlugins: true`。**跑完脚本后不需要再去文件管理器手动解压或改配置文件。**
+先停止 SillyTavern，备份 `config.yaml` 和现有 `plugins/ais-companion/`，包括隐藏的 `.data/`。在 Termux 的 `$HOME` 下运行酒馆，避免共享存储 `/sdcard` 阻止执行。
 
-1. **打开可用命令行（兼容被酒馆一键自启动脚本占用的 Termux）**：
-   - 如果你的 Termux 一打开就自动启动酒馆或弹出菜单：在 Termux 屏幕**最左侧向右滑**拉出侧边栏 → **长按**底部的 **`NEW SESSION`** → 选择 **`Failsafe`**（跳过自启动脚本进入干净终端）；也可以按 `Ctrl + C` 退回命令行。
-   - 粘贴并执行以下一行命令（Android ARM64 会自动下载内置原生引擎的离线全量包）：
-     ```bash
-     export PATH="/data/data/com.termux/files/usr/bin:$PATH"; curl -fsSL https://raw.githubusercontent.com/wthora597-creator/ais-companion/main/scripts/install-termux.sh | bash
-     ```
-   - 常用环境变量（仅在需要时加在 `bash` 前）：
-     - 酒馆在冷门自定义路径（脚本未自动扫到）：`... | ST_DIR="$HOME/SillyTavern" bash`
-     - 使用 GitHub 下载加速前缀：`... | GH_PROXY=https://gh-proxy.com/ bash`
-     - 使用本地已下载 ZIP 离线安装：`LOCAL_ZIP=/path/to/ais-companion-st-server-plugin-android-arm64-1.3.0.zip bash scripts/install-termux.sh`
-2. **跑完脚本后，剩下 4 步即可开始聊天（全部在浏览器完成）**：
-   1. **重启 Termux / 酒馆**：彻底关闭 Termux 再重新打开，让酒馆重新读取 `config.yaml` 并加载服务端插件。
-   2. **浏览器进控制台导入 Cookie 并启动**：
-      - 打开 `http://127.0.0.1:8000/api/plugins/ais-companion/ui`（如果酒馆端口不是 `8000` 或通过局域网访问，替换为你的酒馆地址）。
-      - 在 **「02 凭据」** 粘贴或导入本人 Google AI Studio Cookie（手机需保持 VPN / 代理开启，或在 **「04 拓扑」** 配置代理）。
-      - 切回 **「01 枢纽」** 点击 **「启动服务」**，等待状态变为在线就绪后点击 **「复制配对密钥」**。
-   3. **在酒馆连接**：切到酒馆 **「API 连接」**，选择 `Chat Completion` → `Custom (OpenAI-compatible)`，地址填 `http://127.0.0.1:41891/v1`，API Key 粘贴刚才复制的**配对密钥**（不是 Google Cookie），开启流式输出并刷新选择 Gemini 模型（详见下方 [第三节](#三连接酒馆)）。
-      - *可选更省事*：在酒馆网页 **「扩展 → 安装扩展」** 粘贴 `https://github.com/wthora597-creator/ais-companion-st-extension` 安装配套前端扩展，之后可直接在酒馆扩展面板里一键打开控制台、复制配对密钥和填入本地连接。
-   4. **设置后台保活（建议）**：在手机系统设置里将 **Termux** 设为 **「不限制后台电量」**，防止锁屏后被系统杀掉。
+先下载本版脚本并阅读内容。
 
-#### 2. 手动安装（Windows 或自行解压离线包时使用）
+```bash
+curl -fL https://raw.githubusercontent.com/wthora597-creator/ais-companion/v1.3.0/scripts/install-termux.sh -o install-ais-130.sh
+cat install-ais-130.sh
+```
 
-> 仅手动安装时需要自己修改 `config.yaml` 和解压文件；使用上方一键脚本可跳过本节。
+确认路径后执行，下面假定酒馆在 `$HOME/SillyTavern`。
 
-1. **开启服务端插件支持**：编辑 SillyTavern 根目录下的 `config.yaml`，确保存在：
-   ```yaml
-   enableServerPlugins: true
-   ```
-2. **解压插件包（两种包任选）**：
-   - **通用轻量包（约 173 KB，零 npm 依赖）**：
-     1. 下载 `ais-companion-st-server-plugin-1.3.0.zip`，解压到 SillyTavern 根目录的 `plugins/` 下，确保路径结构为 `plugins/ais-companion/index.mjs`、`plugins/ais-companion/package.json`。
-     2. 重启 SillyTavern（Node.js 需 `>= 18.18.0`，无需执行 `npm install`）。
-     3. 浏览器打开 `http://<你的酒馆地址>/api/plugins/ais-companion/ui`，在「首页 / 运行组件」点击 **「下载组件」**——插件会自动按平台拉取对应 `ais-service-<platform>-1.3.0.gz` 并基于 `SHA256SUMS-1.3.0` 做严格 SHA-256 校验与原子解压安装（自动遵循「网络」的 HTTP / SOCKS5 代理）。
-   - **离线直放 / Android Termux 免联网全量包**：
-     - **Android Termux 手动安装**可下载 `ais-companion-st-server-plugin-android-arm64-1.3.0.zip`，解压至 `plugins/` 使二进制位于 `plugins/ais-companion/bin/ais-service-android-arm64`（确保 `chmod 755`），重启 ST 即刻就绪，无需额外联网下载引擎。
-     - 其他平台如需离线安装：下载对应平台的 `ais-service-<platform>-1.3.0.gz`，解压出原生可执行文件放入 `plugins/ais-companion/bin/`（文件名与 `engine-manifest.json` 的 `binaryName` 一致，如 `ais-service-windows-amd64.exe`、`ais-service-linux-amd64`、`ais-service-android-arm64`），非 Windows 平台执行 `chmod 755` 即可。也可通过环境变量 `AIS_SERVICE_BINARY=/path/to/ais-service` 指定自定义路径。
-3. **导入凭据并启动**：重启酒馆后打开 `http://<你的酒馆地址>/api/plugins/ais-companion/ui`，在 **「02 凭据」** 导入 Google AI Studio Cookie，切回 **「01 枢纽」** 启动服务并复制配对密钥。
+```bash
+ST_DIR="$HOME/SillyTavern" AIS_VERSION=1.3.0 bash install-ais-130.sh
+```
 
-#### 3. Android Termux 免 APK 软保活与 WakeLock 指南
-在 Android Termux 中运行 SillyTavern + 伴侣服务端插件时，**无需再安装独立 Android APK**：
-1. **将酒馆与插件放在 Termux 内部可执行目录（`$HOME`）**：切勿把插件数据目录或 `bin/` 放在 `/sdcard`（外部存储挂载为 `noexec`，会导致原生引擎无法执行；若需自定义数据路径可设置 `AIS_PLUGIN_DATA_DIR=$HOME/.ais-companion-data`）。
-2. **建议启用 Termux WakeLock 支持**：在手机安装 Termux 后，如系统存在 `termux-wake-lock` / `termux-wake-unlock` 命令，插件会自动探测并在 **「04 拓扑 → 服务托管与移动端保活」** 提供三种模式：
-   - `auto`（默认推荐）：仅在生成请求活跃期间自动获取唤醒锁，请求全部结束后延迟 15 秒自动释放（并内置 20 分钟最长持有保护，避免异常耗电）。
-   - `always`：服务运行期间持续保持唤醒锁（适合长时间挂后台对话）。
-   - `off`：关闭自动唤醒锁。
-3. **请求懒唤醒与空闲休眠**：
-   - 默认开启「请求懒唤醒（`lazyWakeEnabled`）」——即使你开启了「空闲休眠（如设为 10 分钟）」让 SpiderMonkey 引擎休眠释放内存，伴侣常驻环回轻网关仍在 `127.0.0.1:41891` 待命；下次酒馆发消息时会自动单飞（Single-Flight）唤醒引擎并透明流式返回。
-4. **系统电量白名单**：仍建议在 Android 系统设置中将 **Termux** 设为「不限制后台电池用量」，防止锁屏后 Android 一次性杀死整个 Termux 进程。
+脚本会下载并校验安装包，替换插件目录，迁回原有 `.data/`，备份并修改配置以启用服务端插件。ARM64 可提前下载[内置引擎 ZIP](https://github.com/wthora597-creator/ais-companion/releases/download/v1.3.0/ais-companion-st-server-plugin-android-arm64-1.3.0.zip)，自行校验后在上面命令的 `bash` 前加 `LOCAL_ZIP="$HOME/ais-companion-st-server-plugin-android-arm64-1.3.0.zip"`。本地文件模式需保证路径与实际文件一致。
 
----
+重新启动酒馆，到下一节第 3 步打开控制台。
 
-### 方式 B：Windows（x64）独立桌面端
+<a id="server"></a>
+## SillyTavern 服务端插件
 
-1. 解压 `ais-companion-windows-x64-1.3.0.zip`：
-   - **便携运行**：直接双击 `AIS Companion.exe`（Windows 11 默认自带 WebView2；如提示缺少 .NET 10 Desktop Runtime 按系统提示安装即可）。
-   - **安装到当前用户**（可选，会创建开始菜单快捷方式并注册 `ais-companion://open`）：右键使用 PowerShell 运行 `Install.ps1`。
-   - **从旧版升级**  正式更新需匹配的签名包与可信签名指纹。本地候选 ZIP 仅用于独立试用。不要为升级删除现有数据。
-2. 在「账号」页选择浏览器导入、文件或文本导入。Chrome / Edge 加载解压后的 `extensions/chrome-edge` 文件夹。Firefox 的 XPI 未签名，只能按随附说明临时调试，保持签名验证开启。
-3. 已使用旧保活扩展时，请在每个浏览器配置中实际换成新扩展并重新加载。仅更新桌面程序不会替换仍指向旧目录的扩展。新扩展启动时覆盖自己的旧存储记录，只保留设置及计数，不会清理外部备份、已导出的文件或旧配置。若浏览器无法写入，先恢复存储权限。
-4. 在「首页」启动本地服务，确认扩展显示已连接，再根据需要使用「从浏览器一键导入」。定时同步需要浏览器后台仍在运行。Firefox 非默认容器仅手动导入。账号停用只控制请求调度，同一登录会话里的停用账号仍可能收到续期。
-5. 需要限定单一账号时关闭额度耗尽自动切换。开启后，若请求尚未输出且当前账号额度耗尽，同一请求可能由另一已启用账号处理。请先确认相关账号均适合处理该会话内容。
+1. 停止酒馆，下载 [Windows x64 内置引擎包](https://github.com/wthora597-creator/ais-companion/releases/download/v1.3.0/ais-companion-st-server-plugin-windows-amd64-1.3.0.zip) 或 [轻量包](https://github.com/wthora597-creator/ais-companion/releases/download/v1.3.0/ais-companion-st-server-plugin-1.3.0.zip)。将 ZIP 中的 `ais-companion` 目录解压到酒馆根目录的 `plugins/` 下，确认入口是 `plugins/ais-companion/index.mjs`。
+2. 备份并编辑酒馆根目录的 `config.yaml`，将已有的 `enableServerPlugins` 设为 `true`。这会允许酒馆执行服务端插件代码，请检查目录内其他插件的来源。
+3. 启动酒馆并用管理员账号登录。在酒馆地址后加 `/api/plugins/ais-companion/ui`，例如 `http://127.0.0.1:8000/api/plugins/ais-companion/ui`。按实际端口调整。
+4. 内置包可直接启动。轻量包先点「一键下载安装」，等引擎就绪再启动。Linux 与 macOS 分别提供 x64 和 ARM64。离线安装可在[发布页](https://github.com/wthora597-creator/ais-companion/releases/tag/v1.3.0)下载对应的 `ais-service-平台-1.3.0.gz`，校验、解压并去掉版本后缀，按 [binaryName](../server-plugin/engine-manifest.json) 放入 `plugins/ais-companion/bin/`。例如 Linux x64 的文件名是 `ais-service-linux-amd64`。在 Linux、macOS、Termux 下给对应可执行文件 `chmod 755` 权限，再重启酒馆。
+5. 在「账号」导入自己的会话，回到「首页」启动服务并复制连接信息。托管模式可按需开启自动启动或请求唤醒。
 
----
+<a id="android"></a>
+## Android 独立应用
 
-### 方式 C：Android（ARM64）独立 APK
+下载 [ARM64 v15 APK](https://github.com/wthora597-creator/ais-companion/releases/download/v1.3.0/ais-companion-android-arm64-mag-v15-debug.apk)。本版使用调试签名。安装后打开「AIS 本地伴侣」，在「账号」导入自己的会话，回到「首页」启动服务。允许前台服务通知，遇到切后台后断开时再检查系统电池限制。使用 TauriTavern 时保留伴侣在后台运行。
 
-> 若你已经在 Android 上使用 Termux 运行 SillyTavern，可优先采用上面的「方式 A（ST 服务端插件）」免装独立 APK；若你使用 **TauriTavern Android 原版** 或偏好独立 App 前台通知常驻保活，可继续使用本 APK。
+### 手动导入与隐私
 
-1. 安装 `ais-companion-android-arm64-mag-v15-debug.apk`（本地调试签名。未验证与已安装版本的签名一致性，请在独立测试设备安装，不要卸载现有版本来强行覆盖）。
-2. 打开「AIS 本地伴侣」，切至底部 **「02 凭据」** 导入会话文件或粘贴 Cookie。
-3. 切回 **「01 枢纽」** 点击 **「启动服务」**，允许通知权限；建议在系统电池设置中设为**不限制后台电量**。
-4. 等待状态变为 **「运行正常」** 且活动账户验证就绪，点击 **「复制」** 获取配对密钥。横屏使用时自动切换为左侧陶瓷导航轨。
+浏览器持续保活是 Windows 桌面版功能。其他方式可在「账号」使用本人已有的 Cookie JSON、Playwright `storage_state.json`、Netscape `cookies.txt` 或会话文本。设备绑定会话可能提前过期，必要时在原浏览器重新登录后更新。不要把会话文件上传给在线转换网站或发到群里。
 
----
+Windows 使用当前用户的 DPAPI，Android 使用 Keystore，服务端插件使用本机密钥保护凭据。导出的原文件、剪贴板、历史备份需要自行保护。在线对话会发送给 Google。不要公开监听端口、配对密钥、Cookie 或插件数据目录。
 
-## 三、连接酒馆
+<a id="connect"></a>
+## 连接 SillyTavern 或 TauriTavern
 
-> 伴侣服务（或服务端插件）与酒馆后端必须运行在**同一台设备**上。若使用 ST 服务端插件，你的手机/平板浏览器即使通过局域网或 Tailscale 访问远程 ST 页面，ST 后端与伴侣仍处于同一台机器的 `127.0.0.1` 上，可正常通信。
+从伴侣「首页」分别点「复制地址」和「复制密钥」。在酒馆「API 连接」中按下表填写。
 
-### 核心连接参数（通用）
+| 项目 | 填什么 |
+| --- | --- |
+| API / 来源 | `Chat Completion` → `Custom (OpenAI-compatible)` |
+| 服务器地址 | 默认 `http://127.0.0.1:41891/v1`，以首页为准，只保留一个 `/v1` |
+| Custom API Key | 伴侣生成的连接密钥，切勿粘贴 Google Cookie |
+| 流式传输 | 建议开启 |
 
-| 配置项 | 填写内容 |
-|---|---|
-| API 类型 | `Chat Completion` |
-| Source（来源） | `Custom (OpenAI-compatible)` |
-| Custom Endpoint（API 地址） | `http://127.0.0.1:41891/v1`（若修改过端口，替换为自定义端口） |
-| Custom API Key（密钥） | 伴侣中复制的**配对密钥**（不是 Google Cookie） |
-| 流式输出（Streaming） | **开启** |
-| 模型（Model） | 刷新后选择真实模型（如 `gemini-2.5-pro`、`gemini-2.5-flash` 等） |
+点击「连接」。TauriTavern 首次弹出端点授权时，先核对主机和端口。若酒馆已有其他自定义服务，请先保存原连接配置。
 
----
+1. **验证本机链路**。选择 `ais-offline`，发一句「你好」。收到「本地响应🙂」说明酒馆已经能通过本机接口聊天。这一步不能验证 Google 登录和额度。
+2. **验证在线账号**。确认「账号」中有可用账号，在酒馆刷新模型列表，选择账号可用的 Gemini 模型，再发一条短消息。在线请求会使用该账号的额度。
 
-### 1. SillyTavern（ST）接入（含双模配套扩展）
+**可选的酒馆前端扩展**　将[前端扩展包](https://github.com/wthora597-creator/ais-companion/releases/download/v1.3.0/ais-companion-st-extension-1.3.0.zip)解压到当前酒馆用户目录的 `extensions/` 中，确认文件位于 `extensions/ais-companion/manifest.json`。刷新酒馆，打开扩展面板。托管模式能打开控制台和启停服务，独立模式可通过「检测服务」和「配置本地连接」辅助填写。它与 Windows 浏览器保活扩展用途不同，不能单独提供模型服务。
 
-1. **安装随附的扩展 ZIP**：
-   - 将 `ais-companion-st-extension-1.3.0.zip` 解压到 ST 用户目录，使 `manifest.json` 位于 `extensions/ais-companion/`；也可在 ST「安装扩展」中直接填入仓库地址 `https://github.com/wthora597-creator/ais-companion-st-extension`。
-   - 刷新 ST 页面，展开顶部 **「扩展」→「AIS 本地伴侣」**。
-2. **双模自动识别**：
-   - **托管模式（已安装 ST 服务端插件）**：扩展自动读取插件运行状态、当前端口与引擎安装状态，即使通过局域网 IP 访问酒馆也能直接点击 **「启动服务」/「停止服务」**、**「打开完整控制台」**、**「复制配对密钥」** 与 **「配置本地连接」**。
-   - **独立模式（使用 Windows 桌面端或 Android APK）**：扩展保持既有环回直连行为；若改过端口，请在 **「本地端口」** 填入新端口并点击 **「应用端口」**，再点 **「检测服务」** 与 **「配置本地连接」**。
-   - *（如果之前已有其他 Custom 配置，扩展会安全提示并保留原配置，此时请手动按上表填写。）*
-3. **填入配对密钥并选模型**：
-   - 切到 ST 顶部 **「API 连接」** 面板，把伴侣的 **配对密钥** 粘贴到 `Custom API Key`。
-   - 点击 **「连接」**，在模型下拉框刷新并选择真实 Gemini 模型，即可开始流式聊天。
+<a id="upgrade"></a>
+## 从旧版升级与回退
 
-### 2. TauriTavern（TT）接入
+- **Windows**　退出旧程序及后台服务，保留旧目录和本机账号数据。将新 ZIP 完整解压到另一个目录，手动启动新 EXE。确认版本、账号和连接正常后再改快捷方式。本次提供便携 ZIP，勿拿它当作签名自动更新包。保留旧版本期间不要同时运行两份服务。
+- **浏览器**　逐一处理使用过的浏览器配置。Chrome / Edge 若仍指向旧目录，先移除旧扩展，再加载新目录并检查设置。Firefox 重新选择新目录的清单。新版把 Cookie 比较值留在内存，启动时会清理当前扩展存储中的旧比较缓存，无法清理其他配置或历史备份。若怀疑曾泄露，请在 Google 账号安全设置中撤销相关会话。
+- **服务端插件**　停止酒馆，备份插件目录和自定义的 `AIS_PLUGIN_DATA_DIR`。手动升级时替换程序文件并保留 `.data/`，不要混用不同版本的引擎。失败时停服，恢复备份的目录和配置。前端扩展另行替换并刷新页面。
+- **Android**　v15 与本仓库 1.2.0 v14 已核对为同一签名证书，尚未真机验证覆盖升级。优先直接更新，提示签名冲突时先核对旧包来源，避免卸载丢失数据。
 
-1. 打开 TT（Windows 或 Android 原版）的 **「API 连接」**，选择 `Chat Completion` → `Custom (OpenAI-compatible)`。
-2. 地址填写 `http://127.0.0.1:41891/v1`（若修改过端口则填对应端口），API Key 粘贴伴侣的 **配对密钥**，点击 **「连接」**。
-3. 首次连接若弹出 TT 原生端点授权提示，核对地址为 `127.0.0.1:<端口>` 后确认同意。
-4. 刷新模型列表，选择真实 Gemini 模型并开启流式输出，即可聊天。
+### 校验下载
 
-> **离线快速自检**：在未导入账户或排查连通性时，可先选内置模型 `ais-offline` 发任意中文；若流式返回「本地响应🙂」，说明酒馆与伴侣的本地连接完全正常。
+在下载目录用 PowerShell 执行 `Get-FileHash .\ais-companion-windows-x64-1.3.0.zip -Algorithm SHA256`，或在 Termux / Linux 使用 `sha256sum 文件名`，macOS 使用 `shasum -a 256 文件名`。逐字比对 [SHA256SUMS-1.3.0](https://github.com/wthora597-creator/ais-companion/releases/download/v1.3.0/SHA256SUMS-1.3.0) 中同名文件的值。不一致时先停止安装并重新下载。
 
----
+## 常见问题
 
-## 四、日常操作与运行状态说明
+| 现象 | 先检查 |
+| --- | --- |
+| 浏览器一直未连接 | 桌面服务是否已经启动，扩展是否启用，是否打开了正确配置，Firefox 重启后是否重新加载 |
+| 酒馆连接失败或本机返回 401 | 核对后端和伴侣是否同机，重新复制当前实例的地址和密钥，检查端口占用 |
+| 离线能聊，在线提示 `reauth_required` | 在原浏览器确认 AI Studio 可用，然后更新登录。若网络变化，先查「网络」页和系统代理 |
+| 429 或切换后仍失败 | 检查模型和账号额度，等待恢复。自动切换需要其他已启用且可用的账号 |
+| 控制台 403 或 `engine_not_installed` | 使用管理员登录，确认已安装对应平台引擎 |
+| Termux 报 `not_executable` | 确认文件在 Termux 内部存储，核对可执行权限 |
 
-- **重启自动恢复与懒唤醒**：关闭或重启伴侣/酒馆后，账户与设置均从本机加密存储自动恢复；ST 服务端插件在开启自动启动或请求懒唤醒时，无需手动反复启动。
-- **网络恢复中（`network_recovering`）**：当设备切换 Wi-Fi / 蜂窝网络 / VPN、切换系统代理，或从 Windows 休眠 / Android Deep Doze 唤醒时，伴侣会自动释放失效连接并执行去抖动恢复。
-- **需要重新认证（`reauth_required`）**：当上游明确返回 Cookie 失效、会话过期或账户/地区受限时，伴侣会精准进入 `reauth_required` 状态并停止后台自动重试（绝不死循环请求）。此时请在浏览器重新登录 AI Studio 导出最新 Cookie 并重新导入，或检查网络出口地区与账户权限。
-- **模型目录与冷却管理（`03 矩阵`）**：在「03 矩阵」可按关键字筛选、切换可见性、查看单模型状态与重置限流冷却，再回酒馆刷新模型列表。
-- **6 层健康诊断与导出（`05 断层`）**：排查异常或反馈问题时，在「05 断层」可查看 L1–L6 零探活健康矩阵、出口环境、最近请求遥测与错误诊断解释，并点击 **「导出诊断报告」**（Windows 保存到「文档 / AIS Companion」，Android 通过系统文件选择器保存，ST 服务端插件通过浏览器直接下载脱敏 JSON）。报告**已严格脱敏，绝不包含 Google Cookie、配对密钥、代理密码或聊天内容**。
-- **退出并清除账户**：在「02 凭据」点击 **「退出并清除全部本机账户」** 会立即终止当前生成、关闭引擎并删除加密凭据与运行时缓存。
-- **卸载（Windows / 服务端插件）**：Windows 安装版可运行程序目录下的 `Uninstall.ps1`；ST 服务端插件只需停止 ST 并删除 `plugins/ais-companion/`（及自定义的 `AIS_PLUGIN_DATA_DIR`）即可彻底移除。
-
----
-
-## 五、常见问题排查
-
-| 现象 / 报错 | 原因 | 解决方法 |
-|---|---|---|
-| **ST 插件提示 `engine_not_installed`（尚未安装核心引擎）** | 轻量插件包默认不含 60 MB 原生二进制 | 在控制台点击「下载原生引擎」（若需代理先在「04 拓扑」配置好代理），或手动将对应平台引擎放入 `plugins/ais-companion/bin/` 后点击重新扫描/启动服务。 |
-| **ST 插件提示 `not_executable`（无法执行引擎）** | Android Termux 等环境下二进制被放在 `noexec` 分区（如 `/sdcard`）或缺少执行权限 | 将 ST 与插件数据目录放在 Termux 内部存储 `$HOME`（或设置 `AIS_PLUGIN_DATA_DIR=$HOME/.ais-companion-data`），对 `bin/` 下引擎执行 `chmod 755`。 |
-| **ST 插件扩展显示「仅管理员可用」（HTTP 403）** | SillyTavern 开启了多用户模式且当前账号不是管理员 | 切换至 ST 管理员账号管理伴侣；普通用户仍可在获得管理员分享的端点配置下正常聊天（若允许）。 |
-| **服务状态显示 `network_recovering`（网络恢复中）** | 正在从断网、Wi-Fi/蜂窝/VPN 切换、休眠或 Android Deep Doze 自动去抖动恢复 | 稍等数秒待系统网络与代理稳定；如持续未恢复，确认代理正常运行后在「02 凭据」点击验证/刷新。 |
-| **服务状态显示 `reauth_required`（需要重新认证）或 401/403** | Google Cookie 已过期/被撤销，或账户/当前出口地区受 AI Studio 限制 | 在浏览器重新登录 AI Studio 导出新 Cookie 并重新导入；若是地区受限，切换支持 AI Studio 的网络节点后再验证。 |
-| **在线验证失败（网络或代理异常）** | 伴侣连不上 `aistudio.google.com` | 确认代理已开启（桌面端需系统代理/TUN 或在「04 拓扑」配置自定义代理；Android 需 VPN），再点击验证/刷新重试。 |
-| **当前构建不支持此会话类型** | 导入了含外部浏览器自动续签扩展（`aistudio2api`）的会话文件 | 请直接导出普通 Cookie JSON / Playwright `storage_state.json` 或 `Cookie:` 文本导入。 |
-| **提示：当前为设备绑定会话** | 导出的 Chrome Cookie 含 `__Secure-1PSIDRTS` | 已放行可直接使用，但约 2 小时后可能失效，失效后重新导出导入即可；长期使用建议改用 Firefox 或无痕窗口导出。 |
-| **429 配额/限流或排队超时** | ① 并发请求超过 FIFO 队列容量或等待超时；② Google 账户触发上游频率/额度限制 | 等待上一条回复完成或点停止后再发；若是上游额度限制，稍等片刻或在「03 矩阵」更换模型重试（账户不会被注销）。 |
-| **扩展提示「当前可见模型数为 0」或模型列表只有 `ais-offline`** | ① 账户仍在验证中或未就绪；② 伴侣「03 矩阵」中将所有在线模型设为隐藏 | 切回伴侣查看「02 凭据」状态及「03 矩阵」可见性设置，确认在线就绪且至少开启一个模型后再在酒馆刷新。 |
-| **伴侣不可达 / 端口被占用** | 服务未启动、伴侣修改了监听端口但酒馆/扩展未同步，或端口被其他程序占用 | 确认伴侣显示「运行正常」；若改过端口，请在 ST 扩展「本地端口」输入新端口并点「应用端口」，再重新配置连接。 |
-| **ST 提示 `reasoning_effort` 参数错误** | 预设里的思考强度填了非标准值（如 `auto`）或连到了其他外部 API | 确认 API 地址确为 `http://127.0.0.1:<端口>/v1`；在酒馆预设中关闭思考强度参数，或改为 `none`/`minimal`/`low`/`medium`/`high`。 |
+仍有问题时到「诊断」页导出报告。分享前自行检查并删去账号、密钥、网络地址和聊天内容。更多细节见[审查与验证记录](1.3.0-review.md)。

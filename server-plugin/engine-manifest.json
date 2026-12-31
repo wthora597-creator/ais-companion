@@ -17,27 +17,27 @@
     "windows-amd64": {
       "binaryName": "ais-service-windows-amd64.exe",
       "assetName": "ais-service-windows-amd64-1.3.0.gz",
-      "sha256": "2ed95fa0305ccca18c7274d6f675e8215028ab242c45bcb0e20496d3d1ef1754"
+      "sha256": "31dcdbdb8a09937b6523a1e74dfa84ef3f9f9dd3efd71c9e26e2b1a8193e3dec"
     },
     "linux-amd64": {
       "binaryName": "ais-service-linux-amd64",
       "assetName": "ais-service-linux-amd64-1.3.0.gz",
-      "sha256": ""
+      "sha256": "d54979b07b8cd01e2d8c7d2e53018091a172a1e2204d9bb5b40e0ab497095c74"
     },
     "linux-arm64": {
       "binaryName": "ais-service-linux-arm64",
       "assetName": "ais-service-linux-arm64-1.3.0.gz",
-      "sha256": ""
+      "sha256": "790cf3a089c9801298afcb61b4af8b0539f9abfd417925c5d03b44b808c92f95"
     },
     "darwin-arm64": {
       "binaryName": "ais-service-darwin-arm64",
       "assetName": "ais-service-darwin-arm64-1.3.0.gz",
-      "sha256": ""
+      "sha256": "144554f15b3391d9e930fae5c34fca9c74f825129c76b129a058c495316e8de8"
     },
     "darwin-amd64": {
       "binaryName": "ais-service-darwin-amd64",
       "assetName": "ais-service-darwin-amd64-1.3.0.gz",
-      "sha256": ""
+      "sha256": "8924b3fff8d4b6690af7d5cbac80434a8af0fdc84f93e0339556e2eb5a69d57b"
     }
   }
 }
