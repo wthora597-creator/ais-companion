@@ -10,8 +10,8 @@ val repoRoot = rootDir.parentFile
 val magSoProp = (findProperty("aisMagLibrary") as String?)?.takeIf { it.isNotBlank() }
     ?: File(repoRoot, ".work/android-mag/libais-1.0.0-arm64.so").takeIf { it.isFile }?.absolutePath
 val magAbiProp = (findProperty("aisMagAbi") as String?)?.takeIf { it.isNotBlank() } ?: "arm64-v8a"
-val versionCodeProp = (findProperty("aisVersionCode") as String?)?.toIntOrNull() ?: 14
-val versionNameProp = (findProperty("aisVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.2.0"
+val versionCodeProp = (findProperty("aisVersionCode") as String?)?.toIntOrNull() ?: 15
+val versionNameProp = (findProperty("aisVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.3.0"
 val sharedKeystore = File(repoRoot, ".work/android/debug.jks")
 
 val stageNativeAndAssets by tasks.registering {

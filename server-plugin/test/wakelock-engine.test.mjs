@@ -1493,9 +1493,9 @@ test('EngineManager: loads default engine-manifest.json and respects NO_PROXY in
     });
     const realInitial = await realManager.rescan();
     assert.equal(realInitial.supported, true);
-    assert.equal(realInitial.version, '1.2.0');
-    assert.equal(realInitial.releaseTag, 'v1.2.0');
-    assert.ok(realInitial.assetName.endsWith('-1.2.0.gz'));
+    assert.equal(realInitial.version, '1.3.0');
+    assert.equal(realInitial.releaseTag, 'v1.3.0');
+    assert.ok(realInitial.assetName.endsWith('-1.3.0.gz'));
 
     // 2. Clone the real manifest with cleared sha256 entries to exercise remote SHA256SUMS fallback + NO_PROXY bypass
     //    even after engine-manifest.json is populated with release hashes.
@@ -1522,12 +1522,12 @@ test('EngineManager: loads default engine-manifest.json and respects NO_PROXY in
 
     const initial = await manager.rescan();
     assert.equal(initial.supported, true);
-    assert.equal(initial.version, '1.2.0');
-    assert.equal(initial.releaseTag, 'v1.2.0');
-    assert.ok(initial.assetName.endsWith('-1.2.0.gz'));
+    assert.equal(initial.version, '1.3.0');
+    assert.equal(initial.releaseTag, 'v1.3.0');
+    assert.ok(initial.assetName.endsWith('-1.3.0.gz'));
 
     const server = http.createServer((req, res) => {
-      if (req.url === '/SHA256SUMS-1.2.0') {
+      if (req.url === '/SHA256SUMS-1.3.0') {
         res.writeHead(200, { 'Content-Type': 'text/plain' });
         res.end(`${expectedSha}  ${initial.assetName}\n`);
         return;

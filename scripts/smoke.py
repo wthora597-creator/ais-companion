@@ -181,7 +181,7 @@ def generate(port, key, size, *, cancel=False, messages=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--service", type=Path, default=ROOT / "dist/windows-1.0.0/ais-service.exe")
+    parser.add_argument("--service", type=Path, default=ROOT / "dist/windows-1.3.0/ais-service.exe")
     parser.add_argument("--port", type=int, default=41891)
     parser.add_argument("--requests", type=int, default=100)
     args = parser.parse_args()

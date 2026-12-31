@@ -13,3 +13,4 @@ android/app/build/
 android/local.properties
 server-plugin/.data/
 server-plugin/bin/
+extensions/firefox/ais-companion-keepalive.xpi

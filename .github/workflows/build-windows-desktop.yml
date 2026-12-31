@@ -8,7 +8,7 @@ on:
       - master
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-windows-desktop-${{ github.ref }}
@@ -50,6 +50,9 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+
+      - name: Verify extension storage migration and privacy
+        run: node --test --test-timeout=10000 scripts/keepalive-worker.test.mjs
 
       - name: Install desktop-ui dependencies
         shell: pwsh
@@ -116,6 +119,13 @@ jobs:
           print(f"Windows smoke OK: version={diag.get('version')} spidermonkey={diag.get('spidermonkey')}")
           '@ | python -X utf8 - $smokeJson
 
+      - name: Verify shared UI and release contents
+        shell: pwsh
+        run: |
+          node --test server-plugin/test/*.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -X utf8 -c "import sys; sys.path.insert(0, 'scripts'); import build; errors = build.audit_archives(); print(errors); sys.exit(bool(errors))"
+
       - name: Upload Windows Standalone Desktop ZIP Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -125,23 +135,3 @@ jobs:
             extensions/firefox/ais-companion-keepalive.xpi
           if-no-files-found: error
           retention-days: 30
-
-      - name: Update Latest Keepalive GitHub Release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          $zipFile = Resolve-Path 'dist/ais-companion-windows-x64-*.zip' | Select-Object -First 1 -ExpandProperty Path
-          $xpiFile = Resolve-Path 'extensions/firefox/ais-companion-keepalive.xpi' | Select-Object -First 1 -ExpandProperty Path
-          gh release view v1.2.0-keepalive 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) {
-            gh release delete v1.2.0-keepalive --cleanup-tag -y
-          }
-          gh release view v1.2.1-keepalive 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) {
-            gh release delete v1.2.1-keepalive --cleanup-tag -y
-          }
-          gh release create v1.2.1-keepalive $zipFile $xpiFile `
-            --title "AIS 本地伴侣 v1.2.1 (Windows 桌面端扩展保活版)" `
-            --notes "Windows x64 独立桌面端 v1.2.1 成品包（含 AIS Companion.exe、ais-service.exe 与 Firefox / Chrome / Edge 保活扩展 v1.2.1）。"

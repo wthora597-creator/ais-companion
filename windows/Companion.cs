@@ -16,7 +16,7 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("AIS 本地伴侣")]
-[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 namespace AisCompanion {
     internal sealed class ChildProcessJob : IDisposable {
@@ -278,7 +278,7 @@ namespace AisCompanion {
     }
 
     internal sealed partial class CompanionForm : Form {
-        private const string Version = "1.2.1";
+        private const string Version = "1.3.0";
         internal static string AppVersion { get { return Version; } }
         private const string DiagnosticsPrefix = "diagnostics ";
         private const string CtrlReplyPrefix = "ctrl_reply ";
@@ -1251,10 +1251,23 @@ namespace AisCompanion {
                     }
                 } else if (type == "extension_cookies_synced" && payloadMap != null) {
                     HandleExtensionCookiesSyncedEvent(payloadMap);
+                    return; // Private owner IPC. Never forward credentials to the WebView.
                 } else if (type == "extension_import_accounts" && payloadMap != null) {
                     HandleExtensionImportAccountsEvent(payloadMap);
+                    return; // Private owner IPC. Never forward credentials to the WebView.
+                } else if (type == "quota_failover_activated" && payloadMap != null) {
+                    string selected = DiagnosticValue(payloadMap, "account_id", "");
+                    if (managedAccount != null && managedAccount.SetActiveAccount(selected, true)) {
+                        RefreshAccountSelector();
+                        SyncAccountAnchorsToWorker();
+                        controller.RaiseControlEvent("accounts_changed", ts, new Dictionary<string, object> {
+                            { "source", "quota_failover" }, { "accountId", selected }
+                        });
+                    }
+                    return;
                 } else if (type == "quota_failover_requested" && payloadMap != null) {
                     HandleQuotaFailoverRequestedEvent(payloadMap);
+                    return; // Private owner IPC. Never forward credentials to the WebView.
                 }
                 long seq;
                 Int64.TryParse(DiagnosticValue(map, "seq", "0"), NumberStyles.Integer, CultureInfo.InvariantCulture, out seq);
@@ -2198,7 +2211,7 @@ namespace AisCompanion {
                         }
                     }
                     var target = managedAccount.GetAccount(targetId);
-                    if (target == null) {
+                    if (target == null || !target.Enabled) {
                         SendControlRequest("account.quota_failover_supply", new Dictionary<string, object> {
                             { "request_id", reqId },
                             { "ok", false }
@@ -2206,8 +2219,7 @@ namespace AisCompanion {
                         return;
                     }
                     creds = managedAccount.LoadCredentials(targetId);
-                    managedAccount.SetActiveAccount(targetId);
-                    RefreshAccountSelector();
+                    // Commit the selection only after the core confirms activation.
 
                     SendControlRequest("account.quota_failover_supply", new Dictionary<string, object> {
                         { "request_id", reqId },
@@ -2217,13 +2229,6 @@ namespace AisCompanion {
                         { "auth_user", target.AuthUser },
                         { "credentials_base64", Convert.ToBase64String(creds) }
                     });
-                    SyncAccountAnchorsToWorker();
-                    controller.RaiseControlEvent("accounts_changed", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                        new Dictionary<string, object> {
-                            { "source", "quota_failover" },
-                            { "switchedTo", target.DisplayName },
-                            { "accountId", target.Id }
-                        });
                 } catch (Exception) {
                     try {
                         SendControlRequest("account.quota_failover_supply", new Dictionary<string, object> {

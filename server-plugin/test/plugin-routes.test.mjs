@@ -1407,7 +1407,7 @@ test('POST /rpc reuses pre-parsed req.body (Express json middleware compatibilit
 
 test('Real ais-service.exe end-to-end smoke test via ST plugin init/routes/exit (when binary exists)', async (t) => {
   const candidates = [
-    path.resolve(PLUGIN_DIR, '..', 'dist', 'windows-1.2.0', 'ais-service.exe'),
+    path.resolve(PLUGIN_DIR, '..', 'dist', 'windows-1.3.0', 'ais-service.exe'),
     path.resolve(PLUGIN_DIR, '..', 'dist', 'windows-1.0.0', 'ais-service.exe'),
   ];
   let realExe = null;

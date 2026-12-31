@@ -18,10 +18,9 @@ from mag_overlay import build_generation_overlays, replace_once
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".work"
 DIST = ROOT / "dist"
-VERSION = "1.2.1"
-UPSTREAM_BASE_VERSION = "1.2.0"
-ALLOWED_SUBCOMPONENT_VERSIONS = (VERSION, UPSTREAM_BASE_VERSION)
-ANDROID_VERSION_CODE = 14
+VERSION = "1.3.0"
+ALLOWED_SUBCOMPONENT_VERSIONS = (VERSION,)
+ANDROID_VERSION_CODE = 15
 MAG = "3a85bded75697e23025a9ac7875b27005d7732e2"
 SPIDERMONKEY = "v158.0.1-aistudio2api.2"
 WEBP = "v1.6.0-aistudio2api.1"
@@ -240,14 +239,17 @@ def build_windows(args, *, service_only=False):
     shutil.copyfile(mag / "LICENSE", output / "LICENSE-upstream.txt")
     from pack_keepalive_extensions import pack_all as pack_keepalive_extensions
     pack_keepalive_extensions(output / "extensions")
-    (output / "payload.json").write_text(
-        json.dumps({name: sha(output / name) for name in WINDOWS_PAYLOAD}, indent=2),
-        encoding="utf-8",
-    )
     ext_entries = sorted(
         (p, p.relative_to(output).as_posix())
         for p in (output / "extensions").rglob("*")
         if p.is_file()
+    )
+    if sorted(name for _, name in ext_entries) != sorted(extension_payload_names()):
+        raise SystemExit("Unexpected extension payload")
+    (output / "payload.json").write_text(
+        json.dumps({name: sha(output / name) for name in WINDOWS_PAYLOAD} |
+                   {name: sha(path) for path, name in ext_entries}, indent=2),
+        encoding="utf-8",
     )
     zip_files(DIST / f"ais-companion-windows-x64-{VERSION}.zip",
               [*((output / name, name) for name in (*WINDOWS_PAYLOAD, "Install.ps1", "payload.json")), *ext_entries])
@@ -717,6 +719,15 @@ def audit_doc_references() -> list[str]:
     return issues
 
 
+def extension_payload_names():
+    from pack_keepalive_extensions import CHROME_COPY_ENTRIES, FIREFOX_XPI_ENTRIES, FIREFOX_XPI_NAME, ICON_SIZES
+    return [
+        *("extensions/firefox/" + n for n in (*FIREFOX_XPI_ENTRIES, FIREFOX_XPI_NAME, "安装说明.txt")),
+        *("extensions/chrome-edge/" + n for n in (*CHROME_COPY_ENTRIES, "manifest.json")),
+        *(f"extensions/chrome-edge/icons/icon{n}.png" for n in ICON_SIZES),
+    ]
+
+
 def audit_archives() -> list[str]:
     issues: list[str] = []
     win_dir = DIST / f"windows-{VERSION}"
@@ -737,13 +748,16 @@ def audit_archives() -> list[str]:
             except (OSError, json.JSONDecodeError) as exc:
                 issues.append(f"Invalid payload.json in dist/windows-{VERSION}: {exc}")
                 recorded = None
-            if isinstance(recorded, dict):
-                if set(recorded.keys()) != set(WINDOWS_PAYLOAD):
+            if not isinstance(recorded, dict):
+                issues.append("Invalid Windows payload structure")
+            else:
+                expected_payload = set(WINDOWS_PAYLOAD) | set(extension_payload_names())
+                if set(recorded.keys()) != expected_payload:
                     issues.append(
                         f"dist/windows-{VERSION}/payload.json keys mismatch: "
-                        f"expected {sorted(WINDOWS_PAYLOAD)}, got {sorted(recorded.keys())}"
+                        f"expected {sorted(expected_payload)}, got {sorted(recorded.keys())}"
                     )
-                for name in WINDOWS_PAYLOAD:
+                for name in expected_payload:
                     disk_file = win_dir / name
                     if not disk_file.is_file():
                         issues.append(f"Missing file in dist/windows-{VERSION}: {name}")
@@ -755,7 +769,9 @@ def audit_archives() -> list[str]:
                 for p in (win_dir / "extensions").rglob("*")
                 if p.is_file()
             ) if (win_dir / "extensions").is_dir() else []
-            expected_entries = (*WINDOWS_PAYLOAD, "Install.ps1", "payload.json", *ext_arc)
+            if sorted(extension_payload_names()) != ext_arc:
+                issues.append("Unexpected Windows extension inventory")
+            expected_entries = (*WINDOWS_PAYLOAD, "Install.ps1", "payload.json", *extension_payload_names())
             try:
                 with zipfile.ZipFile(win_zip) as zf:
                     names = sorted(zf.namelist())
@@ -922,7 +938,7 @@ def audit_archives() -> list[str]:
 
 
 def source_archive_entries() -> list[tuple[Path, str]]:
-    files = [ROOT / name for name in ("README.md", "go.mod", ".gitignore")]
+    files = [ROOT / name for name in ("README.md", "go.mod", ".gitignore", ".gitattributes", "THIRD_PARTY_NOTICES.md")]
     for directory in (
         ".github",
         "android",
@@ -931,6 +947,8 @@ def source_archive_entries() -> list[tuple[Path, str]]:
         "desktop-ui",
         "docs",
         "extension",
+        "extensions",
+        "licenses",
         "internal",
         "native",
         "scripts",
@@ -950,6 +968,8 @@ def source_archive_entries() -> list[tuple[Path, str]]:
                 path.suffix.lower() in SOURCE_EXCLUDED_SUFFIXES
                 or path.name.lower() in FORBIDDEN_SECRET_FILENAMES
                 or path.name.endswith("~")
+                or path.suffix.lower() == ".xpi"
+                or path.name == "local.properties"
             ):
                 continue
             files.append(path)
@@ -1163,7 +1183,9 @@ def audit_release(args):
         issues.append("extension/manifest.json version mismatch")
     for ka_rel in ("extensions/firefox/manifest.json", "extensions/chrome-edge/manifest.json"):
         ka_path = ROOT / ka_rel
-        if ka_path.is_file():
+        if not ka_path.is_file():
+            issues.append(f"Missing {ka_rel}")
+        else:
             try:
                 ka_manifest = json.loads(ka_path.read_text(encoding="utf-8"))
                 if not isinstance(ka_manifest, dict) or ka_manifest.get("version") != VERSION:

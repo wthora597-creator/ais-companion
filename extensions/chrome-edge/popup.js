@@ -66,7 +66,7 @@ function renderState(snap) {
   if (!snap || typeof snap !== 'object') return;
 
   const port = snap.port || 41891;
-  els.versionPill.textContent = `v${snap.version || '1.2.1'}`;
+  els.versionPill.textContent = `v${snap.version || '1.3.0'}`;
   els.browserLabel.textContent = snap.browserLabel || '浏览器会话保活';
   els.portSummaryText.textContent = `127.0.0.1:${port}`;
   if (document.activeElement !== els.portInput) {

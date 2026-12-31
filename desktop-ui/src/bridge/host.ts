@@ -1104,8 +1104,8 @@ function buildPreviewEngineStatus(): EngineStatusSnapshot {
     binaryPath: previewState.engineInstalled ? '/data/data/com.termux/files/home/.ais-companion/bin/ais-service' : '',
     expectedBinaryName: 'ais-service',
     manualBinDir: '/data/data/com.termux/files/home/.ais-companion/bin',
-    version: '1.2.0',
-    releaseTag: 'v1.2.0',
+    version: '1.3.0',
+    releaseTag: 'v1.3.0',
     assetName: 'ais-service-android-arm64.gz',
     downloadState: previewState.engineInstalled ? 'ready' : 'idle',
     bytesDownloaded: 0,
@@ -1126,7 +1126,7 @@ async function previewHandle<T>(action: string, params?: Record<string, unknown>
   const previewPluginMode = search.get('host') === 'plugin';
   if (action === 'host.bootstrap') {
     const payload: BootstrapPayload = {
-      version: previewPluginMode ? '1.2.0' : '1.2.1',
+      version: '1.3.0',
       serviceStatus: {
         state: previewState.running ? 'running' : 'stopped',
         service_state: previewState.running ? 'running' : 'stopped',
@@ -1193,7 +1193,7 @@ async function previewHandle<T>(action: string, params?: Record<string, unknown>
       proxy: { mode: 'system', scheme: 'http', host: '', port: 0, has_auth: false },
       offlineSession: { state: 'cleared', expires_at_ms: 0 },
       diagnostics: {
-        version: previewPluginMode ? '1.2.0' : '1.2.1',
+        version: '1.3.0',
         core_version: '0.3.16',
         abi: previewPluginMode ? 'arm64' : 'amd64',
         mode: 'online',

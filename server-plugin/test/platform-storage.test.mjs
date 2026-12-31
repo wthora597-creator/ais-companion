@@ -26,10 +26,10 @@ async function makeTempDir(prefix = 'ais-plugin-test-') {
   return fs.mkdtemp(path.join(os.tmpdir(), prefix));
 }
 
-test('package.json and engine-manifest.json match exact v1.2.0 zero-dependency contract', async () => {
+test('package.json and engine-manifest.json match exact v1.3.0 zero-dependency contract', async () => {
   const pkg = JSON.parse(await fs.readFile(path.join(PLUGIN_DIR, 'package.json'), 'utf8'));
   assert.equal(pkg.name, 'ais-companion-st-server-plugin');
-  assert.equal(pkg.version, '1.2.0');
+  assert.equal(pkg.version, '1.3.0');
   assert.equal(pkg.type, 'module');
   assert.equal(pkg.main, 'index.mjs');
   assert.equal(pkg.engines?.node, '>=18.18.0');
@@ -38,39 +38,39 @@ test('package.json and engine-manifest.json match exact v1.2.0 zero-dependency c
   const manifest = JSON.parse(
     await fs.readFile(path.join(PLUGIN_DIR, 'engine-manifest.json'), 'utf8'),
   );
-  assert.equal(manifest.version, '1.2.0');
+  assert.equal(manifest.version, '1.3.0');
   assert.equal(manifest.releaseRepo, 'wthora597-creator/ais-companion');
-  assert.equal(manifest.releaseTag, 'v1.2.0');
-  assert.equal(manifest.checksumsAsset, 'SHA256SUMS-1.2.0');
+  assert.equal(manifest.releaseTag, 'v1.3.0');
+  assert.equal(manifest.checksumsAsset, 'SHA256SUMS-1.3.0');
 
   const expectedPlatforms = {
     'android-arm64': {
       binaryName: 'ais-service-android-arm64',
-      assetName: 'ais-service-android-arm64-1.2.0.gz',
+      assetName: 'ais-service-android-arm64-1.3.0.gz',
     },
     'android-x86_64': {
       binaryName: 'ais-service-android-x86_64',
-      assetName: 'ais-service-android-x86_64-1.2.0.gz',
+      assetName: 'ais-service-android-x86_64-1.3.0.gz',
     },
     'windows-amd64': {
       binaryName: 'ais-service-windows-amd64.exe',
-      assetName: 'ais-service-windows-amd64-1.2.0.gz',
+      assetName: 'ais-service-windows-amd64-1.3.0.gz',
     },
     'linux-amd64': {
       binaryName: 'ais-service-linux-amd64',
-      assetName: 'ais-service-linux-amd64-1.2.0.gz',
+      assetName: 'ais-service-linux-amd64-1.3.0.gz',
     },
     'linux-arm64': {
       binaryName: 'ais-service-linux-arm64',
-      assetName: 'ais-service-linux-arm64-1.2.0.gz',
+      assetName: 'ais-service-linux-arm64-1.3.0.gz',
     },
     'darwin-arm64': {
       binaryName: 'ais-service-darwin-arm64',
-      assetName: 'ais-service-darwin-arm64-1.2.0.gz',
+      assetName: 'ais-service-darwin-arm64-1.3.0.gz',
     },
     'darwin-amd64': {
       binaryName: 'ais-service-darwin-amd64',
-      assetName: 'ais-service-darwin-amd64-1.2.0.gz',
+      assetName: 'ais-service-darwin-amd64-1.3.0.gz',
     },
   };
   assert.deepEqual(Object.keys(manifest.platforms).sort(), Object.keys(expectedPlatforms).sort());

@@ -12,7 +12,7 @@ if [ -d "/data/data/com.termux/files/usr/bin" ]; then
   case ":$PATH:" in *":$PREFIX/bin:"*) ;; *) export PATH="$PREFIX/bin:$PATH" ;; esac
 fi
 
-VERSION="${AIS_VERSION:-1.2.0}"
+VERSION="${AIS_VERSION:-1.3.0}"
 REPO="wthora597-creator/ais-companion"
 BASE_URL="${GH_PROXY:+${GH_PROXY%/}/}https://github.com/${REPO}/releases/download/v${VERSION}"
 TMP_DIR=""

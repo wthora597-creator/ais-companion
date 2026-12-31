@@ -141,7 +141,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
     const xpiOrDir = res.result?.xpiPath || res.result?.directory || 'extensions\\firefox\\ais-companion-keepalive.xpi';
     setFirefoxGuidePath(xpiOrDir);
     setFirefoxGuideOpen(true);
-    onNotify('已复制 xpinstall.signatures.required 到剪贴板，并在资源管理器定位 .xpi 扩展包。', 'ok');
+    onNotify('已定位 Firefox 扩展。未签名版本仅供临时调试。', 'ok');
   };
 
   const handleOpenChromeGuide = async () => {
@@ -1199,16 +1199,16 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       >
         <div className="mb-col" style={{ gap: 10, fontSize: 13, lineHeight: 1.65 }}>
           <div className="mb-banner">
-            已自动复制配置项 <strong>xpinstall.signatures.required</strong> 到剪贴板，并在资源管理器中选中了 <strong>ais-companion-keepalive.xpi</strong>。
+            当前 XPI 未经 Mozilla 签名，仅供临时调试。请保留浏览器签名验证。重启 Firefox 后需要重新加载。
           </div>
           <div>
-            <strong>第 1 步：</strong> 在 Firefox Developer Edition（或 Nightly / ESR）地址栏输入{' '}
-            <code>about:config</code> 回车，粘贴搜索 <code>xpinstall.signatures.required</code>，双击将其设为{' '}
-            <strong>false</strong>。
+            <strong>第 1 步：</strong> 打开 <code>about:debugging#/runtime/this-firefox</code>，点击「临时载入附加组件」。
           </div>
           <div>
-            <strong>第 2 步：</strong> 在地址栏输入 <code>about:addons</code> 打开扩展管理页，将资源管理器里选中的{' '}
-            <strong>ais-companion-keepalive.xpi</strong> 直接拖进火狐页面点击「添加」。
+            <strong>第 2 步：</strong> 选择 <strong>ais-companion-keepalive.xpi</strong>。仅在信任该扩展时授予 Google 网站权限。
+          </div>
+          <div>
+            默认容器支持后台同步，其他容器仅支持手动导入。
           </div>
           <div>
             <strong>第 3 步：</strong> 确保浏览器已登录 Google AI Studio，回到本页面点击{' '}

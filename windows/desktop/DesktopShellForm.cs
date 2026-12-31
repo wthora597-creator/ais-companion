@@ -336,6 +336,8 @@ namespace AisCompanion {
         }
 
         private void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args) {
+            if (!String.Equals(args.Source, VirtualIndexUrl, StringComparison.OrdinalIgnoreCase) &&
+                !String.Equals(args.Source, VirtualOrigin, StringComparison.OrdinalIgnoreCase)) return;
             string raw;
             try {
                 raw = args.TryGetWebMessageAsString();

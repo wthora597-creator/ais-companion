@@ -341,7 +341,7 @@ namespace AisCompanion {
             }
         }
 
-        internal bool SetActiveAccount(string accountId) {
+        internal bool SetActiveAccount(string accountId, bool requireEnabled = false) {
             lock (sync) {
                 string activeId;
                 var list = ReadIndexLocked(out activeId, true);
@@ -349,7 +349,7 @@ namespace AisCompanion {
                 for (int i = 0; i < list.Count; i++) {
                     if (list[i].Id == accountId) { target = list[i]; break; }
                 }
-                if (target == null) return false;
+                if (target == null || (requireEnabled && !target.Enabled)) return false;
                 target.Enabled = true;
                 WriteIndexLocked(accountId, list);
                 return true;

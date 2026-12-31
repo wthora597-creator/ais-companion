@@ -80,6 +80,7 @@ func startServiceInternal(key string, expiresAtMillis int64, cachePath, proxyURL
 	eventBuf.Unlock()
 
 	service, err := localapi.StartWithOptions(listenAddr, key, localapi.Options{
+		DisableBrowserBridge: true,
 		FixtureSessionExpiry: expiresAtMillis,
 		Runtime: core.RuntimeConfig{
 			CacheDir:    cachePath,

@@ -57,7 +57,7 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 /main:UiTestMain `
     ('/win32manifest:' + (Join-Path $root 'windows/AISCompanion.manifest')) `
     /reference:System.Security.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
-    ('/out:' + $launcher) (Join-Path $root 'windows/AppConfig.cs') (Join-Path $root 'windows/Companion.cs') (Join-Path $root 'windows/ManagedAccount.cs') (Join-Path $root 'windows/CompanionController.cs') $source
+    ('/out:' + $launcher) (Join-Path $root 'windows/AppConfig.cs') (Join-Path $root 'windows/Companion.cs') (Join-Path $root 'windows/ManagedAccount.cs') (Join-Path $root 'windows/BrowserKeepAliveHost.cs') (Join-Path $root 'windows/CompanionController.cs') $source
 if ($LASTEXITCODE) { throw 'Companion UI test build failed' }
 $endpoint = 'http://127.0.0.1:41891'
 if (Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 41891 -State Listen -ErrorAction SilentlyContinue) { throw 'Local port 41891 is in use.' }

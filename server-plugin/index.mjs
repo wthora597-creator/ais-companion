@@ -18,7 +18,7 @@ function readPluginVersion() {
   } catch {
     // Fall back to default plugin version.
   }
-  return '1.2.0';
+  return '1.3.0';
 }
 
 export const info = {

@@ -65,6 +65,14 @@ try {
         Copy-Item -LiteralPath (Join-Path $package $path) -Destination $bundle
         $files[$path] = (Get-FileHash -LiteralPath (Join-Path $bundle $path)).Hash
     }
+    $extensionDir = Join-Path $package 'extensions'
+    if (Test-Path -LiteralPath $extensionDir) {
+        Copy-Item -LiteralPath $extensionDir -Destination (Join-Path $bundle 'extensions') -Recurse
+        foreach ($entry in Get-ChildItem -LiteralPath $extensionDir -File -Recurse) {
+            $relative = 'extensions/' + $entry.FullName.Substring($extensionDir.Length + 1).Replace('\','/')
+            $files[$relative] = (Get-FileHash -LiteralPath $entry.FullName).Hash
+        }
+    }
     $spec = [ordered]@{product='ais-companion-windows-x64';protocol=1;version=$CandidateVersion;files=$files}
     $request = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
         'CN=AIS Local Update Test',$signingKey,[Security.Cryptography.HashAlgorithmName]::SHA256,
@@ -90,6 +98,12 @@ try {
     [IO.File]::WriteAllBytes($signature,$badSignature)
     Assert-Rejected { & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin } 'signature|签名|ASN|digest|哈希'
     [IO.File]::WriteAllBytes($signature,$signed)
+    $workerScript = 'extensions/chrome-edge/background.js'
+    if ($files.Contains($workerScript)) {
+        [IO.File]::AppendAllText((Join-Path $bundle $workerScript),'tamper')
+        Assert-Rejected { & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin } 'payload mismatch'
+        Copy-Item -LiteralPath (Join-Path $package $workerScript) -Destination (Join-Path $bundle $workerScript) -Force
+    }
     $tampered = Join-Path $bundle 'ais-service.exe'
     [IO.File]::AppendAllText($tampered,'tamper')
     Assert-Rejected { & $updater -PackageDirectory $bundle -ProgramsDirectory $programs -SignerSha256 $pin } 'payload mismatch'
@@ -169,7 +183,7 @@ internal class LiveUpdateMain {
         $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
         & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 /main:LiveUpdateMain `
             /reference:System.Security.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
-            ('/out:' + $bundleLauncher) (Join-Path $root 'windows/AppConfig.cs') (Join-Path $root 'windows/Companion.cs') (Join-Path $root 'windows/CompanionController.cs') (Join-Path $root 'windows/ManagedAccount.cs') $source
+            ('/out:' + $bundleLauncher) (Join-Path $root 'windows/AppConfig.cs') (Join-Path $root 'windows/Companion.cs') (Join-Path $root 'windows/CompanionController.cs') (Join-Path $root 'windows/ManagedAccount.cs') (Join-Path $root 'windows/BrowserKeepAliveHost.cs') $source
         if ($LASTEXITCODE) { throw 'Running-update fixture build failed' }
         Copy-Item -LiteralPath $bundleLauncher -Destination $launcher -Force
         $files['AIS Companion.exe'] = (Get-FileHash -LiteralPath $bundleLauncher).Hash

@@ -39,7 +39,7 @@ func TestComputeSessionAnchorAndNormalizeExtensionCookies(t *testing.T) {
 	if got := ComputeSessionAnchor(storageObj); got != anchor {
 		t.Fatalf("StorageState JSON anchor mismatch: got %q want %q", got, anchor)
 	}
-	header := []byte(`Cookie: SID=ais-canary-sid; SAPISID=ais-canary-sapisid-alpha; SIDCC=ais-canary-sidcc`)
+	header := []byte(`Cookie: SID=ais-canary-sid; SAPISID=` + items[0].Value + `; SIDCC=ais-canary-sidcc`)
 	if got := ComputeSessionAnchor(header); got != anchor {
 		t.Fatalf("Header anchor mismatch: got %q want %q", got, anchor)
 	}
@@ -51,7 +51,6 @@ func TestComputeSessionAnchorAndNormalizeExtensionCookies(t *testing.T) {
 		t.Fatalf("expected rotating __Secure-1PSIDTS change to produce a new fingerprint")
 	}
 }
-
 
 func TestProbeGoogleSubAccountsSplitsMultiLoginAndSkips403(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

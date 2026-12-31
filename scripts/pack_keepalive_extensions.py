@@ -13,7 +13,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC_EXTENSIONS = ROOT / "extensions"
-EXPECTED_VERSION = "1.2.1"
+EXPECTED_VERSION = "1.3.0"
 EXPECTED_FIREFOX_ID = "keepalive@ais-companion.local"
 EXPECTED_CHROME_ID = "fcfaijebhjnofkikoamkedmabfmmfgam"
 FIREFOX_XPI_NAME = "ais-companion-keepalive.xpi"
@@ -196,8 +196,12 @@ def pack_all(dest_dir: Path | str | None = None) -> dict[str, object]:
     target_root = Path(dest_dir).resolve() if dest_dir is not None else SRC_EXTENSIONS.resolve()
 
     if target_root != SRC_EXTENSIONS.resolve():
-        if target_root.exists():
-            shutil.rmtree(target_root)
+        # Never recursively delete a caller-provided output path.
+        for directory in (target_root, target_root / "firefox", target_root / "chrome-edge"):
+            if directory.is_symlink() or getattr(directory, "is_junction", lambda: False)():
+                raise ValueError("Refusing linked extension staging directory")
+        if target_root.exists() and any(p.is_symlink() or getattr(p, "is_junction", lambda: False)() for p in target_root.rglob("*")):
+            raise ValueError("Unexpected link in extension staging directory")
         ff_out = target_root / "firefox"
         ce_out = target_root / "chrome-edge"
         (ff_out / "icons").mkdir(parents=True, exist_ok=True)
@@ -236,7 +240,7 @@ def pack_all(dest_dir: Path | str | None = None) -> dict[str, object]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Package AIS Companion v1.2.1 browser keepalive extensions.")
+    parser = argparse.ArgumentParser(description="Package AIS Companion v1.3.0 browser keepalive extensions.")
     parser.add_argument("--output", type=Path, default=None, help="Optional staging directory for packaged extensions")
     args = parser.parse_args()
     summary = pack_all(args.output)

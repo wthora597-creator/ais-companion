@@ -2,11 +2,11 @@
   "manifest_version": 3,
   "name": "AIS 本地伴侣 · 会话无感保活",
   "short_name": "AIS 保活",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "为 AIS 本地伴侣提供免开网页的 Google AI Studio 会话无感续期、多账号探测导入与本机回环同步。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArZLOqL+I4ZJoT0Cbt+HjUr8Vcnz/4SrP74f6vIwhamifcGQruNmIsX4MBbJWH6OKREYn6dhpExmKrYW2xXq/TQJH+37+stVKlAO70Evkern7FMC1A82BOTWxZgC6+5MOcUlp56k4fVm4j6E68Y3d/TQUHb0WiLN/dXFZGyjgUbbk/BNvEYagWdJxajkwu2efhpATeqeYvEkv/Y7B71N4cv5b6gvmZXPFD/7ptE7i5DKAQebH4t/i4pTaYN8TG40gO0VyBeJSv6e42xfDJlBk2kpVhW24q5rug9zV0m/yJghJDJUw/YfcqMmUuYxKjpYSgpFT1+VJd2uqjKjg7gqIIQIDAQAB",
   "action": {
-    "default_title": "AIS 本地伴侣 · 会话无感保活 (v1.2.1)",
+    "default_title": "AIS 本地伴侣 · 会话无感保活 (v1.3.0)",
     "default_popup": "popup.html"
   },
   "background": {

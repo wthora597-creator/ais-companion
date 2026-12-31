@@ -96,17 +96,17 @@ func main() {
 	}
 
 	var settings struct {
-		PairingKey           string                `json:"pairingKey"`
-		Listen               string                `json:"listen"`
-		ListenPort           int                   `json:"listenPort"`
-		FixtureSessionExpiry int64                 `json:"fixtureSessionExpiry"`
-		CacheDir             string                `json:"cacheDir"`
-		Proxy                string                `json:"proxy"`
-		ProxyConfig          core.ProxyConfig      `json:"proxyConfig"`
-		Locale               string                `json:"locale"`
-		Timezone             string                `json:"timezone"`
-		MaxQueueSize         *int                  `json:"maxQueueSize"`
-		QueueTimeoutMs       *int64                `json:"queueTimeoutMs"`
+		PairingKey           string                    `json:"pairingKey"`
+		Listen               string                    `json:"listen"`
+		ListenPort           int                       `json:"listenPort"`
+		FixtureSessionExpiry int64                     `json:"fixtureSessionExpiry"`
+		CacheDir             string                    `json:"cacheDir"`
+		Proxy                string                    `json:"proxy"`
+		ProxyConfig          core.ProxyConfig          `json:"proxyConfig"`
+		Locale               string                    `json:"locale"`
+		Timezone             string                    `json:"timezone"`
+		MaxQueueSize         *int                      `json:"maxQueueSize"`
+		QueueTimeoutMs       *int64                    `json:"queueTimeoutMs"`
 		UpdateConfig         localapi.UpdateConfig     `json:"updateConfig"`
 		KeepaliveConfig      *localapi.KeepaliveConfig `json:"keepaliveConfig,omitempty"`
 		EventsSubscribe      bool                      `json:"eventsSubscribe"`
@@ -208,6 +208,7 @@ func main() {
 	}
 
 	server, err := localapi.StartWithOptions(settings.Listen, settings.PairingKey, localapi.Options{
+		DisableBrowserBridge: settings.KeepaliveConfig == nil,
 		FixtureSessionExpiry: settings.FixtureSessionExpiry,
 		Runtime: core.RuntimeConfig{
 			CacheDir:    settings.CacheDir,

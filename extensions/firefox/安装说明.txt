@@ -1,17 +1,15 @@
-AIS 本地伴侣 · 浏览器保活扩展（Firefox 版）v1.2.1
+AIS 本地伴侣 · 浏览器保活扩展（Firefox 版）v1.3.0
 ================================================================
 
 基本参数
 --------
-- 扩展版本：1.2.1
+- 扩展版本：1.3.0
 - 扩展标识（Gecko ID）：keepalive@ais-companion.local
 - 最低版本要求：Firefox 115.0 及以上
 - 扩展包文件：ais-companion-keepalive.xpi
 - 本地回环端口：默认 127.0.0.1:41891
 
-安装步骤（推荐使用 Firefox Developer Edition / ESR / Nightly）
---------------------------------------------------------------
-1. 打开 Firefox Developer Edition（或 ESR / Nightly），在地址栏输入 `about:config` 回车并继续。
-2. 搜索 `xpinstall.signatures.required`，双击将其设为 `false`。
-3. 在地址栏输入 `about:addons` 打开扩展管理页，将本目录下的 `ais-companion-keepalive.xpi` 直接拖入窗口点击「添加」。
-4. 在当前 Firefox 中登录 https://aistudio.google.com 后，回到 AIS 本地伴侣桌面端「账号」页点击「从浏览器一键导入」即可。
+临时调试（未签名）
+打开 about:debugging#/runtime/this-firefox，选择「临时载入附加组件」，加载本目录的 XPI。
+保留签名验证。重启浏览器后需重新加载。仅默认容器支持后台同步，其他容器仅支持手动导入。
+扩展需要 Google 网站权限。仅在信任本机环境与扩展来源时使用。

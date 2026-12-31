@@ -16,7 +16,7 @@ const __dirname = path.dirname(__filename);
 const PLUGIN_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(PLUGIN_DIR, '..');
 const REAL_SERVICE_CANDIDATES = [
-  path.join(REPO_ROOT, 'dist', 'windows-1.2.0', 'ais-service.exe'),
+  path.join(REPO_ROOT, 'dist', 'windows-1.3.0', 'ais-service.exe'),
   path.join(REPO_ROOT, 'dist', 'windows-1.0.0', 'ais-service.exe'),
 ];
 

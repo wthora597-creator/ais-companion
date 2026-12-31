@@ -17,7 +17,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const REAL_SERVICE_CANDIDATES = [
-  path.join(REPO_ROOT, 'dist', 'windows-1.2.0', 'ais-service.exe'),
+  path.join(REPO_ROOT, 'dist', 'windows-1.3.0', 'ais-service.exe'),
   path.join(REPO_ROOT, 'dist', 'windows-1.0.0', 'ais-service.exe'),
 ];
 
@@ -1556,7 +1556,7 @@ test('LoopbackGateway: edge-case resilience (abort during wake, upstream mid-SSE
 test('LoopbackGateway: real ais-service.exe smoke test (lazy wake + /v1/models + zero-buffer SSE streaming)', async (t) => {
   const realServiceExe = process.platform === 'win32' ? await resolveRealServiceExe() : null;
   if (!realServiceExe) {
-    t.skip('Real ais-service.exe not present in dist/windows-1.2.0 or dist/windows-1.0.0');
+    t.skip('Real ais-service.exe not present in dist/windows-1.3.0 or dist/windows-1.0.0');
     return;
   }
 

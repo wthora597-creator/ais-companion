@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * AIS Companion Browser Keepalive Extension (v1.2.1)
+ * AIS Companion Browser Keepalive Extension (v1.3.0)
  * Zero-tab session ticket renewal, multi-store account discovery, and local loopback sync.
  */
 
-const EXTENSION_VERSION = '1.2.1';
+const EXTENSION_VERSION = '1.3.0';
 const DEFAULT_PORT = 41891;
 const DEFAULT_ENDPOINT = `http://127.0.0.1:${DEFAULT_PORT}`;
 const STORAGE_KEY = 'ais_companion_keepalive_state_v1';
@@ -123,29 +123,29 @@ async function ensureHydrated() {
         if (typeof saved.lastSyncAt === 'number') state.lastSyncAt = saved.lastSyncAt;
         if (typeof saved.lastPassiveSyncAt === 'number') state.lastPassiveSyncAt = saved.lastPassiveSyncAt;
         if (typeof saved.lastSyncOk === 'boolean') state.lastSyncOk = saved.lastSyncOk;
-        for (const k of ['lastSyncSummary', 'lastPassiveFingerprint', 'unmatchedCoreAnchor']) {
-          if (typeof saved[k] === 'string') state[k] = saved[k];
-        }
       }
-    } catch { /* fallback to defaults */ }
-    if (!state.instanceId) state.instanceId = generateInstanceId();
-    state.hydrated = true;
-    await persistState();
+      if (!state.instanceId) state.instanceId = generateInstanceId();
+      // Overwrite the whole v1 record before networking, also when offline.
+      await persistState();
+      state.hydrated = true;
+    } catch {
+      throw new Error('扩展存储不可用，已暂停同步。请检查浏览器存储权限后重试。');
+    }
   })();
-  return hydratePromise;
+  try {
+    await hydratePromise;
+  } finally {
+    hydratePromise = null;
+  }
 }
 
 async function persistState() {
-  const {
-    instanceId, endpoint, enabled, intervalMinutes, lastSyncAt,
-    lastSyncOk, lastSyncSummary, lastPassiveSyncAt, lastPassiveFingerprint, unmatchedCoreAnchor,
-  } = state;
+  // Only persist typed settings and counters. Cookie comparisons and server
+  // messages must stay in worker memory, including unmatched sessions.
+  const { instanceId, endpoint, enabled, intervalMinutes, lastSyncAt, lastSyncOk, lastPassiveSyncAt } = state;
   await ext.storage.local.set({
-    [STORAGE_KEY]: {
-      instanceId, endpoint, enabled, intervalMinutes, lastSyncAt,
-      lastSyncOk, lastSyncSummary, lastPassiveSyncAt, lastPassiveFingerprint, unmatchedCoreAnchor,
-    },
-  }).catch(() => {});
+    [STORAGE_KEY]: { instanceId, endpoint, enabled, intervalMinutes, lastSyncAt, lastSyncOk, lastPassiveSyncAt },
+  });
 }
 
 async function requestLoopback(path, { method = 'GET', body, timeoutMs = 15_000, externalSignal } = {}) {
@@ -158,7 +158,7 @@ async function requestLoopback(path, { method = 'GET', body, timeoutMs = 15_000,
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const headers = { 'X-AIS-Extension': '1' };
-    const init = { method, headers, cache: 'no-store', credentials: 'omit', signal: ctrl.signal };
+    const init = { method, headers, cache: 'no-store', credentials: 'omit', redirect: 'error', signal: ctrl.signal };
     if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
@@ -206,7 +206,7 @@ async function fetchRemoteConfig() {
 
 const isGoogleDomain = (d) => {
   const clean = String(d ?? '').trim().toLowerCase().replace(/^\./, '');
-  return clean === 'google.com' || clean.endsWith('.google.com');
+  return clean === 'google.com' || clean === 'aistudio.google.com';
 };
 
 const isIncognitoStore = (storeId) => {
@@ -239,7 +239,7 @@ function formatCookieItem(c) {
 
 async function collectStoreGoogleCookies(storeId) {
   const raw = await ext.cookies.getAll({ domain: 'google.com', storeId }).catch(
-    () => ext.cookies.getAll({ domain: 'google.com' }).catch(() => []),
+    () => [],
   );
   return (raw ?? [])
     .filter((c) => c?.name && c?.value && isGoogleDomain(c.domain) && !(c.storeId && isIncognitoStore(c.storeId)))
@@ -278,8 +278,9 @@ async function performSilentStudioTouch() {
         method: 'GET', credentials: 'include', cache: 'no-store', redirect: 'follow', signal: ctrl.signal,
       }).catch(() => null);
       if (follow?.url && isLoginRedirect(follow.url)) return { redirectedToLogin: true };
+      return { redirectedToLogin: false, networkDegraded: !follow?.ok };
     }
-    return { redirectedToLogin: false };
+    return { redirectedToLogin: false, networkDegraded: res.type !== 'opaqueredirect' && !res.ok };
   } catch {
     return { redirectedToLogin: false, networkDegraded: true };
   } finally {
@@ -308,7 +309,11 @@ function enqueueSerial(fn) {
 function executeCookieSync({ silentFetch = false, reason = 'poll', requestId = '', passive = false } = {}) {
   return enqueueSerial(async () => {
     await ensureHydrated();
-    if (silentFetch && (await performSilentStudioTouch()).redirectedToLogin) return reportLoggedOut(requestId);
+    if (silentFetch) {
+      const result = await performSilentStudioTouch();
+      if (result.redirectedToLogin) return reportLoggedOut(requestId);
+      if (result.networkDegraded) throw new Error('无法确认 Google 会话续期，请检查网络后重试。');
+    }
 
     const storeIds = await listNonIncognitoStoreIds();
     const cookies = await collectStoreGoogleCookies(storeIds[0]);
@@ -336,7 +341,7 @@ function executeCookieSync({ silentFetch = false, reason = 'poll', requestId = '
     });
 
     const now = markOnline();
-    state.lastPassiveFingerprint = fingerprint;
+    if (resp?.ok) state.lastPassiveFingerprint = fingerprint;
     if (passive) state.lastPassiveSyncAt = now;
     if (resp?.skipped_unmatched) {
       state.unmatchedCoreAnchor = anchor;
@@ -432,7 +437,7 @@ function schedulePassiveCookieSync() {
   const delay = Math.max(PASSIVE_DEBOUNCE_MS, PASSIVE_COOLDOWN_MS - (Date.now() - state.lastPassiveSyncAt));
   passiveTimerId = setTimeout(async () => {
     passiveTimerId = null;
-    await ensureHydrated();
+    try { await ensureHydrated(); } catch { return; }
     if (state.enabled) {
       await executeCookieSync({ silentFetch: false, reason: 'cookie_onchanged', passive: true }).catch(() => {});
     }
@@ -581,7 +586,7 @@ ext.alarms.onAlarm.addListener((alarm) => {
     if (alarm?.name === ALARM_RENEW && state.enabled) {
       await executeCookieSync({ silentFetch: true, reason: 'periodic_alarm_renew' }).catch(() => {});
     }
-  })();
+  })().catch(() => {});
 });
 
 msgBus.addListener((message, _sender, sendResponse) => {
@@ -599,6 +604,6 @@ async function bootstrap() {
   ensureLongPollLoop();
 }
 
-ext.runtime.onInstalled?.addListener(() => { void bootstrap(); });
-ext.runtime.onStartup?.addListener(() => { void bootstrap(); });
-void bootstrap();
+ext.runtime.onInstalled?.addListener(() => { void bootstrap().catch(() => {}); });
+ext.runtime.onStartup?.addListener(() => { void bootstrap().catch(() => {}); });
+void bootstrap().catch(() => {});

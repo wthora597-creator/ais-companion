@@ -1,42 +1,42 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "releaseRepo": "wthora597-creator/ais-companion",
-  "releaseTag": "v1.2.0",
-  "checksumsAsset": "SHA256SUMS-1.2.0",
+  "releaseTag": "v1.3.0",
+  "checksumsAsset": "SHA256SUMS-1.3.0",
   "platforms": {
     "android-arm64": {
       "binaryName": "ais-service-android-arm64",
-      "assetName": "ais-service-android-arm64-1.2.0.gz",
-      "sha256": "da211c61f405994db6453c09a67921e18fca979fa7e8f4fad8c294490bf306bd"
+      "assetName": "ais-service-android-arm64-1.3.0.gz",
+      "sha256": "6597be73d32c6421089d8ba49e85c2b62e3291a5ac97469a0608c2b201f6d79e"
     },
     "android-x86_64": {
       "binaryName": "ais-service-android-x86_64",
-      "assetName": "ais-service-android-x86_64-1.2.0.gz",
+      "assetName": "ais-service-android-x86_64-1.3.0.gz",
       "sha256": ""
     },
     "windows-amd64": {
       "binaryName": "ais-service-windows-amd64.exe",
-      "assetName": "ais-service-windows-amd64-1.2.0.gz",
-      "sha256": "66ff55caab67304e12515c4429ba79803df962be196f7414da9ae2903d289c6b"
+      "assetName": "ais-service-windows-amd64-1.3.0.gz",
+      "sha256": "2ed95fa0305ccca18c7274d6f675e8215028ab242c45bcb0e20496d3d1ef1754"
     },
     "linux-amd64": {
       "binaryName": "ais-service-linux-amd64",
-      "assetName": "ais-service-linux-amd64-1.2.0.gz",
+      "assetName": "ais-service-linux-amd64-1.3.0.gz",
       "sha256": ""
     },
     "linux-arm64": {
       "binaryName": "ais-service-linux-arm64",
-      "assetName": "ais-service-linux-arm64-1.2.0.gz",
+      "assetName": "ais-service-linux-arm64-1.3.0.gz",
       "sha256": ""
     },
     "darwin-arm64": {
       "binaryName": "ais-service-darwin-arm64",
-      "assetName": "ais-service-darwin-arm64-1.2.0.gz",
+      "assetName": "ais-service-darwin-arm64-1.3.0.gz",
       "sha256": ""
     },
     "darwin-amd64": {
       "binaryName": "ais-service-darwin-amd64",
-      "assetName": "ais-service-darwin-amd64-1.2.0.gz",
+      "assetName": "ais-service-darwin-amd64-1.3.0.gz",
       "sha256": ""
     }
   }

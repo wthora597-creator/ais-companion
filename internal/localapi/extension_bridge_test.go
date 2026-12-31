@@ -240,11 +240,13 @@ func (r *quotaFailoverTestRuntime) callCount() int {
 	return r.calls
 }
 
-func (r *quotaFailoverTestRuntime) Online() bool                                  { return true }
-func (r *quotaFailoverTestRuntime) DeviceBound() bool                             { return false }
-func (r *quotaFailoverTestRuntime) Models() []core.ModelInfo                      { return r.models }
-func (r *quotaFailoverTestRuntime) Refresh(context.Context) (core.AccountState, error) { return core.AccountOnlineReady, nil }
-func (r *quotaFailoverTestRuntime) Close()                                        {}
+func (r *quotaFailoverTestRuntime) Online() bool             { return true }
+func (r *quotaFailoverTestRuntime) DeviceBound() bool        { return false }
+func (r *quotaFailoverTestRuntime) Models() []core.ModelInfo { return r.models }
+func (r *quotaFailoverTestRuntime) Refresh(context.Context) (core.AccountState, error) {
+	return core.AccountOnlineReady, nil
+}
+func (r *quotaFailoverTestRuntime) Close() {}
 func (r *quotaFailoverTestRuntime) Generate(
 	_ context.Context,
 	model string,
@@ -320,6 +322,10 @@ func TestQuota429AutoFailoverStickySessionAndManualReset(t *testing.T) {
 	st := svc.ExtensionStatus()
 	if len(st.QuotaExhaustedIds) != 2 {
 		t.Fatalf("expected acct_u0 and acct_u1 marked exhausted in session, got %v", st.QuotaExhaustedIds)
+	}
+
+	if _, found := svc.extBridge.pickNextFailoverCandidate("acct_u2", map[string]bool{"acct_u2": true}); found {
+		t.Fatal("exhausted accounts must not be retried on subsequent requests")
 	}
 
 	// Manual re-enable clears session exhausted mark
@@ -482,5 +488,50 @@ func TestQuota429AutoFailoverRespectsPerAccountEnabledSwitch(t *testing.T) {
 	evtMu.Unlock()
 	if gotSynced != 4 {
 		t.Fatalf("expected 4 EventExtensionCookiesSynced events across enabled+disabled accounts, got %d", gotSynced)
+	}
+}
+
+func TestBridgeHostIsolationAndInputLimits(t *testing.T) {
+	for _, disabled := range []bool{true, false} {
+		svc, err := StartWithOptions("127.0.0.1:0", strings.Repeat("A", 43), Options{DisableBrowserBridge: disabled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer svc.Stop()
+		post := func(route, body, origin string) int {
+			r := httptest.NewRequest("POST", "http://"+svc.currentAddr()+"/companion/extension/"+route, strings.NewReader(body))
+			r.RemoteAddr = "127.0.0.1:32123"
+			r.Header.Set("Origin", origin)
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			svc.ServeHTTP(w, r)
+			return w.Code
+		}
+		firefox := "moz-extension://12345678-abcd-ef01-2345-6789abcdef01"
+		if disabled {
+			if svc.extBridge != nil || post("report", "{}", firefox) != 404 {
+				t.Fatal("non-desktop host exposes bridge")
+			}
+			continue
+		}
+		if post("report", "{", firefox) != 400 {
+			t.Fatal("broken report accepted")
+		}
+		if post("report", "{}", firefox+"/path") != 403 {
+			t.Fatal("non-origin accepted")
+		}
+		if post("report", "{}"+strings.Repeat(" ", 16384), firefox) != 413 {
+			t.Fatal("truncated report accepted")
+		}
+		b := svc.extBridge
+		b.mu.Lock()
+		b.touchInstanceLocked("br_test", "", "", "", firefox)
+		b.mu.Unlock()
+		body, _ := json.Marshal(map[string]any{"instance_id": "br_test", "cookies": []core.ExtensionCookieItem{{Domain: "google.com", Name: "SAPISID", Value: "ais-canary-test"}}})
+		for _, route := range []string{"sync", "import-all"} {
+			if got := post(route, string(body), officialChromeExtensionOrigin); got != 403 {
+				t.Errorf("%s origin mismatch: %d", route, got)
+			}
+		}
 	}
 }

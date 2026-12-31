@@ -202,6 +202,26 @@ if ($manifest.product -ne 'ais-companion-windows-x64' -or $manifest.protocol -ne
     throw 'The update product, protocol or version is incompatible with this installation.'
 }
 $payload = @('AIS Companion.exe', 'ais-service.exe', 'Uninstall.ps1', 'Update.ps1', 'LICENSE-upstream.txt')
+$extensionFiles = @(
+    'extensions/firefox/manifest.json',
+    'extensions/firefox/background.js',
+    'extensions/firefox/popup.html',
+    'extensions/firefox/popup.js',
+    'extensions/firefox/icons/icon.svg',
+    'extensions/firefox/ais-companion-keepalive.xpi',
+    'extensions/firefox/安装说明.txt',
+    'extensions/chrome-edge/background.js',
+    'extensions/chrome-edge/popup.html',
+    'extensions/chrome-edge/popup.js',
+    'extensions/chrome-edge/安装说明.txt',
+    'extensions/chrome-edge/manifest.json',
+    'extensions/chrome-edge/icons/icon16.png',
+    'extensions/chrome-edge/icons/icon32.png',
+    'extensions/chrome-edge/icons/icon48.png',
+    'extensions/chrome-edge/icons/icon128.png'
+)
+$extensionDirs = @('extensions/firefox/icons', 'extensions/chrome-edge/icons', 'extensions/firefox', 'extensions/chrome-edge', 'extensions')
+$payload += $extensionFiles
 if (@($manifest.files.PSObject.Properties.Name).Count -ne $payload.Count) {
     throw 'Unexpected update payload.'
 }
@@ -280,6 +300,7 @@ try {
         $hash = $manifest.files.$name
         if ($hash -notmatch '^[a-fA-F0-9]{64}$') { throw "Missing signed hash for $name" }
         $file = Join-Path $stage $name
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file)) | Out-Null
         Copy-Item -LiteralPath (Join-Path $source $name) -Destination $file
         if ((Get-FileHash -LiteralPath $file).Hash -ne $hash) { throw "Update payload mismatch for $name" }
     }
@@ -353,6 +374,10 @@ try {
             foreach ($name in $payload + 'version.txt') {
                 $file = Join-Path $stage $name
                 if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file -Force }
+            }
+            foreach ($relative in $extensionDirs) {
+                $dir = Join-Path $stage $relative
+                if ((Test-Path -LiteralPath $dir -PathType Container) -and !(Get-ChildItem -LiteralPath $dir -Force)) { [IO.Directory]::Delete($dir) }
             }
             if (!(Get-ChildItem -LiteralPath $stage -Force)) { [IO.Directory]::Delete($stage) }
         }

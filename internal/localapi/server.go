@@ -36,6 +36,7 @@ var (
 )
 
 type Options struct {
+	DisableBrowserBridge bool
 	FixtureSessionExpiry int64
 	Runtime              core.RuntimeConfig
 	Scheduler            SchedulerConfig
@@ -56,29 +57,29 @@ type Service struct {
 	serveDone  chan struct{}
 	draining   sync.WaitGroup
 
-	engine          core.Generator
-	startedAt       time.Time
-	lifetime        context.Context
-	cancel          context.CancelFunc
-	stop            func()
-	key             [sha256.Size]byte
-	parseSem        chan struct{}
-	scheduler       *requestScheduler
-	history         *requestHistoryStore
-	models          *modelRegistry
-	recovery        *recoveryCoordinator
-	updater         *updateManager
-	extBridge       *extensionBridge
-	stateMu         sync.RWMutex
-	lifecycleState  ServiceState
-	lifecycleReason string
-	eventMu         sync.Mutex
-	eventSeq        atomic.Uint64
-	droppedEvents   atomic.Uint64
-	diagMu          sync.Mutex
-	diag            Diagnostic
-	session         fixtureSession
-	account         managedAccount
+	engine                 core.Generator
+	startedAt              time.Time
+	lifetime               context.Context
+	cancel                 context.CancelFunc
+	stop                   func()
+	key                    [sha256.Size]byte
+	parseSem               chan struct{}
+	scheduler              *requestScheduler
+	history                *requestHistoryStore
+	models                 *modelRegistry
+	recovery               *recoveryCoordinator
+	updater                *updateManager
+	extBridge              *extensionBridge
+	stateMu                sync.RWMutex
+	lifecycleState         ServiceState
+	lifecycleReason        string
+	eventMu                sync.Mutex
+	eventSeq               atomic.Uint64
+	droppedEvents          atomic.Uint64
+	diagMu                 sync.Mutex
+	diag                   Diagnostic
+	session                fixtureSession
+	account                managedAccount
 	configMu               sync.RWMutex
 	runtimeCfg             core.RuntimeConfig
 	onEvent                func(ControlEvent)
@@ -177,8 +178,10 @@ func startWithOptions(address, token string, factory func() (core.Generator, err
 	}
 	s.recovery = newRecoveryCoordinator(s, opts.RecoveryDebounce)
 	s.updater = newUpdateManager(s, opts.Update)
-	s.extBridge = newExtensionBridge(s)
-	if opts.Keepalive != nil {
+	if !opts.DisableBrowserBridge {
+		s.extBridge = newExtensionBridge(s)
+	}
+	if s.extBridge != nil && opts.Keepalive != nil {
 		s.extBridge.UpdateConfig(*opts.Keepalive)
 	}
 	s.scheduler = newRequestScheduler(schedCfg, func(QueueSnapshot) {
@@ -620,6 +623,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if strings.HasPrefix(r.URL.Path, "/companion/extension/") {
+		if s.extBridge == nil {
+			http.NotFound(w, r)
+			return
+		}
 		s.serveExtensionHTTP(w, r)
 		return
 	}

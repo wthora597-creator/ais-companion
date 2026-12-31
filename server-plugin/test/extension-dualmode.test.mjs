@@ -1311,9 +1311,9 @@ function extractCssSelectors(cssText) {
   return selectors;
 }
 
-test('Extension manifest version 1.2.0 and strict CSS scoping under #ais-companion-settings', async () => {
+test('Extension manifest version 1.3.0 and strict CSS scoping under #ais-companion-settings', async () => {
   const manifest = JSON.parse(await fs.readFile(EXTENSION_MANIFEST_PATH, 'utf8'));
-  assert.equal(manifest.version, '1.2.0');
+  assert.equal(manifest.version, '1.3.0');
   assert.equal(manifest.js, 'index.js');
   assert.equal(manifest.css, 'style.css');
 

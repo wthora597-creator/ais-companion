@@ -471,7 +471,7 @@ namespace AisCompanion {
                 { "browser", isFirefox ? "firefox" : "chrome-edge" },
                 { "directory", subDir },
                 { "xpiPath", File.Exists(xpiPath) ? xpiPath : "" },
-                { "clipboardText", isFirefox ? "xpinstall.signatures.required" : subDir }
+                { "clipboardText", isFirefox ? "about:debugging#/runtime/this-firefox" : subDir }
             };
         }
     }

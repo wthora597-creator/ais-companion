@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,7 +21,6 @@ import (
 
 const (
 	officialChromeExtensionOrigin = "chrome-extension://fcfaijebhjnofkikoamkedmabfmmfgam"
-	firefoxExtensionOriginPrefix  = "moz-extension://"
 
 	EventExtensionCookiesSynced  = "extension_cookies_synced"
 	EventExtensionImportAccounts = "extension_import_accounts"
@@ -659,7 +659,7 @@ func isDirectLoopbackRequest(r *http.Request) bool {
 		"Cf-Connecting-Ip",
 		"X-Forwarded-Host",
 	} {
-		if r.Header.Get(fwd) != "" {
+		if len(r.Header.Values(fwd)) != 0 {
 			return false
 		}
 	}
@@ -677,15 +677,17 @@ func isAllowedLocalHostHeader(hostHeader string, listenPort int) bool {
 	return h == "127.0.0.1:"+portStr || h == "localhost:"+portStr || h == "[::1]:"+portStr
 }
 
+var firefoxOrigin = regexp.MustCompile("^moz-extension://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
 func isAllowedExtensionOrigin(origin string) bool {
-	norm := strings.TrimRight(strings.ToLower(strings.TrimSpace(origin)), "/")
+	norm := strings.ToLower(strings.TrimSpace(origin))
 	if norm == "" {
 		return false
 	}
 	if norm == officialChromeExtensionOrigin {
 		return true
 	}
-	return strings.HasPrefix(norm, firefoxExtensionOriginPrefix) && len(norm) > len(firefoxExtensionOriginPrefix)+8
+	return firefoxOrigin.MatchString(norm)
 }
 
 func (s *Service) serveExtensionHTTP(w http.ResponseWriter, r *http.Request) {
@@ -712,7 +714,7 @@ func (s *Service) serveExtensionHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Max-Age", "600")
 	} else {
 		secSite := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
-		if secSite == "cross-site" || r.Header.Get("X-AIS-Extension") == "" {
+		if secSite == "cross-site" || r.Header.Get("X-AIS-Extension") != "1" {
 			writeError(w, http.StatusForbidden, "extension_header_required", "Only the companion browser extension may access this endpoint.")
 			return
 		}
@@ -755,6 +757,16 @@ func (b *extensionBridge) touchInstanceLocked(instanceID, browserHint, browserLa
 	wasOnline := false
 	now := time.Now()
 	if !exists {
+		if len(b.instances) >= 64 {
+			for id, old := range b.instances {
+				if old.activeWaiters == 0 && now.Sub(old.lastSeen) > extensionInstanceOnlineTTL {
+					delete(b.instances, id)
+				}
+			}
+			if len(b.instances) >= 64 {
+				return nil, false
+			}
+		}
 		inst = &extensionInstanceState{
 			instanceID:   instanceID,
 			callerOrigin: callerOrigin,
@@ -864,12 +876,16 @@ func (b *extensionBridge) handleWait(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *extensionBridge) handleSync(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, core.MaxAccountBytes*2))
+	body, err := io.ReadAll(io.LimitReader(r.Body, core.MaxAccountBytes*2+1))
+	defer clear(body)
+	if len(body) > core.MaxAccountBytes*2 {
+		writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "Extension payload too large.")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Failed to read sync payload.")
 		return
 	}
-	defer clear(body)
 
 	var payload struct {
 		Cookies          []core.ExtensionCookieItem `json:"cookies"`
@@ -907,11 +923,13 @@ func (b *extensionBridge) handleSync(w http.ResponseWriter, r *http.Request) {
 
 	b.mu.Lock()
 	inst, _ := b.touchInstanceLocked(payload.InstanceID, payload.BrowserHint, payload.BrowserLabel, payload.ExtensionVersion, callerOrigin)
-	if inst != nil {
-		inst.lastSyncMs = nowMs
+	if inst == nil {
+		b.mu.Unlock()
+		writeError(w, http.StatusForbidden, "extension_instance_mismatch", "Extension instance rejected.")
+		return
 	}
+	inst.lastSyncMs = nowMs
 	changed := b.fingerprints[anchor] != fp
-	b.fingerprints[anchor] = fp
 
 	// Strictly update-only: match existing saved accounts by sessionAnchor (including
 	// disabled/paused accounts so they keep receiving silent background Cookie renewals).
@@ -923,6 +941,9 @@ func (b *extensionBridge) handleSync(w http.ResponseWriter, r *http.Request) {
 			b.accounts[acc.AccountID] = acc
 			matched = append(matched, acc)
 		}
+	}
+	if len(matched) > 0 {
+		b.fingerprints[anchor] = fp
 	}
 	b.mu.Unlock()
 
@@ -957,13 +978,13 @@ func (b *extensionBridge) handleSync(w http.ResponseWriter, r *http.Request) {
 			Type:        EventExtensionCookiesSynced,
 			TimestampMs: nowMs,
 			Payload: map[string]any{
-				"account_id":          acc.AccountID,
-				"credentials_base64":  credsB64,
-				"session_anchor":      anchor,
-				"device_bound":        deviceBound,
-				"instance_id":         payload.InstanceID,
-				"browser_label":       payload.BrowserLabel,
-				"synced_at_ms":        nowMs,
+				"account_id":         acc.AccountID,
+				"credentials_base64": credsB64,
+				"session_anchor":     anchor,
+				"device_bound":       deviceBound,
+				"instance_id":        payload.InstanceID,
+				"browser_label":      payload.BrowserLabel,
+				"synced_at_ms":       nowMs,
 			},
 		})
 		matchedList = append(matchedList, map[string]any{
@@ -993,12 +1014,16 @@ func (b *extensionBridge) handleSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *extensionBridge) handleImportAll(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, core.MaxAccountBytes*4))
+	body, err := io.ReadAll(io.LimitReader(r.Body, core.MaxAccountBytes*4+1))
+	defer clear(body)
+	if len(body) > core.MaxAccountBytes*4 {
+		writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "Extension payload too large.")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Failed to read import payload.")
 		return
 	}
-	defer clear(body)
 
 	var payload struct {
 		Stores              [][]core.ExtensionCookieItem `json:"stores"`
@@ -1021,9 +1046,12 @@ func (b *extensionBridge) handleImportAll(w http.ResponseWriter, r *http.Request
 	nowMs := time.Now().UnixMilli()
 	b.mu.Lock()
 	inst, _ := b.touchInstanceLocked(payload.InstanceID, payload.BrowserHint, payload.BrowserLabel, payload.ExtensionVersion, callerOrigin)
-	if inst != nil {
-		inst.lastSyncMs = nowMs
+	if inst == nil {
+		b.mu.Unlock()
+		writeError(w, http.StatusForbidden, "extension_instance_mismatch", "Extension instance rejected.")
+		return
 	}
+	inst.lastSyncMs = nowMs
 	b.mu.Unlock()
 
 	customPrefix := strings.TrimSpace(payload.NamePrefix)
@@ -1178,7 +1206,12 @@ func (b *extensionBridge) handleImportAll(w http.ResponseWriter, r *http.Request
 }
 
 func (b *extensionBridge) handleReport(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024))
+	body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024+1))
+	defer clear(body)
+	if len(body) > 16*1024 {
+		writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "Extension payload too large.")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Failed to read report.")
 		return
@@ -1189,7 +1222,10 @@ func (b *extensionBridge) handleReport(w http.ResponseWriter, r *http.Request) {
 		LoggedIn  bool   `json:"logged_in"`
 		Message   string `json:"message"`
 	}
-	_ = json.Unmarshal(body, &payload)
+	if err := json.Unmarshal(body, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "Invalid extension report.")
+		return
+	}
 	b.finishWaiter(payload.RequestID, extensionRefreshOutcome{
 		ok:         payload.OK,
 		needsLogin: !payload.LoggedIn,
@@ -1363,7 +1399,11 @@ func (s *Service) tryFailoverOnQuota(
 		triedInRequest[target.AccountID] = true
 
 		supply, ok := b.requestFailoverCredentials(ctx, failedAccountID, target)
-		if !ok || !supply.OK || (len(supply.Credentials) == 0 && supply.TestRuntime == nil) {
+		b.mu.Lock()
+		current, present := b.accounts[target.AccountID]
+		b.mu.Unlock()
+		if !ok || !supply.OK || !present || !current.IsEnabled() || supply.AccountID != target.AccountID ||
+			(supply.TestRuntime == nil && (len(supply.Credentials) == 0 || supply.AuthUser != current.AuthUser)) {
 			clear(supply.Credentials)
 			continue
 		}
@@ -1426,6 +1466,10 @@ func (s *Service) tryFailoverOnQuota(
 		if s.scheduler != nil {
 			s.scheduler.RebindActiveAccount(requestID, failedAccountID, nextID)
 		}
+		s.emitEvent(ControlEvent{
+			Type: "quota_failover_activated", TimestampMs: time.Now().UnixMilli(),
+			Payload: map[string]any{"account_id": nextID},
+		})
 		return nextBound, nextID, true
 	}
 	return nil, "", false
@@ -1469,23 +1513,7 @@ func (b *extensionBridge) pickNextFailoverCandidate(currentID string, triedInReq
 		}
 	}
 
-	// Pass 2: all remaining eligible accounts were marked exhausted
-	// earlier in the session; reset session marks for untried candidates and try once.
-	for step := 0; step < n; step++ {
-		id := b.accountOrder[(startIdx+step)%n]
-		acc := b.accounts[id]
-		if isEligible(acc) {
-			for k := range b.quotaExhausted {
-				if !triedInRequest[k] {
-					if ka, ok := b.accounts[k]; !ok || ka.IsEnabled() {
-						delete(b.quotaExhausted, k)
-					}
-				}
-			}
-			return acc, true
-		}
-	}
-
+	// Keep quota marks sticky until manual re-enable or session restart.
 	return KeepaliveAccountAnchor{}, false
 }
 

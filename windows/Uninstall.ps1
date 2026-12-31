@@ -49,6 +49,25 @@ if (Test-Path -LiteralPath $parent) {
 $target = Join-Path $parent 'AIS Companion Prototype'
 $launcher = Join-Path $target 'AIS Companion.exe'
 $payload = @('AIS Companion.exe','ais-service.exe','Uninstall.ps1','Update.ps1','LICENSE-upstream.txt','version.txt')
+$extensionFiles = @(
+    'extensions/firefox/manifest.json',
+    'extensions/firefox/background.js',
+    'extensions/firefox/popup.html',
+    'extensions/firefox/popup.js',
+    'extensions/firefox/icons/icon.svg',
+    'extensions/firefox/ais-companion-keepalive.xpi',
+    'extensions/firefox/安装说明.txt',
+    'extensions/chrome-edge/background.js',
+    'extensions/chrome-edge/popup.html',
+    'extensions/chrome-edge/popup.js',
+    'extensions/chrome-edge/安装说明.txt',
+    'extensions/chrome-edge/manifest.json',
+    'extensions/chrome-edge/icons/icon16.png',
+    'extensions/chrome-edge/icons/icon32.png',
+    'extensions/chrome-edge/icons/icon48.png',
+    'extensions/chrome-edge/icons/icon128.png'
+)
+$extensionDirs = @('extensions/firefox/icons', 'extensions/chrome-edge/icons', 'extensions/firefox', 'extensions/chrome-edge', 'extensions')
 
 function Remove-WithRetry([string]$path, [switch]$EmptyDirectory) {
     for ($attempt = 0; $attempt -lt 20; $attempt++) {
@@ -115,7 +134,24 @@ function Remove-Payload([string]$directory) {
         [Environment]::CurrentDirectory.StartsWith("$directory\", [StringComparison]::OrdinalIgnoreCase)) {
         [Environment]::CurrentDirectory = $parent
     }
+    # Validate every directory before traversing it. Preserve unknown user files.
+    $extensionRoot = Join-Path $directory 'extensions'
+    if (Test-Path -LiteralPath $extensionRoot) {
+        foreach ($relative in @('extensions','extensions/firefox','extensions/chrome-edge','extensions/firefox/icons','extensions/chrome-edge/icons')) {
+            $dirPath = Join-Path $directory $relative
+            if (!(Test-Path -LiteralPath $dirPath)) { continue }
+            $dirItem = Get-Item -LiteralPath $dirPath -Force
+            if (!$dirItem.PSIsContainer -or ($dirItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe extension directory: $relative" }
+            foreach ($child in @(Get-ChildItem -LiteralPath $dirPath -Force)) {
+                $rel = "$relative/$($child.Name)"
+                if (($child.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                    ($child.PSIsContainer -and $rel -notin $extensionDirs) -or
+                    (!$child.PSIsContainer -and $rel -notin $extensionFiles)) { throw "Unexpected extension file: $rel" }
+            }
+        }
+    }
     foreach ($entry in @(Get-ChildItem -LiteralPath $directory -Force)) {
+        if ($entry.Name -eq 'extensions' -and $entry.PSIsContainer -and !($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
         if ($entry.Name -notin $payload -or $entry.PSIsContainer -or
             ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "Unexpected content in the companion program directory: $($entry.Name)"
@@ -141,6 +177,8 @@ function Remove-Payload([string]$directory) {
     }
     if (Get-InstallProcesses $directory) { throw 'Close the companion and stop its worker before uninstalling.' }
 
+    foreach ($name in $extensionFiles) { Remove-WithRetry (Join-Path $directory $name) }
+    foreach ($name in $extensionDirs) { Remove-WithRetry (Join-Path $directory $name) -EmptyDirectory }
     foreach ($name in $payload) { Remove-WithRetry (Join-Path $directory $name) }
     if (Get-ChildItem -LiteralPath $directory -Force) { throw 'Unexpected files remain in the companion program directory.' }
     Remove-WithRetry $directory -EmptyDirectory

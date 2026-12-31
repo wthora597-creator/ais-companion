@@ -103,7 +103,7 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     ('/out:' + $harnessExe) `
     (Join-Path $root 'windows/AppConfig.cs') `
     (Join-Path $root 'windows/Companion.cs') `
-    (Join-Path $root 'windows/ManagedAccount.cs') `
+    (Join-Path $root 'windows/ManagedAccount.cs') (Join-Path $root 'windows/BrowserKeepAliveHost.cs') `
     (Join-Path $root 'windows/CompanionController.cs') `
     $harnessSrc
 if ($LASTEXITCODE -ne 0) { throw 'Failed to compile V053Harness' }
