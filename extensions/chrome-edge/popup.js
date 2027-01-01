@@ -103,7 +103,7 @@ function renderState(snap) {
   } else if (!snap.googleLoggedIn) {
     els.syncSummary.textContent = '请先在当前浏览器登录 Google AI Studio。';
   } else {
-    els.syncSummary.textContent = '已连接桌面端，正在后台免开网页自动守护会话。';
+    els.syncSummary.textContent = '已连接桌面端，正在后台无感自动守护会话。';
   }
 }
 
@@ -130,7 +130,7 @@ els.btnImportStores.addEventListener('click', () => {
 });
 
 els.btnRenewSync.addEventListener('click', () => {
-  void runAction('正在免开网页静默续期并同步...', 'companion:renewAndSync');
+  void runAction('正在后台无感续期并同步...', 'companion:renewAndSync');
 });
 
 els.btnSavePort.addEventListener('click', () => {

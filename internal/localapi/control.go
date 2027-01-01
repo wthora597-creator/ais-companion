@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Mag1cFall/AIStudio2API/companion/internal/core"
@@ -507,6 +508,7 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 			Enabled             bool  `json:"enabled"`
 			SyncIntervalMinutes int   `json:"sync_interval_minutes"`
 			AutoSwitchOnQuota   *bool `json:"auto_switch_on_quota,omitempty"`
+			HostWakeSupported   *bool `json:"host_wake_supported,omitempty"`
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return ctrlError(req.ID, "invalid_input", "Invalid keepalive config JSON.")
@@ -514,11 +516,30 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 		if s.extBridge == nil {
 			return ctrlError(req.ID, "runtime_error", "Extension bridge unavailable.")
 		}
+		hostWake := s.extBridge.GetConfig().HostWakeSupported
+		if p.HostWakeSupported != nil {
+			hostWake = *p.HostWakeSupported
+		}
 		return ctrlOK(req.ID, s.extBridge.UpdateConfig(KeepaliveConfig{
 			Enabled:             p.Enabled,
 			SyncIntervalMinutes: p.SyncIntervalMinutes,
 			AutoSwitchOnQuota:   p.AutoSwitchOnQuota,
+			HostWakeSupported:   hostWake,
 		}))
+
+	case "extension.sync_live_browsers":
+		var p struct {
+			OpenFamilies []string `json:"open_families"`
+		}
+		if len(req.Params) > 0 {
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				return ctrlError(req.ID, "invalid_input", "Invalid sync_live_browsers parameters.")
+			}
+		}
+		if s.extBridge == nil {
+			return ctrlOK(req.ID, s.ExtensionStatus())
+		}
+		return ctrlOK(req.ID, s.extBridge.SyncLiveBrowsers(p.OpenFamilies))
 
 	case "extension.sync_anchors":
 		var p struct {
@@ -541,28 +562,47 @@ func (s *Service) HandleControl(raw []byte) ControlResponse {
 		if len(req.Params) > 0 {
 			_ = json.Unmarshal(req.Params, &p)
 		}
-		if s.extBridge == nil || !s.extBridge.IsConnected() {
+		if s.extBridge == nil {
 			return ctrlError(req.ID, "extension_offline", "未检测到在线的浏览器保活扩展，请先打开已安装扩展的 Firefox 或 Chrome/Edge。")
 		}
 		ctx, cancel := context.WithTimeout(s.lifetime, 22*time.Second)
 		defer cancel()
+		if !s.extBridge.hasOnlineTargetForAccount(p.AccountID) && s.extBridge.GetConfig().HostWakeSupported {
+			_ = s.extBridge.requestHostBrowserWakeIfBound(ctx, p.AccountID, "desktop_manual_refresh")
+		}
+		if !s.extBridge.IsConnected() {
+			return ctrlError(req.ID, "extension_offline", "未检测到在线的浏览器保活扩展，请先打开已安装扩展的 Firefox 或 Chrome/Edge。")
+		}
 		out, _ := s.extBridge.RequestRefresh(ctx, p.AccountID, p.SilentFetch, "desktop_manual_refresh")
+		errMsg := out.errMessage
+		if !out.ok && errMsg == "extension_offline" {
+			errMsg = "未检测到对应浏览器的在线保活扩展，请确认账号所属浏览器已安装并启用保活扩展。"
+		}
 		return ctrlOK(req.ID, map[string]any{
 			"ok":            out.ok,
 			"updated_count": out.updatedCount,
 			"changed":       out.changed,
 			"needs_login":   out.needsLogin,
-			"error":         out.errMessage,
+			"error":         errMsg,
 			"status":        s.ExtensionStatus(),
 		})
 
 	case "extension.trigger_import":
-		if s.extBridge == nil || !s.extBridge.IsConnected() {
+		var p struct {
+			BrowserHint string `json:"browser_hint"`
+		}
+		if len(req.Params) > 0 {
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				return ctrlError(req.ID, "invalid_input", "Invalid trigger_import parameters.")
+			}
+		}
+		targetHint := strings.TrimSpace(p.BrowserHint)
+		if s.extBridge == nil || (targetHint == "" && !s.extBridge.IsConnected()) {
 			return ctrlError(req.ID, "extension_offline", "未检测到在线的浏览器保活扩展，请先打开已安装扩展的 Firefox 或 Chrome/Edge。")
 		}
 		ctx, cancel := context.WithTimeout(s.lifetime, 28*time.Second)
 		defer cancel()
-		res, _ := s.extBridge.TriggerImportAll(ctx)
+		res, _ := s.extBridge.TriggerImportAll(ctx, targetHint)
 		return ctrlOK(req.ID, res)
 
 	default:
