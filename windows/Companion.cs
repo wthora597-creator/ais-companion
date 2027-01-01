@@ -343,6 +343,7 @@ namespace AisCompanion {
         private bool exportPending;
         private long fixtureSessionExpiry;
         private long ctrlSeq;
+        private int browserWakeInFlight;
 
         internal CompanionController Controller { get { return controller; } }
         internal int CurrentPort { get { lock (stateLock) { return appSettings != null ? appSettings.ListenPort : 41891; } } }
@@ -1252,6 +1253,9 @@ namespace AisCompanion {
                 } else if (type == "extension_cookies_synced" && payloadMap != null) {
                     HandleExtensionCookiesSyncedEvent(payloadMap);
                     return; // Private owner IPC. Never forward credentials to the WebView.
+                } else if (type == "extension_wake_browser_requested" && payloadMap != null) {
+                    HandleExtensionWakeBrowserRequestedEvent(payloadMap);
+                    return; // Private host wakeup IPC. Never forward to the WebView.
                 } else if (type == "extension_import_accounts" && payloadMap != null) {
                     HandleExtensionImportAccountsEvent(payloadMap);
                     return; // Private owner IPC. Never forward credentials to the WebView.
@@ -1314,7 +1318,8 @@ namespace AisCompanion {
                     current.PendingControls.Add(id);
                     current.WriteLine(line);
                     int timeoutMs = method == "account.verify" ? 95000 :
-                        (method == "update.check" || method == "extension.trigger_refresh" || method == "extension.trigger_import" || method == "account.probe_subaccounts") ? 35000 : 8000;
+                        (method == "extension.trigger_refresh" || method == "extension.trigger_import") ? 45000 :
+                        (method == "update.check" || method == "account.probe_subaccounts") ? 35000 : 8000;
                     var timer = Stopwatch.StartNew();
                     string replyJson;
                     while (!current.CtrlReplies.TryGetValue(id, out replyJson)) {
@@ -2047,8 +2052,168 @@ namespace AisCompanion {
             return new Dictionary<string, object> {
                 { "enabled", appSettings.KeepaliveEnabled },
                 { "sync_interval_minutes", appSettings.KeepaliveIntervalMinutes },
-                { "auto_switch_on_quota", appSettings.AutoSwitchAccountOnQuota }
+                { "auto_switch_on_quota", appSettings.AutoSwitchAccountOnQuota },
+                { "host_wake_supported", true }
             };
+        }
+
+        private ControlRpcReply SyncLiveBrowsersToWorker() {
+            if (worker == null || !IsWorkerResponsiveState()) return null;
+            var openFamilies = BrowserKeepAliveHost.GetOpenBrowserFamilies();
+            var reply = SendControlRequest("extension.sync_live_browsers", new Dictionary<string, object> {
+                { "open_families", openFamilies }
+            });
+            if (reply != null && !reply.Ok && reply.ErrorCode == "not_found") {
+                return SendControlRequest("extension.status", null);
+            }
+            return reply;
+        }
+
+        private static HashSet<string> ExtractConnectedBrowserFamilies(Dictionary<string, object> bridgeMap) {
+            var connected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (bridgeMap == null) return connected;
+            object instObj;
+            if (!bridgeMap.TryGetValue("instances", out instObj) || instObj == null) return connected;
+            var items = instObj as System.Collections.IEnumerable;
+            if (items == null) return connected;
+            foreach (object item in items) {
+                var instMap = item as Dictionary<string, object>;
+                if (instMap == null) continue;
+                bool isOnline = false;
+                object connObj;
+                if (instMap.TryGetValue("connected", out connObj) && connObj != null) {
+                    try { isOnline = Convert.ToBoolean(connObj, CultureInfo.InvariantCulture); } catch (Exception) {}
+                }
+                if (!isOnline) continue;
+                string fam = BrowserKeepAliveHost.NormalizeBrowserFamily(DiagnosticValue(instMap, "browser_label", ""));
+                if (String.IsNullOrEmpty(fam)) {
+                    fam = BrowserKeepAliveHost.NormalizeBrowserFamily(DiagnosticValue(instMap, "browser_hint", ""));
+                }
+                if (!String.IsNullOrEmpty(fam)) {
+                    connected.Add(fam);
+                }
+            }
+            return connected;
+        }
+
+        private static bool HasLaunchedOrAlreadyOpen(Dictionary<string, object> launchRes) {
+            if (launchRes == null) return false;
+            object okVal;
+            if (launchRes.TryGetValue("ok", out okVal) && okVal != null) {
+                try { if (Convert.ToBoolean(okVal, CultureInfo.InvariantCulture)) return true; } catch (Exception) {}
+            }
+            return false;
+        }
+
+        private void WaitForConnectedFamilies(Func<HashSet<string>, bool> predicate, int timeoutMs) {
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < timeoutMs) {
+                if (disposedFlag != 0 || !IsWorkerResponsiveState()) return;
+                Thread.Sleep(300);
+                if (disposedFlag != 0 || !IsWorkerResponsiveState()) return;
+                var reply = SyncLiveBrowsersToWorker();
+                var map = reply != null && reply.Ok ? reply.Result as Dictionary<string, object> : null;
+                var connected = ExtractConnectedBrowserFamilies(map);
+                if (predicate(connected)) return;
+            }
+        }
+
+        private void EnsureBrowsersAwakeForExtension(
+            bool isImportAll,
+            string accountId,
+            List<string> explicitFamilies
+        ) {
+            if (!IsWorkerResponsiveState()) return;
+
+            var syncReply = SyncLiveBrowsersToWorker();
+            var bridgeMap = syncReply != null && syncReply.Ok ? syncReply.Result as Dictionary<string, object> : null;
+            HashSet<string> connectedFamilies = ExtractConnectedBrowserFamilies(bridgeMap);
+
+            List<string> selectedKeys;
+            lock (stateLock) {
+                selectedKeys = appSettings.AutoLaunchProfileKeys != null
+                    ? new List<string>(appSettings.AutoLaunchProfileKeys)
+                    : new List<string>();
+            }
+
+            if (isImportAll) {
+                if (connectedFamilies.Count > 0) return;
+                var launchRes = BrowserKeepAliveHost.LaunchProfiles(selectedKeys, false, null);
+                if (HasLaunchedOrAlreadyOpen(launchRes)) {
+                    WaitForConnectedFamilies(delegate(HashSet<string> cur) {
+                        return cur.Count > 0;
+                    }, 18000);
+                }
+                return;
+            }
+
+            var requiredFamilies = new List<string>();
+            var seenRequired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (explicitFamilies != null && explicitFamilies.Count > 0) {
+                for (int i = 0; i < explicitFamilies.Count; i++) {
+                    string nf = BrowserKeepAliveHost.NormalizeBrowserFamily(explicitFamilies[i]);
+                    if (!String.IsNullOrEmpty(nf) && seenRequired.Add(nf)) {
+                        requiredFamilies.Add(nf);
+                    }
+                }
+            } else if (managedAccount != null) {
+                if (!String.IsNullOrEmpty(accountId)) {
+                    AccountRecord acc = managedAccount.GetAccount(accountId);
+                    if (acc != null) {
+                        string nf = BrowserKeepAliveHost.NormalizeBrowserFamily(acc.OwnerBrowserLabel);
+                        if (!String.IsNullOrEmpty(nf) && seenRequired.Add(nf)) {
+                            requiredFamilies.Add(nf);
+                        }
+                    }
+                } else {
+                    List<AccountRecord> allAccounts = managedAccount.ListAccounts();
+                    bool anyEnabled = false;
+                    for (int i = 0; i < allAccounts.Count; i++) {
+                        if (allAccounts[i].Enabled) { anyEnabled = true; break; }
+                    }
+                    for (int i = 0; i < allAccounts.Count; i++) {
+                        AccountRecord acc = allAccounts[i];
+                        if (anyEnabled && !acc.Enabled) continue;
+                        string nf = BrowserKeepAliveHost.NormalizeBrowserFamily(acc.OwnerBrowserLabel);
+                        if (!String.IsNullOrEmpty(nf) && seenRequired.Add(nf)) {
+                            requiredFamilies.Add(nf);
+                        }
+                    }
+                }
+            }
+
+            var missingFamilies = new List<string>();
+            for (int i = 0; i < requiredFamilies.Count; i++) {
+                if (!connectedFamilies.Contains(requiredFamilies[i])) {
+                    missingFamilies.Add(requiredFamilies[i]);
+                }
+            }
+
+            if (missingFamilies.Count > 0) {
+                var launchRes = BrowserKeepAliveHost.LaunchProfiles(selectedKeys, false, missingFamilies);
+                if (HasLaunchedOrAlreadyOpen(launchRes)) {
+                    List<string> targets = missingFamilies;
+                    WaitForConnectedFamilies(delegate(HashSet<string> cur) {
+                        for (int i = 0; i < targets.Count; i++) {
+                            if (!cur.Contains(targets[i])) return false;
+                        }
+                        return true;
+                    }, 18000);
+                }
+                return;
+            }
+
+            if (requiredFamilies.Count == 0 &&
+                connectedFamilies.Count == 0 &&
+                String.IsNullOrEmpty(accountId) &&
+                (explicitFamilies == null || explicitFamilies.Count == 0)) {
+                var launchRes = BrowserKeepAliveHost.LaunchProfiles(selectedKeys, false, null);
+                if (HasLaunchedOrAlreadyOpen(launchRes)) {
+                    WaitForConnectedFamilies(delegate(HashSet<string> cur) {
+                        return cur.Count > 0;
+                    }, 18000);
+                }
+            }
         }
 
         private void SyncAccountAnchorsToWorker() {
@@ -2095,21 +2260,61 @@ namespace AisCompanion {
                 Thread.Sleep(5000);
                 if (disposedFlag != 0 || worker != session || !IsWorkerResponsiveState()) return;
                 try {
-                    var st = SendControlRequest("extension.status", null);
+                    var st = SyncLiveBrowsersToWorker();
                     var map = st != null && st.Ok ? st.Result as Dictionary<string, object> : null;
-                    bool alreadyConnected = false;
-                    if (map != null) {
-                        object connVal;
-                        if (map.TryGetValue("connected", out connVal) && connVal != null) {
-                            try { alreadyConnected = Convert.ToBoolean(connVal, CultureInfo.InvariantCulture); } catch (Exception) {}
-                        }
+                    var connectedFamilies = ExtractConnectedBrowserFamilies(map);
+                    var keysToLaunch = new List<string>();
+                    for (int i = 0; i < selectedKeys.Count; i++) {
+                        string key = selectedKeys[i];
+                        string fam = !String.IsNullOrEmpty(key)
+                            ? BrowserKeepAliveHost.NormalizeBrowserFamily(key.Split(':')[0])
+                            : "";
+                        if (!String.IsNullOrEmpty(fam) && connectedFamilies.Contains(fam)) continue;
+                        keysToLaunch.Add(key);
                     }
-                    // Smart on-demand launch: only start the selected Firefox/browser profile when extension is NOT yet online,
-                    // and launch silently without opening any AI Studio web page!
-                    if (!alreadyConnected) {
-                        BrowserKeepAliveHost.LaunchProfiles(selectedKeys, false);
+                    // LaunchProfiles also skips any browser family that already owns an open Win32 window.
+                    if (keysToLaunch.Count > 0) {
+                        BrowserKeepAliveHost.LaunchProfiles(keysToLaunch, false);
                     }
                 } catch (Exception) {}
+            });
+        }
+
+        private void HandleExtensionWakeBrowserRequestedEvent(Dictionary<string, object> payloadMap) {
+            if (payloadMap == null || disposedFlag != 0) return;
+            string acctId = DiagnosticValue(payloadMap, "account_id", "");
+            string ownerLabel = DiagnosticValue(payloadMap, "owner_browser_label", "");
+            var famList = new List<string>();
+            string[] arrayKeys = new[] { "browser_families", "families" };
+            for (int k = 0; k < arrayKeys.Length; k++) {
+                object famsObj;
+                if (payloadMap.TryGetValue(arrayKeys[k], out famsObj) && famsObj != null && !(famsObj is string)) {
+                    var enumerable = famsObj as System.Collections.IEnumerable;
+                    if (enumerable != null) {
+                        foreach (object item in enumerable) {
+                            string norm = BrowserKeepAliveHost.NormalizeBrowserFamily(Convert.ToString(item, CultureInfo.InvariantCulture));
+                            if (!String.IsNullOrEmpty(norm) && !famList.Contains(norm)) {
+                                famList.Add(norm);
+                            }
+                        }
+                    }
+                }
+            }
+            if (!String.IsNullOrEmpty(ownerLabel)) {
+                string normOwner = BrowserKeepAliveHost.NormalizeBrowserFamily(ownerLabel);
+                if (!String.IsNullOrEmpty(normOwner) && !famList.Contains(normOwner)) {
+                    famList.Add(normOwner);
+                }
+            }
+
+            if (Interlocked.CompareExchange(ref browserWakeInFlight, 1, 0) != 0) return;
+            ThreadPool.QueueUserWorkItem(delegate {
+                try {
+                    EnsureBrowsersAwakeForExtension(false, acctId, famList);
+                } catch (Exception) {
+                } finally {
+                    Interlocked.Exchange(ref browserWakeInFlight, 0);
+                }
             });
         }
 
@@ -2251,7 +2456,7 @@ namespace AisCompanion {
 
             Dictionary<string, object> bridgeMap = null;
             if (worker != null && IsWorkerResponsiveState()) {
-                var reply = SendControlRequest("extension.status", null);
+                var reply = SyncLiveBrowsersToWorker();
                 if (reply != null && reply.Ok) bridgeMap = reply.Result as Dictionary<string, object>;
             }
 
@@ -2321,16 +2526,17 @@ namespace AisCompanion {
         }
 
         internal ControlRpcReply ControllerTriggerExtensionRefresh() {
-            var active = managedAccount != null ? managedAccount.GetActiveAccount() : null;
             SyncAccountAnchorsToWorker();
+            EnsureBrowsersAwakeForExtension(false, "", null);
             return SendControlRequest("extension.trigger_refresh", new Dictionary<string, object> {
-                { "account_id", active != null ? active.Id : "" },
+                { "account_id", "" },
                 { "silent_fetch", true }
             });
         }
 
         internal ControlRpcReply ControllerTriggerExtensionImport() {
             SyncAccountAnchorsToWorker();
+            EnsureBrowsersAwakeForExtension(true, "", null);
             return SendControlRequest("extension.trigger_import", null);
         }
 

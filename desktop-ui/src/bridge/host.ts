@@ -1023,7 +1023,7 @@ class WebViewHostBridge {
     return this.call('keepalive.trigger_import');
   }
   launchKeepaliveBrowsers(openAiStudioPage = false): Promise<
-    RpcResult<{ ok?: boolean; launched?: string[]; errors?: string[] }>
+    RpcResult<{ ok?: boolean; launched?: string[]; alreadyOpen?: string[]; errors?: string[] }>
   > {
     return this.call('keepalive.launch_browsers', { openAiStudioPage });
   }
